@@ -1,0 +1,1768 @@
+<!DOCTYPE html>
+<html lang="pl" class="h-full bg-slate-900 text-slate-100">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PIM</title>
+    <!-- Tailwind CSS (Compiled locally without eval/CDN - F-16) -->
+    <link rel="stylesheet" href="/css/tailwind.min.css">
+    <!-- FontAwesome Icons (Local - F-05, F-16) -->
+    <link rel="stylesheet" href="/lib/fontawesome/all.min.css">
+    <!-- DOMPurify for HTML sanitization (F-07) -->
+    <script src="/lib/dompurify/purify.min.js"></script>
+    <!-- Prism.js Syntax Highlighting (F-05: Local, v1.30.0) -->
+    <link rel="stylesheet" href="/lib/prism/themes/prism-tomorrow.min.css">
+    <script src="/lib/prism/prism.min.js"></script>
+    <script src="/lib/prism/components/prism-csharp.min.js"></script>
+    <script src="/lib/prism/components/prism-json.min.js"></script>
+    <script src="/lib/prism/components/prism-javascript.min.js"></script>
+    <!-- Mammoth.js for Word (.docx) Preview (F-05: Local) -->
+    <script src="/lib/mammoth/mammoth.browser.min.js"></script>
+    <!-- SheetJS for Excel (.xlsx, .xls, .xlsm) Preview (F-05: Local, v0.20.3) -->
+    <script src="/lib/sheetjs/xlsx.full.min.js"></script>
+
+    <style>
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+        .file-row.selected {
+            background-color: #1d4ed8 !important;
+            color: #ffffff !important;
+        }
+        .file-row:focus {
+            outline: none;
+        }
+        .preview-zoom-75 {
+            transform: scale(0.75);
+            transform-origin: center center;
+        }
+
+        /* Word docx document styling */
+        .docx-paper {
+            background-color: #ffffff;
+            color: #1e293b;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 2.5rem;
+            border-radius: 4px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+            max-width: 800px;
+            margin: 0 auto;
+            min-height: 100%;
+        }
+        .docx-paper h1, .docx-paper h2, .docx-paper h3 {
+            font-weight: bold;
+            margin-top: 1.2rem;
+            margin-bottom: 0.6rem;
+            color: #0f172a;
+        }
+        .docx-paper h1 { font-size: 1.6rem; border-b: 2px solid #e2e8f0; pb: 0.3rem; }
+        .docx-paper h2 { font-size: 1.3rem; }
+        .docx-paper p { margin-bottom: 0.8rem; line-height: 1.6; font-size: 0.95rem; }
+        .docx-paper table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.85rem; }
+        .docx-paper th, .docx-paper td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
+        .docx-paper th { background-color: #f1f5f9; font-weight: bold; }
+
+        /* Excel table styling */
+        .excel-table {
+            border-collapse: collapse;
+            width: 100%;
+            font-family: 'Consolas', 'Courier New', monospace;
+            font-size: 11px;
+        }
+        .excel-table th, .excel-table td {
+            border: 1px solid #334155;
+            padding: 4px 8px;
+            white-space: nowrap;
+        }
+        .excel-table th {
+            background-color: #1e293b;
+            color: #94a3b8;
+            font-weight: bold;
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        }
+        .excel-table tr:hover {
+            background-color: #1e293b/60;
+        }
+    </style>
+</head>
+<body class="h-full flex flex-col font-sans overflow-hidden select-none bg-slate-950">
+
+    <!-- Login Modal Overlay -->
+    <div id="login-overlay" class="fixed inset-0 bg-slate-950/95 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl shadow-2xl w-full max-w-md p-6 space-y-5">
+            <div class="text-center space-y-2">
+                <div class="inline-flex items-center justify-center w-14 h-14 bg-blue-600/20 text-blue-400 rounded-2xl border border-blue-500/30 mb-1 shadow-lg shadow-blue-500/10">
+                    <i class="fa-solid fa-user-shield text-2xl"></i>
+                </div>
+                <h2 class="text-lg font-bold text-slate-100 font-sans tracking-wide">PIM</h2>
+                <p class="text-xs text-slate-400">Zaloguj się kontem HURT</p>
+            </div>
+
+            <form id="login-form" class="space-y-4 font-sans" onsubmit="event.preventDefault(); handleLogin();">
+                <div id="login-error-msg" class="hidden p-3 bg-red-950/60 border border-red-800/80 rounded-lg text-red-300 text-xs flex items-center gap-2">
+                    <i class="fa-solid fa-triangle-exclamation text-red-400 shrink-0"></i>
+                    <span id="login-error-text">Nieprawidłowy login lub hasło.</span>
+                </div>
+
+                <div class="space-y-1.5">
+                    <label class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        <i class="fa-solid fa-user text-slate-400 text-xs"></i> Użytkownik
+                    </label>
+                    <input id="login-username-input" type="text" required autocomplete="username" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-blue-500 transition font-mono" placeholder="Wpisz login...">
+                </div>
+
+                <div class="space-y-1.5">
+                    <label class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        <i class="fa-solid fa-key text-slate-400 text-xs"></i> Hasło
+                    </label>
+                    <input id="login-password-input" type="password" required autocomplete="current-password" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-blue-500 transition font-mono" placeholder="Wpisz hasło...">
+                </div>
+
+                <button id="btn-do-login" type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold shadow-lg shadow-blue-600/20 transition flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-right-to-bracket"></i> Zaloguj się
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- File Upload Modal Overlay -->
+    <div id="upload-modal" class="hidden fixed inset-0 bg-slate-950/95 backdrop-blur-md z-50 flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl shadow-2xl w-full max-w-lg p-6 space-y-5">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+                <h3 class="text-base font-bold text-slate-100 flex items-center gap-2">
+                    <i class="fa-solid fa-cloud-arrow-up text-emerald-400"></i> Wgrywanie pliku do katalogu
+                </h3>
+                <button id="btn-close-upload-modal" type="button" class="text-slate-400 hover:text-white transition">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <form id="upload-form" class="space-y-4 font-sans" onsubmit="event.preventDefault(); handleUploadSubmit();">
+                <div id="upload-error-msg" class="hidden p-3 bg-red-950/60 border border-red-800/80 rounded-lg text-red-300 text-xs flex items-center gap-2">
+                    <i class="fa-solid fa-triangle-exclamation text-red-400 shrink-0"></i>
+                    <span id="upload-error-text"></span>
+                </div>
+
+                <div id="upload-success-msg" class="hidden p-3 bg-emerald-950/60 border border-emerald-800/80 rounded-lg text-emerald-300 text-xs flex items-center gap-2">
+                    <i class="fa-solid fa-circle-check text-emerald-400 shrink-0"></i>
+                    <span id="upload-success-text"></span>
+                </div>
+
+                <div class="space-y-1.5">
+                    <label class="text-xs font-semibold text-slate-300">Katalog docelowy</label>
+                    <input id="upload-target-dir" type="text" readonly class="w-full bg-slate-950 border border-slate-800 rounded px-3 py-2 text-xs text-slate-400 font-mono" value="\\">
+                </div>
+
+                <div id="upload-type-container" class="space-y-1.5">
+                    <label class="text-xs font-semibold text-slate-300">Słownik / Typ załącznika (SLZ)</label>
+                    <select id="upload-file-type-select" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 outline-none focus:border-blue-500 font-sans">
+                        <option value="">Ładowanie słownika...</option>
+                    </select>
+                </div>
+
+                <div class="space-y-1.5">
+                    <label class="text-xs font-semibold text-slate-300">Wybierz plik z dysku</label>
+                    <input id="upload-file-input" type="file" required class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-slate-200 outline-none file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500 transition">
+                </div>
+
+                <div class="flex justify-end gap-2 border-t border-slate-800 pt-4">
+                    <button type="button" id="btn-cancel-upload" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold transition">Anuluj</button>
+                    <button id="btn-do-upload" type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-2">
+                        <i class="fa-solid fa-upload"></i> Wgraj plik
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Navigation Address & Search Bar -->
+    <div class="bg-slate-900/90 border-b border-slate-800 p-2 flex items-center gap-2 shrink-0">
+        <button id="btn-up" title="Przejdź katalog wyżej (Strzałka w lewo ←)" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition">
+            <i class="fa-solid fa-arrow-left text-blue-400"></i> W górę (←)
+        </button>
+
+        <div id="user-info-badge" class="px-2.5 py-1.5 bg-slate-800/90 text-slate-200 rounded border border-slate-700 text-xs font-semibold flex items-center gap-2 shrink-0">
+            <i class="fa-solid fa-circle-user text-emerald-400"></i>
+            <span id="user-display-name" class="font-mono text-emerald-300">Niezalogowany</span>
+            <span id="user-nopr-display" class="font-mono text-[10px] text-slate-400 ml-1" title="Numer pracownika (NOPR)"></span>
+            <button id="btn-logout" title="Wyloguj się" class="ml-1 text-slate-400 hover:text-red-400 transition">
+                <i class="fa-solid fa-power-off text-xs"></i>
+            </button>
+        </div>
+        
+        <button id="btn-role-toggle" title="Kliknij, aby przełączyć rolę użytkownika (Użytkownik / Admin)" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap">
+            <i class="fa-solid fa-user text-blue-400"></i> <span id="role-label">Rola: Użytkownik</span>
+        </button>
+
+        <button id="btn-upload" title="Wgraj plik do bieżącego katalogu (Tylko Administrator)" class="hidden px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded border border-emerald-600 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap">
+            <i class="fa-solid fa-cloud-arrow-up"></i> Wgraj plik
+        </button>
+
+        <div class="flex-1 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition">
+            <i class="fa-solid fa-folder text-slate-500 text-xs mr-2"></i>
+            <input id="address-input" type="text" readonly class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none font-mono cursor-default" placeholder="Ścieżka...">
+        </div>
+
+        <!-- Search / Filter input with Subfolders Checkbox -->
+        <div class="flex items-center gap-2">
+            <div class="w-64 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition">
+                <i id="btn-search-icon" class="fa-solid fa-magnifying-glass text-blue-400 text-xs mr-2 cursor-pointer hover:text-blue-300 transition" title="Kliknij, aby wyszukać (lub Enter)"></i>
+                <input id="filter-input" type="text" class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none" placeholder="Wpisz frazę i naciśnij Enter...">
+                <span class="text-[10px] bg-slate-800 text-slate-400 px-1 rounded">ESC</span>
+            </div>
+
+            <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/80 px-2.5 py-1.5 rounded border border-slate-700 cursor-pointer hover:bg-slate-700 transition">
+                <input id="chk-subfolders" type="checkbox" checked class="rounded border-slate-700 bg-slate-900 text-blue-500 focus:ring-0">
+                <span class="text-[11px] font-semibold text-blue-300">W podfolderach</span>
+            </label>
+        </div>
+    </div>
+
+    <!-- Main Content Area: Split View -->
+    <main class="flex-1 flex overflow-hidden">
+        
+        <!-- Left Panel: File Explorer List (72% Top) + Metadata / Oracle Inspector (28% Bottom) -->
+        <section class="w-1/2 flex flex-col border-r border-slate-800 bg-slate-900/40 overflow-hidden">
+            <!-- Top Section: Status Bar & File Table (72% Height) -->
+            <div class="h-[72%] flex flex-col overflow-hidden border-b border-slate-800">
+                <div class="bg-slate-950 border-b border-slate-800 px-3 py-1.5 flex justify-between items-center text-xs text-slate-400 shrink-0">
+                    <span id="list-status" class="font-mono">Ładowanie...</span>
+                    <span id="current-dir-display" class="font-mono text-[11px] truncate max-w-md text-slate-500"></span>
+                </div>
+
+                <!-- Table Header with Column Sorting -->
+                <div class="grid grid-cols-12 gap-1 bg-slate-800/90 px-3 py-1.5 text-[11px] font-semibold text-slate-300 border-b border-slate-700 shrink-0 select-none">
+                    <div id="col-sort-name" class="col-span-6 flex items-center gap-1.5 cursor-pointer hover:text-blue-300 transition" title="Sortuj po Nazwie (po znaku '_')">
+                        <span id="label-sort-name">Nazwa</span>
+                        <i id="icon-sort-name" class="fa-solid fa-arrow-down-a-z text-blue-400 text-[10px]"></i>
+                    </div>
+                    <div id="col-sort-code" class="col-span-2 text-right flex items-center justify-end gap-1 cursor-pointer hover:text-blue-300 transition" title="Sortuj po Kodzie ID (przed znakiem '_') / Typie">
+                        <span id="label-sort-code">Kod ID / Typ</span>
+                        <i id="icon-sort-code" class="fa-solid text-[10px] hidden text-blue-400"></i>
+                    </div>
+                    <div id="col-sort-size" class="col-span-2 text-right flex items-center justify-end gap-1 cursor-pointer hover:text-blue-300 transition" title="Sortuj po rozmiarze">
+                        <span>Rozmiar</span>
+                        <i id="icon-sort-size" class="fa-solid text-[10px] hidden text-blue-400"></i>
+                    </div>
+                    <div id="col-sort-date" class="col-span-2 text-right flex items-center justify-end gap-1 cursor-pointer hover:text-blue-300 transition" title="Sortuj po dacie modyfikacji">
+                        <span>Modyfikacja</span>
+                        <i id="icon-sort-date" class="fa-solid text-[10px] hidden text-blue-400"></i>
+                    </div>
+                </div>
+
+                <!-- Scrollable File List Container -->
+                <div id="file-list-container" class="flex-1 overflow-y-auto font-mono text-xs focus:outline-none" tabindex="0">
+                    <div id="file-list-body" class="divide-y divide-slate-800/40">
+                        <!-- File rows inserted dynamically -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bottom Section: Inspector / Metadata & Oracle Panel (28% Height) -->
+            <div class="h-[28%] flex flex-col bg-slate-950 overflow-hidden">
+                <!-- Inspector Header Tabs (Oracle SQL tab active by default) -->
+                <!-- Inspector Header -->
+                <div class="bg-slate-900 px-3 py-1.5 border-b border-slate-800 flex items-center justify-between text-xs font-semibold text-slate-300 shrink-0">
+                    <div class="flex items-center space-x-3">
+                        <span class="text-amber-400 pb-0.5 flex items-center gap-1 font-bold">
+                            <i class="fa-solid fa-database text-amber-400"></i> Dane z kartoteki towaru
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Content Body -->
+                <div class="flex-1 overflow-y-auto p-3 text-xs">
+                    <div id="oracle-desc-container" class="font-sans">
+                        <div class="text-slate-500 italic">Brak danych opisowych z bazy SQL.</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Right Panel: Full Height Preview Pane (100% Height) -->
+        <section class="w-1/2 flex flex-col bg-slate-950">
+            
+            <!-- Preview Header Tabs & Actions -->
+            <div class="bg-slate-900 border-b border-slate-800 px-3 py-1.5 flex items-center justify-between shrink-0">
+                <div class="flex items-center space-x-2">
+                    <span class="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                        <i class="fa-solid fa-eye text-blue-400"></i> Okno Podglądu Pliku
+                    </span>
+                    <span id="preview-filename" class="text-xs text-blue-300 font-mono bg-blue-950/80 px-2 py-0.5 rounded border border-blue-800/50 truncate max-w-xs">
+                        Brak zaznaczenia
+                    </span>
+                </div>
+                <div class="flex items-center space-x-2 text-xs">
+                    <!-- Archive File Button (Admin Only) -->
+                    <button id="btn-archive-file" type="button" title="Przenieś plik do archiwum (Tylko Administrator)" class="hidden px-2.5 py-0.5 bg-amber-800 hover:bg-amber-700 text-white rounded text-[11px] font-semibold border border-amber-600 flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-box-archive"></i> Zarchiwizuj
+                    </button>
+                    <!-- Download File Button -->
+                    <a id="btn-download-file" href="#" download class="px-2.5 py-0.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-semibold border border-blue-400 flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-download"></i> Pobierz plik
+                    </a>
+                </div>
+            </div>
+
+            <!-- Full-Height Preview Container (100% Height) -->
+            <div id="preview-area" class="flex-1 flex flex-col bg-slate-900/30 overflow-hidden relative">
+                <div id="preview-empty" class="flex-1 flex flex-col items-center justify-center text-slate-500 text-xs">
+                    <i class="fa-solid fa-file-lines text-4xl mb-2 text-slate-700"></i>
+                    <span>Zaznacz plik strzałkami ↑/↓ na liście, aby zobaczyć podgląd</span>
+                </div>
+
+                <!-- Text / Code Preview -->
+                <div id="preview-text-container" class="hidden flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed">
+                    <pre class="m-0"><code id="preview-code-block" class="language-javascript"></code></pre>
+                </div>
+
+                <!-- Word (.docx) Document Preview Container -->
+                <div id="preview-docx-container" class="hidden flex-1 overflow-auto p-4 bg-slate-950">
+                    <div id="docx-rendered-content" class="docx-paper"></div>
+                </div>
+
+                <!-- Excel (.xlsx, .xls, .xlsm) Spreadsheet Preview Container -->
+                <div id="preview-excel-container" class="hidden flex-1 flex flex-col overflow-hidden bg-slate-950">
+                    <!-- Sheet Tabs Bar -->
+                    <div id="excel-sheets-bar" class="bg-slate-900 border-b border-slate-800 px-2 py-1 flex items-center gap-1 overflow-x-auto shrink-0 text-xs font-mono">
+                    </div>
+                    <!-- Excel Table Body -->
+                    <div id="excel-table-container" class="flex-1 overflow-auto p-2">
+                    </div>
+                </div>
+
+                <!-- Image Preview (75% Zoom Preset) -->
+                <div id="preview-image-container" class="hidden flex-1 flex items-center justify-center p-4 bg-black/40 overflow-hidden">
+                    <img id="preview-img" src="" class="max-h-full max-w-full object-contain rounded shadow-2xl border border-slate-800 preview-zoom-75 transition-transform duration-200">
+                </div>
+
+                <!-- Audio / Video Preview -->
+                <div id="preview-media-container" class="hidden flex-1 flex flex-col items-center justify-center p-4 bg-slate-950">
+                    <video id="preview-video" controls class="max-h-full max-w-full rounded hidden border border-slate-800"></video>
+                    <audio id="preview-audio" controls class="w-full max-w-md hidden"></audio>
+                </div>
+
+                <!-- PDF Preview -->
+                <div id="preview-pdf-container" class="hidden flex-1 w-full h-full">
+                    <iframe id="preview-pdf-frame" class="w-full h-full border-none"></iframe>
+                </div>
+
+                <!-- Hex / Binary Preview -->
+                <div id="preview-hex-container" class="hidden flex-1 overflow-auto p-3 font-mono text-[11px] text-emerald-400 bg-slate-950">
+                    <div id="preview-hex-content"></div>
+                </div>
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- Bottom Keyboard Shortcut Footer -->
+    <footer class="bg-slate-950 border-t border-slate-800 px-3 py-1.5 grid grid-cols-5 gap-2 text-center text-xs font-mono shrink-0">
+        <div class="bg-slate-900 border border-slate-800 py-1 px-1 rounded text-slate-300 flex items-center justify-center gap-1">
+            <span class="bg-blue-900 text-blue-300 px-1 rounded text-[10px] font-bold">↑ / ↓</span> Lista wyników
+        </div>
+        <div class="bg-slate-900 border border-slate-800 py-1 px-1 rounded text-slate-300 flex items-center justify-center gap-1">
+            <span class="bg-blue-900 text-blue-300 px-1 rounded text-[10px] font-bold">→ (W prawo)</span> W głąb 
+        </div>
+        <div class="bg-slate-900 border border-slate-800 py-1 px-1 rounded text-slate-300 flex items-center justify-center gap-1">
+            <span class="bg-blue-900 text-blue-300 px-1 rounded text-[10px] font-bold">← (W lewo)</span> W górę 
+        </div>
+        <div class="bg-slate-900 border border-slate-800 py-1 px-1 rounded text-slate-300 flex items-center justify-center gap-1">
+            <span class="bg-blue-900 text-blue-300 px-1 rounded text-[10px] font-bold">/</span> Szukaj
+        </div>
+        <div class="bg-slate-900 border border-slate-800 py-1 px-1 rounded text-slate-300 flex items-center justify-center gap-1">
+            <span class="bg-blue-900 text-blue-300 px-1 rounded text-[10px] font-bold">Enter</span> Przejdź do wyników
+        </div>
+    </footer>
+
+    <!-- Frontend Application JavaScript -->
+    <script>
+        // State
+        let currentDirectoryData = null;
+        let selectedIndex = -1;
+        let filteredItems = [];
+        let currentSelectedPath = null;
+        let targetSelectPath = null;
+        let currentWorkbook = null;
+        let currentUserRole = 'user'; // 'user' (Standard) or 'admin' (Admin)
+        let rootPath = '';
+
+        // Sorting State
+        let currentSortField = 'name_clean'; // 'name_clean', 'code', 'type', 'size', 'date'
+        let currentSortAsc = true;
+
+        // Elements
+        const fileListContainer = document.getElementById('file-list-container');
+        const fileListBody = document.getElementById('file-list-body');
+        const addressInput = document.getElementById('address-input');
+        const filterInput = document.getElementById('filter-input');
+        const chkSubfolders = document.getElementById('chk-subfolders');
+        const btnUp = document.getElementById('btn-up');
+        const btnRoleToggle = document.getElementById('btn-role-toggle');
+        const roleLabel = document.getElementById('role-label');
+        const listStatus = document.getElementById('list-status');
+        const currentDirDisplay = document.getElementById('current-dir-display');
+        const previewFilename = document.getElementById('preview-filename');
+        const btnDownloadFile = document.getElementById('btn-download-file');
+        const metaContainer = document.getElementById('meta-container');
+        const oracleDescContainer = document.getElementById('oracle-desc-container');
+
+        // Column Sort Elements
+        const colSortName = document.getElementById('col-sort-name');
+        const colSortCode = document.getElementById('col-sort-code');
+        const colSortSize = document.getElementById('col-sort-size');
+        const colSortDate = document.getElementById('col-sort-date');
+
+
+
+
+
+        // Preview Elements
+        const previewEmpty = document.getElementById('preview-empty');
+        const previewTextContainer = document.getElementById('preview-text-container');
+        const previewCodeBlock = document.getElementById('preview-code-block');
+        const previewDocxContainer = document.getElementById('preview-docx-container');
+        const docxRenderedContent = document.getElementById('docx-rendered-content');
+        const previewExcelContainer = document.getElementById('preview-excel-container');
+        const excelSheetsBar = document.getElementById('excel-sheets-bar');
+        const excelTableContainer = document.getElementById('excel-table-container');
+
+        const previewImageContainer = document.getElementById('preview-image-container');
+        const previewImg = document.getElementById('preview-img');
+        const previewMediaContainer = document.getElementById('preview-media-container');
+        const previewVideo = document.getElementById('preview-video');
+        const previewAudio = document.getElementById('preview-audio');
+        const previewPdfContainer = document.getElementById('preview-pdf-container');
+        const previewPdfFrame = document.getElementById('preview-pdf-frame');
+        const previewHexContainer = document.getElementById('preview-hex-container');
+        const previewHexContent = document.getElementById('preview-hex-content');
+
+        // Authentication State & Handlers
+        let currentUser = null;
+        let activeMediaObjectUrl = null;
+
+        function getAuthHeaders(customHeaders = {}) {
+            const headers = { ...customHeaders };
+            if (currentUser && currentUser.token) {
+                headers['Authorization'] = `Bearer ${currentUser.token}`;
+            }
+            return headers;
+        }
+
+        async function authenticatedFetch(url, options = {}) {
+            options.headers = getAuthHeaders(options.headers || {});
+            const res = await fetch(url, options);
+            if (res.status === 401) {
+                handleLogout();
+                throw new Error("Sesja wygasła. Zaloguj się ponownie.");
+            }
+            return res;
+        }
+
+        function updateTopBarButtons() {
+            const btnUpload = document.getElementById('btn-upload');
+            const isUserAdmin = currentUser && currentUser.role === 'admin';
+            const isRoleAdmin = currentUserRole === 'admin';
+            const currentPath = currentDirectoryData ? currentDirectoryData.currentPath : '';
+            const depth = getItemDepth(currentPath);
+
+            if (btnUpload) {
+                if (isUserAdmin && isRoleAdmin && depth >= 1) {
+                    btnUpload.classList.remove('hidden');
+                } else {
+                    btnUpload.classList.add('hidden');
+                }
+            }
+        }
+
+        function applyUserRole(role) {
+            currentUserRole = role || 'user';
+            
+            const isUserAdmin = currentUser && currentUser.role === 'admin';
+
+            if (currentUserRole === 'admin') {
+                btnRoleToggle.className = "px-2.5 py-1.5 bg-amber-950/90 hover:bg-amber-900 text-amber-300 rounded border border-amber-700/60 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap";
+                roleLabel.innerHTML = '<i class="fa-solid fa-user-shield text-amber-400"></i> Rola: Admin';
+            } else {
+                currentUserRole = 'user';
+                btnRoleToggle.className = "px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap";
+                roleLabel.innerHTML = '<i class="fa-solid fa-user text-blue-400"></i> Rola: Użytkownik';
+            }
+
+            if (!isUserAdmin) {
+                btnRoleToggle.disabled = true;
+                btnRoleToggle.classList.add('opacity-60', 'cursor-not-allowed');
+                btnRoleToggle.title = "Brak uprawnień do zmiany roli";
+            } else {
+                btnRoleToggle.disabled = false;
+                btnRoleToggle.classList.remove('opacity-60', 'cursor-not-allowed');
+                btnRoleToggle.title = "Kliknij, aby przełączyć tryb widoku (Użytkownik / Admin)";
+            }
+
+            updateTopBarButtons();
+        }
+
+        function updateUserBadge() {
+            const nameEl = document.getElementById('user-display-name');
+            const noprEl = document.getElementById('user-nopr-display');
+
+            if (currentUser && currentUser.token) {
+                if (nameEl) nameEl.textContent = currentUser.username || currentUser.login || 'Zalogowany';
+                if (noprEl) noprEl.textContent = currentUser.nopr ? `NOPR: ${currentUser.nopr}` : '';
+            } else {
+                if (nameEl) nameEl.textContent = 'Niezalogowany';
+                if (noprEl) noprEl.textContent = '';
+            }
+        }
+
+        function checkSession() {
+            const savedUser = sessionStorage.getItem('pim_user');
+            if (savedUser) {
+                try {
+                    currentUser = JSON.parse(savedUser);
+                    if (currentUser && currentUser.token) {
+                        applyUserRole(currentUser.role);
+                        updateUserBadge();
+                        document.getElementById('login-overlay').classList.add('hidden');
+                    } else {
+                        showLoginOverlay();
+                    }
+                } catch {
+                    showLoginOverlay();
+                }
+            } else {
+                showLoginOverlay();
+            }
+        }
+
+        function showLoginOverlay() {
+            currentUser = null;
+            applyUserRole('user');
+            updateUserBadge();
+            document.getElementById('login-overlay').classList.remove('hidden');
+            const usernameInput = document.getElementById('login-username-input');
+            if (usernameInput) usernameInput.focus();
+        }
+
+        async function handleLogin() {
+            const usernameInput = document.getElementById('login-username-input');
+            const passwordInput = document.getElementById('login-password-input');
+            const errorMsg = document.getElementById('login-error-msg');
+            const errorText = document.getElementById('login-error-text');
+            const btnDoLogin = document.getElementById('btn-do-login');
+
+            const login = usernameInput.value.trim();
+            const password = passwordInput.value;
+
+            if (!login || !password) {
+                errorText.textContent = "Wprowadź login i hasło.";
+                errorMsg.classList.remove('hidden');
+                return;
+            }
+
+            try {
+                btnDoLogin.disabled = true;
+                btnDoLogin.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Logowanie...';
+                errorMsg.classList.add('hidden');
+
+                const res = await fetch('/api/fs/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ login, password })
+                });
+
+                const data = await res.json();
+
+                if (res.ok && data.success) {
+                    currentUser = {
+                        username: data.username,
+                        role: data.role,
+                        token: data.token,
+                        nopr: data.nopr
+                    };
+                    applyUserRole(data.role);
+                    updateUserBadge();
+                    sessionStorage.setItem('pim_user', JSON.stringify(currentUser));
+                    document.getElementById('login-overlay').classList.add('hidden');
+                    passwordInput.value = '';
+                    await loadDirectory(addressInput.value || '');
+                    fileListContainer.focus();
+                } else {
+                    errorText.textContent = data.message || "Nieprawidłowy login lub hasło.";
+                    errorMsg.classList.remove('hidden');
+                }
+            } catch (err) {
+                console.error("Błąd podczas logowania:", err);
+                errorText.textContent = "Błąd połączenia z serwerem logowania.";
+                errorMsg.classList.remove('hidden');
+            } finally {
+                btnDoLogin.disabled = false;
+                btnDoLogin.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Zaloguj się';
+            }
+        }
+
+        async function handleLogout() {
+            if (currentUser && currentUser.token) {
+                try {
+                    await fetch('/api/fs/logout', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${currentUser.token}`
+                        }
+                    });
+                } catch (e) {
+                    // Ignore network error on logout
+                }
+            }
+            sessionStorage.removeItem('pim_user');
+            currentUser = null;
+            if (activeMediaObjectUrl) {
+                URL.revokeObjectURL(activeMediaObjectUrl);
+                activeMediaObjectUrl = null;
+            }
+            showLoginOverlay();
+        }
+
+        // Upload Modal Functions
+        let currentUploadFullPath = '';
+
+        async function openUploadModal() {
+            const uploadModal = document.getElementById('upload-modal');
+            const targetDirInput = document.getElementById('upload-target-dir');
+            const errorMsg = document.getElementById('upload-error-msg');
+            const successMsg = document.getElementById('upload-success-msg');
+            const fileInput = document.getElementById('upload-file-input');
+            const typeContainer = document.getElementById('upload-type-container');
+
+            if (!uploadModal) return;
+
+            if (errorMsg) errorMsg.classList.add('hidden');
+            if (successMsg) successMsg.classList.add('hidden');
+            if (fileInput) fileInput.value = '';
+
+            currentUploadFullPath = currentDirectoryData ? currentDirectoryData.currentPath : '';
+            if (targetDirInput) {
+                targetDirInput.value = getRelativePathFromRoot(currentUploadFullPath);
+            }
+
+            const depth = getItemDepth(currentUploadFullPath);
+
+            if (depth >= 2) {
+                if (typeContainer) typeContainer.classList.remove('hidden');
+            } else {
+                if (typeContainer) typeContainer.classList.add('hidden');
+            }
+
+            uploadModal.classList.remove('hidden');
+
+            if (depth >= 2) {
+                await loadUploadTypes();
+            }
+        }
+
+        function closeUploadModal() {
+            document.getElementById('upload-modal').classList.add('hidden');
+        }
+
+        async function loadUploadTypes() {
+            const select = document.getElementById('upload-file-type-select');
+            select.innerHTML = '<option value="">Ładowanie słownika SLZ...</option>';
+
+            try {
+                const res = await authenticatedFetch('/api/fs/upload-types');
+                if (res.ok) {
+                    const types = await res.json();
+                    select.innerHTML = '';
+                    types.forEach(t => {
+                        const opt = document.createElement('option');
+                        opt.value = t;
+                        opt.textContent = t;
+                        select.appendChild(opt);
+                    });
+                } else {
+                    select.innerHTML = '<option value="SPECYFIKACJA SK">SPECYFIKACJA SK</option>';
+                }
+            } catch (err) {
+                console.error("Błąd pobierania słownika SLZ:", err);
+                select.innerHTML = '<option value="SPECYFIKACJA SK">SPECYFIKACJA SK</option>';
+            }
+        }
+
+        async function handleUploadSubmit() {
+            const fileInput = document.getElementById('upload-file-input');
+            const typeSelect = document.getElementById('upload-file-type-select');
+            const btnDoUpload = document.getElementById('btn-do-upload');
+            const errorMsg = document.getElementById('upload-error-msg');
+            const errorText = document.getElementById('upload-error-text');
+            const successMsg = document.getElementById('upload-success-msg');
+            const successText = document.getElementById('upload-success-text');
+
+            if (!fileInput.files || fileInput.files.length === 0) {
+                errorText.textContent = "Proszę wybrać plik z dysku.";
+                errorMsg.classList.remove('hidden');
+                return;
+            }
+
+            const file = fileInput.files[0];
+
+            // Strict Whitelist
+            const allowedExts = ['.pdf', '.docx', '.doc', '.xlsx', '.xls', '.xlsm', '.csv', '.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.txt', '.json'];
+            const fileExt = '.' + (file.name.split('.').pop() || '').toLowerCase();
+            if (!allowedExts.includes(fileExt)) {
+                errorText.textContent = `Niedozwolony format pliku '${fileExt}'. Dozwolone formaty: PDF, DOCX, DOC, XLSX, XLS, CSV, JPG, PNG, WEBP, TIF, TXT, JSON.`;
+                errorMsg.classList.remove('hidden');
+                return;
+            }
+
+            // Check file size
+            const maxSizeBytes = maxFileSizeMB * 1024 * 1024;
+            if (file.size > maxSizeBytes) {
+                const mb = (file.size / (1024 * 1024)).toFixed(1);
+                errorText.textContent = `Plik jest zbyt duży (${mb} MB). Maksymalny dopuszczalny rozmiar to ${maxFileSizeMB} MB.`;
+                errorMsg.classList.remove('hidden');
+                return;
+            }
+
+            const currentPath = currentUploadFullPath || (currentDirectoryData ? currentDirectoryData.currentPath : '');
+            const depth = getItemDepth(currentPath);
+
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('targetPath', currentPath);
+            formData.append('fileType', depth >= 2 ? typeSelect.value : '');
+            formData.append('folderDepth', depth);
+
+            try {
+                btnDoUpload.disabled = true;
+                btnDoUpload.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Wgrywanie...';
+                errorMsg.classList.add('hidden');
+                successMsg.classList.add('hidden');
+
+                const res = await authenticatedFetch('/api/fs/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await res.json();
+
+                if (res.ok && data.success) {
+                    successText.textContent = data.message || "Plik został pomyślnie dodany.";
+                    successMsg.classList.remove('hidden');
+
+                    setTimeout(() => {
+                        closeUploadModal();
+                        loadDirectory(addressInput.value || '');
+                    }, 1200);
+                } else {
+                    errorText.textContent = data.message || "Błąd podczas wgrywania pliku.";
+                    errorMsg.classList.remove('hidden');
+                }
+            } catch (err) {
+                console.error("Błąd podczas wysyłania pliku:", err);
+                errorText.textContent = err.message || "Błąd połączenia z serwerem podczas wgrywania pliku.";
+                errorMsg.classList.remove('hidden');
+            } finally {
+                btnDoUpload.disabled = false;
+                btnDoUpload.innerHTML = '<i class="fa-solid fa-upload"></i> Wgraj plik';
+            }
+        }
+
+        // Manual Archive Function
+        async function handleArchiveFile() {
+            if (selectedIndex < 0 || selectedIndex >= filteredItems.length) return;
+            const item = filteredItems[selectedIndex];
+            if (!item || item.isDirectory) return;
+
+            if (!currentUser || currentUser.role !== 'admin') {
+                alert("Brak uprawnień. Tylko Administrator może archiwizować pliki.");
+                return;
+            }
+
+            const confirmed = confirm(`Czy na pewno chcesz przenieść plik '${item.name}' do Archiwum?`);
+            if (!confirmed) return;
+
+            try {
+                const res = await authenticatedFetch('/api/fs/archive', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        filePath: item.path
+                    })
+                });
+
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    await loadDirectory(addressInput.value || '');
+                } else {
+                    alert(data.message || "Błąd podczas archiwizowania pliku.");
+                }
+            } catch (err) {
+                console.error("Błąd archiwizacji:", err);
+                alert(err.message || "Błąd połączenia z serwerem podczas archiwizowania.");
+            }
+        }
+
+        // Initial Load
+        document.addEventListener('DOMContentLoaded', async () => {
+            const loginForm = document.getElementById('login-form');
+            if (loginForm) {
+                loginForm.onsubmit = (e) => {
+                    e.preventDefault();
+                    handleLogin();
+                };
+            }
+            const btnDoLogin = document.getElementById('btn-do-login');
+            if (btnDoLogin) {
+                btnDoLogin.onclick = (e) => {
+                    e.preventDefault();
+                    handleLogin();
+                };
+            }
+            document.getElementById('btn-logout').onclick = handleLogout;
+            document.getElementById('btn-upload').onclick = openUploadModal;
+            document.getElementById('btn-close-upload-modal').onclick = closeUploadModal;
+            document.getElementById('btn-cancel-upload').onclick = closeUploadModal;
+            const btnArchiveFile = document.getElementById('btn-archive-file');
+            if (btnArchiveFile) btnArchiveFile.onclick = handleArchiveFile;
+            checkSession();
+            await loadVersionInfo();
+            setupSortHeaderListeners();
+            await loadDirectory('');
+            if (fileListContainer) fileListContainer.focus();
+        });
+
+        let maxFileSizeMB = 10;
+
+        // Load Version Info from backend
+        async function loadVersionInfo() {
+            try {
+                const res = await fetch('/api/fs/version');
+                if (res.ok) {
+                    const data = await res.json();
+                    rootPath = data.rootPath || '';
+                    if (data.maxFileSizeMB) {
+                        maxFileSizeMB = data.maxFileSizeMB;
+                    }
+                }
+            } catch (err) {
+                console.error("Błąd odczytu wersji:", err);
+            }
+        }
+
+        // Role Toggle Button Event Handler (Allowed only for Admin users)
+        btnRoleToggle.onclick = () => {
+            if (!currentUser || currentUser.role !== 'admin') {
+                return;
+            }
+
+            if (currentUserRole === 'user') {
+                applyUserRole('admin');
+            } else {
+                applyUserRole('user');
+            }
+            applyFilter();
+        };
+
+        // Column Sorting Listeners & Icon Updating
+        function setupSortHeaderListeners() {
+            colSortName.onclick = () => {
+                if (currentSortField === 'name_clean') {
+                    currentSortAsc = !currentSortAsc;
+                } else {
+                    currentSortField = 'name_clean';
+                    currentSortAsc = true;
+                }
+                updateSortHeaderIcons();
+                applyFilter();
+            };
+
+            colSortCode.onclick = () => {
+                if (currentSortField === 'code') {
+                    currentSortField = 'type';
+                    currentSortAsc = true;
+                } else if (currentSortField === 'type') {
+                    currentSortField = 'code';
+                    currentSortAsc = !currentSortAsc;
+                } else {
+                    currentSortField = 'code';
+                    currentSortAsc = true;
+                }
+                updateSortHeaderIcons();
+                applyFilter();
+            };
+
+            colSortSize.onclick = () => {
+                if (currentSortField === 'size') {
+                    currentSortAsc = !currentSortAsc;
+                } else {
+                    currentSortField = 'size';
+                    currentSortAsc = false;
+                }
+                updateSortHeaderIcons();
+                applyFilter();
+            };
+
+            colSortDate.onclick = () => {
+                if (currentSortField === 'date') {
+                    currentSortAsc = !currentSortAsc;
+                } else {
+                    currentSortField = 'date';
+                    currentSortAsc = false;
+                }
+                updateSortHeaderIcons();
+                applyFilter();
+            };
+        }
+
+        function updateSortHeaderIcons() {
+            const iconName = document.getElementById('icon-sort-name');
+            const iconCode = document.getElementById('icon-sort-code');
+            const iconSize = document.getElementById('icon-sort-size');
+            const iconDate = document.getElementById('icon-sort-date');
+
+            [iconName, iconCode, iconSize, iconDate].forEach(icon => {
+                if (icon) {
+                    icon.classList.add('hidden');
+                    icon.className = 'fa-solid text-[10px] hidden text-blue-400';
+                }
+            });
+
+            if (currentSortField === 'name_clean') {
+                iconName.classList.remove('hidden');
+                iconName.className = `fa-solid ${currentSortAsc ? 'fa-arrow-down-a-z' : 'fa-arrow-up-z-a'} text-blue-400 text-[10px]`;
+            } else if (currentSortField === 'code') {
+                iconCode.classList.remove('hidden');
+                iconCode.className = `fa-solid ${currentSortAsc ? 'fa-arrow-down-1-9' : 'fa-arrow-up-9-1'} text-blue-400 text-[10px]`;
+            } else if (currentSortField === 'type') {
+                iconCode.classList.remove('hidden');
+                iconCode.className = `fa-solid ${currentSortAsc ? 'fa-arrow-down-a-z' : 'fa-arrow-up-z-a'} text-blue-400 text-[10px]`;
+            } else if (currentSortField === 'size') {
+                iconSize.classList.remove('hidden');
+                iconSize.className = `fa-solid ${currentSortAsc ? 'fa-arrow-down-short-wide' : 'fa-arrow-up-wide-short'} text-blue-400 text-[10px]`;
+            } else if (currentSortField === 'date') {
+                iconDate.classList.remove('hidden');
+                iconDate.className = `fa-solid ${currentSortAsc ? 'fa-arrow-down-short-wide' : 'fa-arrow-up-wide-short'} text-blue-400 text-[10px]`;
+            }
+        }
+
+        // Helper: Parse item name into { codeStr, codeNum, cleanName }
+        function parseItemName(name) {
+            if (!name) return { codeStr: '', codeNum: null, cleanName: '' };
+            const underscoreIdx = name.indexOf('_');
+            if (underscoreIdx > 0) {
+                const codeStr = name.substring(0, underscoreIdx).trim();
+                const cleanName = name.substring(underscoreIdx + 1).trim();
+                const codeNum = !isNaN(codeStr) && codeStr !== '' ? parseInt(codeStr, 10) : null;
+                return { codeStr, codeNum, cleanName };
+            }
+            return { codeStr: '', codeNum: null, cleanName: name.trim() };
+        }
+
+        // Custom Sort Function supporting [Kod]_[Nazwa] pattern
+        function sortItems(items, field, asc) {
+            const sorted = [...items];
+            const mult = asc ? 1 : -1;
+
+            sorted.sort((a, b) => {
+                // Directories always first
+                if (a.isDirectory !== b.isDirectory) {
+                    return a.isDirectory ? -1 : 1;
+                }
+
+                const parsedA = parseItemName(a.name);
+                const parsedB = parseItemName(b.name);
+
+                if (field === 'name_clean') {
+                    const cmpName = parsedA.cleanName.localeCompare(parsedB.cleanName, 'pl', { sensitivity: 'base', numeric: true });
+                    if (cmpName !== 0) return cmpName * mult;
+
+                    if (parsedA.codeNum !== null && parsedB.codeNum !== null) {
+                        return (parsedA.codeNum - parsedB.codeNum) * mult;
+                    }
+                    return parsedA.codeStr.localeCompare(parsedB.codeStr, 'pl', { sensitivity: 'base', numeric: true }) * mult;
+                }
+
+                if (field === 'code') {
+                    if (parsedA.codeNum !== null && parsedB.codeNum !== null) {
+                        const cmpCode = parsedA.codeNum - parsedB.codeNum;
+                        if (cmpCode !== 0) return cmpCode * mult;
+                    } else if (parsedA.codeStr !== '' || parsedB.codeStr !== '') {
+                        const cmpCodeStr = parsedA.codeStr.localeCompare(parsedB.codeStr, 'pl', { sensitivity: 'base', numeric: true });
+                        if (cmpCodeStr !== 0) return cmpCodeStr * mult;
+                    }
+                    return parsedA.cleanName.localeCompare(parsedB.cleanName, 'pl', { sensitivity: 'base', numeric: true }) * mult;
+                }
+
+                if (field === 'type') {
+                    const extA = a.isDirectory ? '' : (a.extension || '');
+                    const extB = b.isDirectory ? '' : (b.extension || '');
+                    const cmpExt = extA.localeCompare(extB, 'pl', { sensitivity: 'base' });
+                    if (cmpExt !== 0) return cmpExt * mult;
+                    return parsedA.cleanName.localeCompare(parsedB.cleanName, 'pl', { sensitivity: 'base' }) * mult;
+                }
+
+                if (field === 'size') {
+                    const sizeA = a.sizeBytes || 0;
+                    const sizeB = b.sizeBytes || 0;
+                    if (sizeA !== sizeB) return (sizeA - sizeB) * mult;
+                    return parsedA.cleanName.localeCompare(parsedB.cleanName, 'pl', { sensitivity: 'base' }) * mult;
+                }
+
+                if (field === 'date') {
+                    const timeA = a.dateModified ? new Date(a.dateModified).getTime() : 0;
+                    const timeB = b.dateModified ? new Date(b.dateModified).getTime() : 0;
+                    if (timeA !== timeB) return (timeA - timeB) * mult;
+                    return parsedA.cleanName.localeCompare(parsedB.cleanName, 'pl', { sensitivity: 'base' }) * mult;
+                }
+
+                return 0;
+            });
+
+            return sorted;
+        }
+
+
+
+        // Helper: Extract Parent Folder Path from UNC or local path
+        function getParentFolderPath(fullPath) {
+            if (!fullPath) return '';
+            const normalized = fullPath.replace(/\\/g, '/');
+            const lastSlash = normalized.lastIndexOf('/');
+            if (lastSlash <= 0) return fullPath;
+            return fullPath.substring(0, lastSlash);
+        }
+
+        // Helper: Compute Relative Path from Root
+        function getRelativePathFromRoot(fullPath) {
+            if (!fullPath || !rootPath) return fullPath || '\\';
+            const normFull = fullPath.replace(/\\/g, '/').replace(/\/$/, '');
+            const normRoot = rootPath.replace(/\\/g, '/').replace(/\/$/, '');
+            if (normFull.toLowerCase() === normRoot.toLowerCase()) return '\\';
+            if (normFull.toLowerCase().startsWith(normRoot.toLowerCase())) {
+                const rel = normFull.substring(normRoot.length).replace(/^\//, '');
+                return '\\' + rel.replace(/\//g, '\\');
+            }
+            return fullPath;
+        }
+
+        // Helper: Compute Item Folder Depth (Root = 0, Producent = 1, Produkt = 2)
+        function getItemDepth(itemPath) {
+            if (!itemPath || !rootPath) return 0;
+            const normFull = itemPath.replace(/\\/g, '/').replace(/\/$/, '');
+            const normRoot = rootPath.replace(/\\/g, '/').replace(/\/$/, '');
+            if (normFull.toLowerCase() === normRoot.toLowerCase()) return 0;
+            if (!normFull.toLowerCase().startsWith(normRoot.toLowerCase())) return 0;
+            const rel = normFull.substring(normRoot.length).replace(/^\//, '');
+            if (!rel) return 0;
+            return rel.split('/').filter(p => p.length > 0).length;
+        }
+
+        // Navigate Up Functionality with Search Result Location Memory
+        function navigateUp() {
+            const queryText = filterInput.value.trim();
+
+            if (queryText.length > 0 && selectedIndex >= 0 && selectedIndex < filteredItems.length) {
+                const selectedItem = filteredItems[selectedIndex];
+                const targetFolder = getParentFolderPath(selectedItem.path);
+
+                targetSelectPath = selectedItem.path;
+                filterInput.value = '';
+                loadDirectory(targetFolder);
+                return;
+            }
+
+            if (currentDirectoryData && currentDirectoryData.parentPath) {
+                targetSelectPath = currentDirectoryData.currentPath;
+                filterInput.value = '';
+                loadDirectory(currentDirectoryData.parentPath);
+            }
+        }
+
+        // Load Directory / Perform Search
+        async function loadDirectory(path) {
+            try {
+                listStatus.textContent = "Ładowanie danych...";
+                
+                const queryText = filterInput.value.trim();
+                let endpoint = `/api/fs/ls?path=${encodeURIComponent(path || '')}`;
+
+                if (chkSubfolders.checked && queryText.length > 0) {
+                    endpoint = `/api/fs/search?path=${encodeURIComponent(path || '')}&query=${encodeURIComponent(queryText)}`;
+                }
+
+                const res = await authenticatedFetch(endpoint);
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    alert("Nie można otworzyć katalogu: " + (err.message || "Brak dostępu"));
+                    return;
+                }
+
+                currentDirectoryData = await res.json();
+                const displayRelPath = currentDirectoryData.relativePath || getRelativePathFromRoot(currentDirectoryData.currentPath);
+                addressInput.value = displayRelPath;
+                currentDirDisplay.textContent = displayRelPath;
+
+                if (!currentDirectoryData.parentPath) {
+                    btnUp.disabled = true;
+                    btnUp.classList.add('opacity-50', 'cursor-not-allowed');
+                } else {
+                    btnUp.disabled = false;
+                    btnUp.classList.remove('opacity-50', 'cursor-not-allowed');
+                }
+
+                applyFilter();
+
+                if (chkSubfolders.checked && queryText.length > 0) {
+                    listStatus.textContent = `Wyszukiwanie w podfolderach: znaleziono ${filteredItems.length} wyników dla "${queryText}"`;
+                } else {
+                    listStatus.textContent = `${currentDirectoryData.totalDirectories} kat, ${currentDirectoryData.totalFiles} plików (${currentDirectoryData.totalSizeFormatted})`;
+                }
+
+            } catch (err) {
+                console.error("Błąd odczytu katalogu:", err);
+                listStatus.textContent = "Błąd odczytu katalogu";
+            }
+        }
+
+        // Filter / Search Items with Role Rules & Custom Sorting
+        function applyFilter() {
+            if (!currentDirectoryData) return;
+
+            updateTopBarButtons();
+
+            const queryText = filterInput.value.toLowerCase().trim();
+            const isSearchingSubfolders = chkSubfolders.checked && queryText.length > 0;
+            let baseList = [...currentDirectoryData.items];
+
+            if (isSearchingSubfolders) {
+                baseList = currentDirectoryData.items;
+            } else if (queryText.length > 0) {
+                baseList = currentDirectoryData.items.filter(item => 
+                    item.name.toLowerCase().includes(queryText) ||
+                    item.extension.toLowerCase().includes(queryText)
+                );
+            }
+
+            // Role filtering
+            let roleFiltered = [];
+            if (currentUserRole === 'user') {
+                const currentDirDepth = getItemDepth(currentDirectoryData.currentPath);
+
+                roleFiltered = baseList.filter(item => {
+                    // Rule 1: Exclude folder named "Archiwum" (case-insensitive)
+                    if (item.isDirectory && item.name.toLowerCase() === 'archiwum') {
+                        return false;
+                    }
+
+                    // Rule 2: Exclude loose files in Producent folder (level 1) or Root (level 0)
+                    if (!item.isDirectory) {
+                        if (!isSearchingSubfolders) {
+                            if (currentDirDepth <= 1) return false;
+                        } else {
+                            const parentPath = getParentFolderPath(item.path);
+                            const parentDepth = getItemDepth(parentPath);
+                            if (parentDepth <= 1) return false;
+                        }
+                    }
+
+                    // Rule 3: Exclude items inside any "Archiwum" directory when searching subfolders
+                    if (isSearchingSubfolders) {
+                        const relPath = getRelativePathFromRoot(item.path).toLowerCase();
+                        const parts = relPath.split('\\').map(p => p.trim());
+                        if (parts.includes('archiwum')) {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                });
+            } else {
+                roleFiltered = baseList;
+            }
+
+            // Apply Custom Sorting
+            filteredItems = sortItems(roleFiltered, currentSortField, currentSortAsc);
+
+            renderFileList();
+
+            if (filteredItems.length > 0) {
+                let focusIdx = 0;
+                if (targetSelectPath) {
+                    const foundIdx = filteredItems.findIndex(i => i.path.toLowerCase() === targetSelectPath.toLowerCase());
+                    if (foundIdx !== -1) {
+                        focusIdx = foundIdx;
+                    }
+                    targetSelectPath = null;
+                }
+                setSelectedIndex(focusIdx);
+            } else {
+                setSelectedIndex(-1);
+                clearPreview();
+            }
+        }
+
+        // Render Table Rows with Code & Clean Name Badges
+        function renderFileList() {
+            fileListBody.innerHTML = '';
+            
+            filteredItems.forEach((item, index) => {
+                const row = document.createElement('div');
+                row.className = `file-row grid grid-cols-12 gap-1 px-3 py-1 items-center cursor-pointer transition text-xs border-b border-slate-800/30 ${index === selectedIndex ? 'selected' : 'hover:bg-slate-800/60'}`;
+                row.dataset.index = index;
+
+                const icon = item.isDirectory 
+                    ? '<i class="fa-solid fa-folder text-amber-400 mr-2"></i>'
+                    : getFileIcon(item.extension);
+
+                let badgeHtml = '';
+                if (currentUserRole === 'admin') {
+                    if (item.isDirectory && item.name.toLowerCase() === 'archiwum') {
+                        badgeHtml = '<span class="ml-2 text-[10px] bg-amber-950 text-amber-400 border border-amber-800/60 px-1.5 py-0.5 rounded font-sans font-bold">Archiwum</span>';
+                    } else if (!item.isDirectory) {
+                        const parentDepth = getItemDepth(getParentFolderPath(item.path));
+                        if (parentDepth <= 1) {
+                            badgeHtml = '<span class="ml-2 text-[10px] bg-blue-950 text-blue-400 border border-blue-800/60 px-1.5 py-0.5 rounded font-sans font-bold">Plik producenta</span>';
+                        }
+                    }
+                }
+
+                const displayRelPath = item.relativePath || getRelativePathFromRoot(item.path);
+                const cleanRel = displayRelPath.replace(/^\\+/, '');
+                const parts = cleanRel.split('\\').filter(p => p.length > 0);
+
+                let producerBadgeHtml = '';
+                if (parts.length > 1) {
+                    const producerName = parts[0];
+                    producerBadgeHtml = `<span class="ml-auto text-[10px] bg-blue-950/80 text-blue-300 border border-blue-700/60 px-1.5 py-0.5 rounded font-mono shrink-0 flex items-center gap-1 shadow-sm" title="Producent: ${escapeHtml(producerName)}"><i class="fa-solid fa-industry text-blue-400 text-[9px]"></i> ${escapeHtml(producerName)}</span>`;
+                }
+
+                const parsed = parseItemName(item.name);
+
+                let nameHtml = '';
+                if (parsed.codeStr) {
+                    nameHtml = `<span class="bg-slate-800 text-amber-300 font-bold border border-slate-700 px-1.5 py-0.5 rounded text-[11px] font-mono mr-1.5 shrink-0 shadow-sm" title="Kod: ${escapeHtml(parsed.codeStr)}">${escapeHtml(parsed.codeStr)}</span><span class="truncate ${item.isDirectory ? 'font-semibold text-slate-100' : 'text-slate-300'}">${escapeHtml(parsed.cleanName)}</span>`;
+                } else {
+                    nameHtml = `<span class="truncate ${item.isDirectory ? 'font-semibold text-slate-100' : 'text-slate-300'}">${escapeHtml(item.name)}</span>`;
+                }
+
+                row.innerHTML = `
+                    <div class="col-span-6 flex items-center truncate pr-2" title="${escapeHtml(displayRelPath)}">
+                        ${icon}
+                        ${nameHtml}
+                        ${producerBadgeHtml}
+                        ${badgeHtml}
+                    </div>
+                    <div class="col-span-2 text-right text-slate-400 uppercase text-[11px] truncate">${item.isDirectory ? 'KATALOG' : escapeHtml(item.extension)}</div>
+                    <div class="col-span-2 text-right text-slate-400 text-[11px] font-mono">${item.formattedSize}</div>
+                    <div class="col-span-2 text-right text-slate-400 text-[10px] font-mono">${formatDate(item.dateModified)}</div>
+                `;
+
+                row.onclick = () => {
+                    setSelectedIndex(index);
+                    fileListContainer.focus();
+                };
+
+                row.ondblclick = () => {
+                    if (item.isDirectory) {
+                        filterInput.value = '';
+                        loadDirectory(item.path);
+                    }
+                };
+
+                fileListBody.appendChild(row);
+            });
+        }
+
+        function isFileInArchiveFolder(fullPath) {
+            if (!fullPath) return false;
+            const relPath = getRelativePathFromRoot(fullPath).toLowerCase();
+            const parts = relPath.split('\\').map(p => p.trim());
+            return parts.includes('archiwum');
+        }
+
+        // Set Selected Row Index & Trigger Preview
+        function setSelectedIndex(index) {
+            const rows = fileListBody.querySelectorAll('.file-row');
+            rows.forEach(r => r.classList.remove('selected'));
+
+            if (index < 0 || index >= filteredItems.length) {
+                selectedIndex = -1;
+                currentSelectedPath = null;
+                clearPreview();
+                return;
+            }
+
+            selectedIndex = index;
+            const targetRow = rows[index];
+            if (targetRow) {
+                targetRow.classList.add('selected');
+                targetRow.scrollIntoView({ block: 'nearest' });
+            }
+
+            const item = filteredItems[selectedIndex];
+            currentSelectedPath = item.path;
+
+            const btnArchiveFile = document.getElementById('btn-archive-file');
+            const isUserAdmin = currentUser && currentUser.role === 'admin';
+            const isRoleAdmin = currentUserRole === 'admin';
+
+            // Update Download & Archive Button Link/Visibility
+            if (!item.isDirectory) {
+                btnDownloadFile.classList.remove('pointer-events-none', 'opacity-40');
+                btnDownloadFile.onclick = async (e) => {
+                    e.preventDefault();
+                    if (!currentSelectedPath) return;
+                    try {
+                        const res = await authenticatedFetch(`/api/fs/raw?path=${encodeURIComponent(currentSelectedPath)}`);
+                        if (res.ok) {
+                            const blob = await res.blob();
+                            const blobUrl = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = blobUrl;
+                            const fileName = currentSelectedPath.split('\\').pop() || 'plik';
+                            a.download = fileName;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+                        }
+                    } catch (err) {
+                        console.error("Błąd pobierania pliku:", err);
+                    }
+                };
+
+                const isInsideArchive = isFileInArchiveFolder(item.path);
+
+                if (isUserAdmin && isRoleAdmin && !isInsideArchive && btnArchiveFile) {
+                    btnArchiveFile.classList.remove('hidden');
+                } else if (btnArchiveFile) {
+                    btnArchiveFile.classList.add('hidden');
+                }
+            } else {
+                btnDownloadFile.onclick = null;
+                btnDownloadFile.classList.add('pointer-events-none', 'opacity-40');
+                if (btnArchiveFile) btnArchiveFile.classList.add('hidden');
+            }
+            
+            updatePreviewAndMeta(item);
+        }
+
+        // Clear Preview
+        function clearPreview() {
+            if (previewFilename) previewFilename.textContent = "Brak zaznaczenia";
+            showEmptyPreview("Brak plików do wyświetlenia");
+            oracleDescContainer.innerHTML = '<div class="text-slate-500 italic">Brak zaznaczonego pliku.</div>';
+            btnDownloadFile.onclick = null;
+            btnDownloadFile.classList.add('pointer-events-none', 'opacity-40');
+            const btnArchiveFile = document.getElementById('btn-archive-file');
+            if (btnArchiveFile) btnArchiveFile.classList.add('hidden');
+            if (activeMediaObjectUrl) {
+                URL.revokeObjectURL(activeMediaObjectUrl);
+                activeMediaObjectUrl = null;
+            }
+        }
+
+        // Update Preview and Metadata Pane for selected item
+        async function updatePreviewAndMeta(item) {
+            if (previewFilename) previewFilename.textContent = item.name;
+
+            try {
+                const metaRes = await authenticatedFetch(`/api/fs/meta?path=${encodeURIComponent(item.path)}`);
+                let meta = null;
+                if (metaRes.ok) {
+                    meta = await metaRes.json();
+                }
+
+                if (item.isDirectory) {
+                    showEmptyPreview(`Katalog: ${item.name}`);
+                } else {
+                    if (meta) {
+                        await renderFilePreview(item, meta);
+                    }
+                }
+
+                if (meta && meta.oracleDescriptionHtml) {
+                    oracleDescContainer.innerHTML = typeof DOMPurify !== 'undefined'
+                        ? DOMPurify.sanitize(meta.oracleDescriptionHtml)
+                        : meta.oracleDescriptionHtml;
+                } else {
+                    oracleDescContainer.innerHTML = '<div class="text-slate-500 italic">Brak danych w bazie SQL.</div>';
+                }
+
+            } catch (err) {
+                console.error("Błąd podglądu:", err);
+                if (!item.isDirectory) showEmptyPreview("Błąd podglądu");
+            }
+        }
+
+        // Render File Preview Content
+        async function renderFilePreview(item, meta) {
+            hideAllPreviews();
+
+            const kind = meta.previewKind;
+            const rawUrl = `/api/fs/raw?path=${encodeURIComponent(item.path)}`;
+
+            if (kind === 'docx') {
+                await renderWordPreview(rawUrl);
+            }
+            else if (kind === 'excel') {
+                await renderExcelPreview(rawUrl);
+            }
+            else if (kind === 'image') {
+                try {
+                    const res = await authenticatedFetch(rawUrl);
+                    const blob = await res.blob();
+                    if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+                    activeMediaObjectUrl = URL.createObjectURL(blob);
+                    previewImg.src = activeMediaObjectUrl;
+                    previewImageContainer.classList.remove('hidden');
+                } catch {
+                    showEmptyPreview("Błąd podglądu obrazu");
+                }
+            } 
+            else if (kind === 'video') {
+                try {
+                    const res = await authenticatedFetch(rawUrl);
+                    const blob = await res.blob();
+                    if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+                    activeMediaObjectUrl = URL.createObjectURL(blob);
+                    previewVideo.src = activeMediaObjectUrl;
+                    previewVideo.classList.remove('hidden');
+                    previewMediaContainer.classList.remove('hidden');
+                } catch {
+                    showEmptyPreview("Błąd podglądu wideo");
+                }
+            } 
+            else if (kind === 'audio') {
+                try {
+                    const res = await authenticatedFetch(rawUrl);
+                    const blob = await res.blob();
+                    if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+                    activeMediaObjectUrl = URL.createObjectURL(blob);
+                    previewAudio.src = activeMediaObjectUrl;
+                    previewAudio.classList.remove('hidden');
+                    previewMediaContainer.classList.remove('hidden');
+                } catch {
+                    showEmptyPreview("Błąd podglądu audio");
+                }
+            } 
+            else if (kind === 'pdf') {
+                try {
+                    const res = await authenticatedFetch(rawUrl);
+                    const blob = await res.blob();
+                    if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+                    activeMediaObjectUrl = URL.createObjectURL(blob);
+                    previewPdfFrame.src = activeMediaObjectUrl;
+                    previewPdfContainer.classList.remove('hidden');
+                } catch {
+                    showEmptyPreview("Błąd podglądu PDF");
+                }
+            } 
+            else if (kind === 'text' || kind === 'json' || kind === 'csv') {
+                try {
+                    const textRes = await authenticatedFetch(`/api/fs/text?path=${encodeURIComponent(item.path)}`);
+                    const textData = await textRes.json();
+                    
+                    previewCodeBlock.textContent = textData.content;
+                    previewCodeBlock.className = getPrismClass(meta.extension);
+                    if (window.Prism) Prism.highlightElement(previewCodeBlock);
+
+                    previewTextContainer.classList.remove('hidden');
+                } catch (err) {
+                    showEmptyPreview("Błąd podglądu");
+                }
+            } 
+            else {
+                try {
+                    const textRes = await authenticatedFetch(`/api/fs/text?path=${encodeURIComponent(item.path)}`);
+                    const textData = await textRes.json();
+                    previewHexContent.textContent = textData.content;
+                    previewHexContainer.classList.remove('hidden');
+                } catch {
+                    showEmptyPreview("Błąd podglądu");
+                }
+            }
+        }
+
+        // Word (.docx) Converter & Renderer via Mammoth.js
+        async function renderWordPreview(rawUrl) {
+            try {
+                docxRenderedContent.innerHTML = '<div class="text-center text-slate-500 py-10"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2"></i><br>Ładowanie dokumentu Word...</div>';
+                previewDocxContainer.classList.remove('hidden');
+
+                const res = await authenticatedFetch(rawUrl);
+                const arrayBuffer = await res.arrayBuffer();
+
+                const result = await mammoth.convertToHtml({ arrayBuffer: arrayBuffer });
+                if (result.value) {
+                    docxRenderedContent.innerHTML = typeof DOMPurify !== 'undefined'
+                        ? DOMPurify.sanitize(result.value, { ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i })
+                        : result.value;
+                } else {
+                    docxRenderedContent.innerHTML = '<div class="text-slate-500 italic p-4 font-mono">Błąd podglądu</div>';
+                }
+            } catch (err) {
+                docxRenderedContent.innerHTML = `<div class="text-slate-400 p-4 font-mono font-bold">Błąd podglądu</div>`;
+            }
+        }
+
+        // Excel (.xlsx, .xls, .xlsm) Converter & Renderer via SheetJS
+        async function renderExcelPreview(rawUrl) {
+            try {
+                excelSheetsBar.innerHTML = '';
+                excelTableContainer.innerHTML = '<div class="text-center text-slate-500 py-10"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2"></i><br>Ładowanie arkuszy Excel...</div>';
+                previewExcelContainer.classList.remove('hidden');
+
+                const res = await authenticatedFetch(rawUrl);
+                const arrayBuffer = await res.arrayBuffer();
+
+                currentWorkbook = XLSX.read(arrayBuffer, { type: 'array' });
+
+                if (currentWorkbook.SheetNames.length === 0) {
+                    excelTableContainer.innerHTML = '<div class="text-slate-500 italic p-4 font-mono">Błąd podglądu</div>';
+                    return;
+                }
+
+                currentWorkbook.SheetNames.forEach((name, idx) => {
+                    const btn = document.createElement('button');
+                    btn.className = `px-2.5 py-1 rounded text-xs transition border flex items-center gap-1 ${idx === 0 ? 'bg-emerald-600 text-white font-bold border-emerald-500' : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border-slate-700'}`;
+                    btn.innerHTML = `<i class="fa-solid fa-table text-[10px]"></i> ${escapeHtml(name)}`;
+                    
+                    btn.onclick = () => {
+                        Array.from(excelSheetsBar.children).forEach(c => {
+                            c.className = 'px-2.5 py-1 rounded text-xs transition border flex items-center gap-1 bg-slate-800 text-slate-300 hover:bg-slate-700 border-slate-700';
+                        });
+                        btn.className = 'px-2.5 py-1 rounded text-xs transition border flex items-center gap-1 bg-emerald-600 text-white font-bold border-emerald-500';
+                        renderExcelSheet(name);
+                    };
+
+                    excelSheetsBar.appendChild(btn);
+                });
+
+                renderExcelSheet(currentWorkbook.SheetNames[0]);
+
+            } catch (err) {
+                excelTableContainer.innerHTML = `<div class="text-slate-400 p-4 font-mono font-bold">Błąd podglądu</div>`;
+            }
+        }
+
+        // Render specific Excel Sheet into HTML table
+        function renderExcelSheet(sheetName) {
+            if (!currentWorkbook || !currentWorkbook.Sheets[sheetName]) return;
+            const sheet = currentWorkbook.Sheets[sheetName];
+            const htmlTable = XLSX.utils.sheet_to_html(sheet, { header: '', footer: '' });
+            excelTableContainer.innerHTML = typeof DOMPurify !== 'undefined'
+                ? DOMPurify.sanitize(htmlTable, { ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i })
+                : htmlTable;
+
+            const tableEl = excelTableContainer.querySelector('table');
+            if (tableEl) {
+                tableEl.className = 'excel-table';
+            }
+        }
+
+        // Render File Metadata
+        function renderFileMeta(meta) {
+            metaContainer.innerHTML = `
+                <div class="col-span-2 font-bold text-blue-400 border-b border-slate-800 pb-1 mb-1 flex justify-between">
+                    <span>${escapeHtml(meta.name)}</span>
+                    <span class="text-slate-400 text-[10px] font-normal">${escapeHtml(meta.mimeType)}</span>
+                </div>
+                <div><span class="text-slate-500">Rozmiar:</span> ${meta.formattedSize} (${meta.sizeBytes.toLocaleString()} B)</div>
+                <div><span class="text-slate-500">Rozszerzenie:</span> ${escapeHtml(meta.extension || '(brak)')}</div>
+                <div><span class="text-slate-500">Modyfikacja:</span> ${formatDate(meta.dateModified)}</div>
+                <div><span class="text-slate-500">Utworzono:</span> ${formatDate(meta.dateCreated)}</div>
+                <div class="col-span-2 border-t border-slate-800/60 pt-1 mt-1">
+                    <span class="text-slate-500">Atrybuty:</span> ${escapeHtml(meta.attributes)}
+                </div>
+            `;
+        }
+
+        function renderDirectoryMeta(item) {
+            metaContainer.innerHTML = `
+                <div class="col-span-2 font-bold text-amber-400 border-b border-slate-800 pb-1 mb-1">
+                    Katalog: ${escapeHtml(item.name)}
+                </div>
+                <div><span class="text-slate-500">Ścieżka:</span> ${escapeHtml(item.path)}</div>
+                <div><span class="text-slate-500">Modyfikacja:</span> ${formatDate(item.dateModified)}</div>
+                <div class="col-span-2 text-slate-400 text-[11px] mt-2">
+                    Naciśnij <kbd class="bg-blue-900 text-blue-300 px-1 py-0.5 rounded text-[10px]">Strzałkę w prawo (→)</kbd> lub <kbd class="bg-blue-900 text-blue-300 px-1 py-0.5 rounded text-[10px]">Enter</kbd>, aby wejść do folderu.
+                </div>
+            `;
+        }
+
+        function hideAllPreviews() {
+            previewEmpty.classList.add('hidden');
+            previewTextContainer.classList.add('hidden');
+            previewDocxContainer.classList.add('hidden');
+            previewExcelContainer.classList.add('hidden');
+            previewImageContainer.classList.add('hidden');
+            previewMediaContainer.classList.add('hidden');
+            previewVideo.classList.add('hidden');
+            previewAudio.classList.add('hidden');
+            previewPdfContainer.classList.add('hidden');
+            previewHexContainer.classList.add('hidden');
+
+            previewVideo.pause();
+            previewAudio.pause();
+        }
+
+        function showEmptyPreview(msg) {
+            hideAllPreviews();
+            previewEmpty.querySelector('span').textContent = msg;
+            previewEmpty.classList.remove('hidden');
+        }
+
+        function getFileIcon(ext) {
+            ext = (ext || '').toLowerCase();
+            if (['docx', 'doc'].includes(ext)) return '<i class="fa-solid fa-file-word text-blue-500 mr-2"></i>';
+            if (['xlsx', 'xls', 'xlsm', 'csv'].includes(ext)) return '<i class="fa-solid fa-file-excel text-emerald-500 mr-2"></i>';
+            if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) return '<i class="fa-solid fa-file-image text-emerald-400 mr-2"></i>';
+            if (['mp4', 'mkv', 'avi', 'mov', 'webm'].includes(ext)) return '<i class="fa-solid fa-file-video text-purple-400 mr-2"></i>';
+            if (['mp3', 'wav', 'flac', 'ogg'].includes(ext)) return '<i class="fa-solid fa-file-audio text-pink-400 mr-2"></i>';
+            if (ext === 'pdf') return '<i class="fa-solid fa-file-pdf text-red-400 mr-2"></i>';
+            if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return '<i class="fa-solid fa-file-zipper text-amber-500 mr-2"></i>';
+            if (['txt', 'md', 'log'].includes(ext)) return '<i class="fa-solid fa-file-lines text-slate-300 mr-2"></i>';
+            if (['cs', 'js', 'ts', 'html', 'css', 'json', 'xml', 'py'].includes(ext)) return '<i class="fa-solid fa-file-code text-blue-400 mr-2"></i>';
+            return '<i class="fa-solid fa-file text-slate-500 mr-2"></i>';
+        }
+
+        function getPrismClass(ext) {
+            ext = (ext || '').toLowerCase().replace('.', '');
+            if (ext === 'cs') return 'language-csharp';
+            if (ext === 'json') return 'language-json';
+            if (ext === 'js' || ext === 'ts') return 'language-javascript';
+            if (ext === 'html' || ext === 'xml') return 'language-markup';
+            if (ext === 'css') return 'language-css';
+            return 'language-none';
+        }
+
+        function formatDate(isoStr) {
+            if (!isoStr) return '';
+            const d = new Date(isoStr);
+            return d.toLocaleString('pl-PL', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+        }
+
+        // Keyboard Navigation
+        document.addEventListener('keydown', (e) => {
+            const loginOverlay = document.getElementById('login-overlay');
+            if (loginOverlay && !loginOverlay.classList.contains('hidden')) {
+                return;
+            }
+
+            const uploadModal = document.getElementById('upload-modal');
+            if (uploadModal && !uploadModal.classList.contains('hidden')) {
+                if (e.key === 'Escape') {
+                    closeUploadModal();
+                }
+                return;
+            }
+
+            const activeTag = document.activeElement ? document.activeElement.tagName : '';
+            const isInputFocused = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+
+            if (isInputFocused) {
+                if (document.activeElement === filterInput) {
+                    if (e.key === 'Escape') {
+                        filterInput.value = '';
+                        loadDirectory(addressInput.value);
+                        fileListContainer.focus();
+                        return;
+                    }
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value);
+                        fileListContainer.focus();
+                        return;
+                    }
+                    if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        fileListContainer.focus();
+                        if (filteredItems.length > 0) {
+                            setSelectedIndex(selectedIndex >= 0 ? selectedIndex : 0);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (e.key === '/') {
+                e.preventDefault();
+                filterInput.focus();
+                filterInput.select();
+                return;
+            }
+
+            if (e.key === 'Escape') {
+                filterInput.value = '';
+                loadDirectory(addressInput.value);
+                fileListContainer.focus();
+                return;
+            }
+
+            // Arrow Keys Navigation when focused on File List
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (selectedIndex < filteredItems.length - 1) {
+                    setSelectedIndex(selectedIndex + 1);
+                }
+            } 
+            else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (selectedIndex > 0) {
+                    setSelectedIndex(selectedIndex - 1);
+                }
+            } 
+            else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+                e.preventDefault();
+                if (selectedIndex >= 0 && selectedIndex < filteredItems.length) {
+                    const item = filteredItems[selectedIndex];
+                    if (item.isDirectory) {
+                        filterInput.value = '';
+                        loadDirectory(item.path);
+                    }
+                }
+            } 
+            else if (e.key === 'ArrowLeft' || e.key === 'Backspace') {
+                e.preventDefault();
+                navigateUp();
+            } 
+        });
+
+        // Event Handlers
+        btnUp.onclick = () => navigateUp();
+        
+        const btnSearchIcon = document.getElementById('btn-search-icon');
+        if (btnSearchIcon) {
+            btnSearchIcon.onclick = () => {
+                loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value);
+            };
+        }
+
+        chkSubfolders.onchange = () => {
+            loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value);
+        };
+    </script>
+</body>
+</html>
