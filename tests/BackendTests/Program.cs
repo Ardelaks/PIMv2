@@ -42,7 +42,7 @@ class Program
     static void Main(string[] args)
     {
         Console.WriteLine("================================================================================");
-        Console.WriteLine("        PIM.Backend - ZESTAW TESTÓW BEZPIECZEŃSTWA I POPRAWNOŚCI (BE-1 do BE-8)");
+        Console.WriteLine("  PIM.Backend - ZESTAW TESTÓW BEZPIECZEŃSTWA (BE-1..8, BE-RAW, BE-SEARCH, BE-CACHE)");
         Console.WriteLine("================================================================================");
         Console.WriteLine();
 
@@ -54,6 +54,9 @@ class Program
         TestBE6_JwtHardeningAndClaims();
         TestBE7_EliminationOfUncPathLeaks();
         TestBE8_IISWebConfigHardening();
+        TestBE_RAW_ObslugaBledowStrumieniowania();
+        TestBE_SEARCH_PathTraversalProtection();
+        TestBE_CACHE_SecurityIsolationAndNeverRemove();
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -509,6 +512,162 @@ class Program
         Assert(content.Contains("fileExtension=\".pdb\" allowed=\"false\""), "web.config blokuje pliki symboli .pdb");
         Assert(content.Contains("fileExtension=\".map\" allowed=\"false\""), "web.config blokuje pliki map źródeł .map");
         Assert(content.Contains("ipSecurity allowUnlisted=\"false\""), "web.config zawiera restrykcję ipSecurity allowUnlisted='false'");
+    }
+
+    static void TestBE_RAW_ObslugaBledowStrumieniowania()
+    {
+        Console.WriteLine("--- [BE-RAW-1] Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw (Q-05 / PDF Preview) ---");
+
+        string programPath = @"C:\Gemini\PIM\PIM.Backend\Program.cs";
+        string programContent = File.ReadAllText(programPath);
+
+        // 1. Weryfikacja nagłówka Cache-Control zapobiegającego buforowaniu wrażliwych PDF-ów
+        Assert(programContent.Contains("Cache-Control") && programContent.Contains("no-store, no-cache, must-revalidate"), 
+            "Odpowiedź /raw zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate");
+
+        // 2. Weryfikacja nagłówka Content-Disposition: inline
+        Assert(programContent.Contains("Content-Disposition") && programContent.Contains("inline; filename="), 
+            "Strumień pliku inline wysyła nagłówek Content-Disposition z nazwą pliku");
+
+        // 3. Weryfikacja obsługi FileNotFoundException ze zwróceniem JSON 404
+        Assert(programContent.Contains("catch (FileNotFoundException)") && programContent.Contains("Żądany plik nie został odnaleziony."), 
+            "Brak pliku w /raw zwraca HTTP 404 z obiektem JSON zamiast pustej odpowiedzi");
+
+        // 4. Weryfikacja obsługi błędów wejścia/wyjścia (I/O) z unikalnym errorId i HTTP 500
+        Assert(programContent.Contains("catch (Exception ex)") && 
+               programContent.Contains("logger.LogError(ex, \"Błąd odczytu/strumieniowania pliku w /raw") &&
+               programContent.Contains("StatusCodes.Status500InternalServerError"), 
+            "Błędy I/O lub awarie serwera w /raw są logowane z identyfikatorem errorId i zwracają HTTP 500");
+
+        // 5. Weryfikacja MIME typu dla plików PDF w FileSystemService
+        var mockConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "FileSystem:RootPath", Path.GetTempPath() }
+            })
+            .Build();
+
+        var fs = new FileSystemService(mockConfig, new OracleConnectionFactory(mockConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+        string mime = fs.GetMimeType("dokument_specyfikacji.pdf");
+        Assert(mime == "application/pdf", "GetMimeType poprawnie identyfikuje pliki PDF jako application/pdf");
+
+        // 6. Test rzucenia FileNotFoundException z ValidateAndResolvePath przy mustExist: true
+        bool fnfCaught = false;
+        try
+        {
+            fs.ValidateAndResolvePath("brakujacy_plik_xyz.pdf", mustExist: true);
+        }
+        catch (FileNotFoundException)
+        {
+            fnfCaught = true;
+        }
+        Assert(fnfCaught, "ValidateAndResolvePath(..., mustExist: true) rzuca FileNotFoundException na brakującym pliku");
+    }
+
+    static void TestBE_SEARCH_PathTraversalProtection()
+    {
+        Console.WriteLine("--- [BE-SEARCH-1] Blokada Path Traversal w wyszukiwarce /api/fs/search (S-01) ---");
+
+        string programPath = @"C:\Gemini\PIM\PIM.Backend\Program.cs";
+        string programContent = File.ReadAllText(programPath);
+
+        // 1. Weryfikacja sprawdzania parametrów query w Program.cs
+        Assert(programContent.Contains("query.Contains(\"..\")") && programContent.Contains("query.Contains('\\\\')") && programContent.Contains("query.Contains('/')"), 
+            "Endpoint /search w Program.cs weryfikuje sekwencje '..', '\\', '/' w parametrze query");
+
+        string fsPath = @"C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs";
+        string fsContent = File.ReadAllText(fsPath);
+
+        // 2. Weryfikacja kotwicy canonicalRoot w FastSearchDirectory
+        Assert(fsContent.Contains("canonicalRoot = Path.GetFullPath(rootPath)") && 
+               fsContent.Contains("!fsi.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase)"), 
+            "FastSearchDirectory wymusza kotwicę canonicalRoot zapobiegającą wyjściu poza korzeń zasobów");
+
+        // 3. Test FileSystemService.SearchSubdirectories odrzucający próby Path Traversal
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_Search_Test_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot }
+                })
+                .Build();
+
+            var fs = new FileSystemService(config, new OracleConnectionFactory(config), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+            var adminUser = new AuthenticatedUser("ADMIN", "admin", 100);
+
+            string[] invalidQueries = { "..", @"..\..\windows", "/etc/passwd", "test:colon", "test\0null" };
+            int rejectedCount = 0;
+
+            foreach (var q in invalidQueries)
+            {
+                try
+                {
+                    fs.SearchSubdirectories("", q, adminUser);
+                }
+                catch (ArgumentException)
+                {
+                    rejectedCount++;
+                }
+            }
+
+            Assert(rejectedCount == invalidQueries.Length, $"Wszystkie niebezpieczne zapytania traversal ({rejectedCount}/{invalidQueries.Length}) zostały odrzucone z wyjątkiem ArgumentException");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    static void TestBE_CACHE_SecurityIsolationAndNeverRemove()
+    {
+        Console.WriteLine("--- [BE-CACHE-1] Dedykowana pamięć podręczna bezpieczeństwa (S-04) ---");
+
+        string programPath = @"C:\Gemini\PIM\PIM.Backend\Program.cs";
+        string programContent = File.ReadAllText(programPath);
+
+        // 1. Weryfikacja rejestracji dedykowanego cache bezpieczeństwa dla AuthService w Program.cs
+        Assert(programContent.Contains("new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions())") &&
+               programContent.Contains("new AuthService(config, oracleFactory, securityCache, logger)"), 
+            "AuthService jest zarejestrowany z dedykowaną, odizolowaną instancją cache bezpieczeństwa");
+
+        string authPath = @"C:\Gemini\PIM\PIM.Backend\Services\AuthService.cs";
+        string authContent = File.ReadAllText(authPath);
+
+        // 2. Weryfikacja flagi NeverRemove dla wpisów bezpieczeństwa
+        Assert(authContent.Contains("Priority = CacheItemPriority.NeverRemove"), 
+            "AuthService oznacza wpisy unieważnionych tokenów i blokad lockout z priorytetem CacheItemPriority.NeverRemove");
+
+        // 3. Test odporności na zalanie pamięci podręcznej (Cache Eviction DoS)
+        var cacheOptions = new MemoryCacheOptions { SizeLimit = 3, CompactionPercentage = 0.5 };
+        var cache = new MemoryCache(cacheOptions);
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "Backend:JwtSecret", "VERY_SECURE_JWT_SECRET_FOR_CACHE_ISOLATION_TEST_32B" },
+                { "Backend:ApiKey", "1234567890123456" }
+            })
+            .Build();
+
+        var auth = new AuthService(config, new OracleConnectionFactory(config), cache, NullLogger<AuthService>.Instance);
+        string token = auth.GenerateToken("U_TEST", "user", 500);
+
+        // Unieważnienie tokenu (zapis z priorytetem NeverRemove)
+        auth.RevokeToken(token);
+        Assert(!auth.ValidateToken(token, out _), "Unieważniony token jest poprawnie odrzucany");
+
+        // Symulacja zalania pamięci cache innymi wpisami
+        for (int i = 0; i < 20; i++)
+        {
+            cache.Set($"flood_key_{i}", $"value_{i}", new MemoryCacheEntryOptions { Size = 1, Priority = CacheItemPriority.Low });
+        }
+
+        // Unieważniony token z NeverRemove nadal MUSI być obecny na czarnej liście!
+        Assert(!auth.ValidateToken(token, out _), "Wpis unieważnionego tokenu przetrwał próbę zalania pamięci cache (NeverRemove chroni przed Cache Eviction DoS)");
     }
 
     private static string Base64UrlEncode(byte[] input)

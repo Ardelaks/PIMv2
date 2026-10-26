@@ -337,8 +337,18 @@ public class FileSystemService
     {
         if (items.Count >= maxResults || currentDepth > maxDepth) return;
 
+        // Canonical root anchor verification (BE-SEARCH-1 / S-01)
+        var canonicalRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
         // Skip junctions / symlinks to prevent loops
         if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return;
+
+        // Skip if directory escapes canonical root
+        if (!dir.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(dir.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), canonicalRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
 
         if (dir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
             dir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
@@ -352,6 +362,12 @@ public class FileSystemService
             foreach (var fsi in dir.EnumerateFileSystemInfos(searchPattern, new EnumerationOptions { IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive }))
             {
                 if (items.Count >= maxResults) return;
+
+                // Bezwzględne pominięcie każdego wpisu leżącego poza canonicalRoot (BE-SEARCH-1 / S-01)
+                if (!fsi.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
                 if (fsi is DirectoryInfo subDir)
                 {
@@ -398,6 +414,8 @@ public class FileSystemService
 
                 if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
 
+                if (!subDir.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase)) continue;
+
                 if (!subDir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) &&
                     !subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) &&
                     !subDir.Name.Contains('~'))
@@ -419,6 +437,13 @@ public class FileSystemService
         if (string.IsNullOrWhiteSpace(query))
         {
             return GetDirectoryContents(startPath, user);
+        }
+
+        // Blokada Path Traversal w parametrze wyszukiwania (BE-SEARCH-1 / S-01)
+        if (query.Contains('\\') || query.Contains('/') || query.Contains(':') || query.Contains("..") || query.Contains('\0') ||
+            query.IndexOfAny(Path.GetInvalidFileNameChars().Where(c => c != '*' && c != '?').ToArray()) >= 0)
+        {
+            throw new ArgumentException("Nieprawidłowy parametr wyszukiwania (query zawiera niedozwolone znaki lub sekwencję traversalu).", nameof(query));
         }
 
         var cleanQuery = query.Trim();
@@ -444,11 +469,12 @@ public class FileSystemService
         var items = new ConcurrentBag<FileItemDto>();
         var searchPattern = $"*{cleanQuery}*";
         var rootInfo = new DirectoryInfo(currentPath);
+        var canonicalRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
         try
         {
             var subDirs = rootInfo.EnumerateDirectories("*", new EnumerationOptions { IgnoreInaccessible = true })
-                .Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0)
+                .Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0 && d.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             if (subDirs.Count > 0)

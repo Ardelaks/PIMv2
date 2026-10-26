@@ -138,7 +138,7 @@
     {
       "id": "BE-RAW-1",
       "priority": "High",
-      "status": "Planned",
+      "status": "Completed",
       "title": "Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw oraz nagłówek Cache-Control: no-store",
       "description": "Zastąpienie pustego bloku catch {} w endpointcie /api/fs/raw w PIM.Backend/Program.cs ustrukturyzowanym logowaniem z identyfikatorem errorId, zwracaniem dedykowanych kodów (403 dla BFLA, 404 z JSON dla braku pliku, 500 z errorId dla błędów wejścia/wyjścia) oraz ustawieniem nagłówka Cache-Control: no-store.",
       "files": [
@@ -154,7 +154,7 @@
     {
       "id": "BE-SEARCH-1",
       "priority": "High",
-      "status": "Planned",
+      "status": "Completed",
       "title": "Blokada Path Traversal w wyszukiwarce /api/fs/search (S-01)",
       "description": "Walidacja parametru query w FileSystemService i Program.cs pod kątem eliminacji sekwencji '\\', '/', ':', '..', '\\0' oraz filtracja wyników w FastSearchDirectory gwarantująca, że żaden zwrócony plik nie leży poza canonicalRoot.",
       "files": [
@@ -170,7 +170,7 @@
     {
       "id": "BE-CACHE-1",
       "priority": "Medium",
-      "status": "Planned",
+      "status": "Completed",
       "title": "Dedykowana instancja cache bezpieczeństwa dla tokenów i blokad (S-04)",
       "description": "Rozdzielenie pamięci podręcznej dla czarnej listy tokenów JWT i liczników lockout od pamięci podręcznej eksploratora plików/wyszukiwarki z ustawieniem CacheItemPriority.NeverRemove, chroniąc przed atakami Cache Eviction DoS.",
       "files": [

@@ -19,7 +19,15 @@ builder.Services.AddMemoryCache(options => options.SizeLimit = 2000);
 builder.Services.AddSingleton<IOracleConnectionFactory, OracleConnectionFactory>();
 builder.Services.AddSingleton<AmsiScanner>();
 builder.Services.AddSingleton<FileSystemService>();
-builder.Services.AddSingleton<AuthService>();
+builder.Services.AddSingleton<AuthService>(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var oracleFactory = sp.GetRequiredService<IOracleConnectionFactory>();
+    var logger = sp.GetRequiredService<ILogger<AuthService>>();
+    // Dedykowana, odizolowana instancja cache bezpieczeństwa dla tokenów JWT i blokad logowania (BE-CACHE-1 / S-04)
+    var securityCache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+    return new AuthService(config, oracleFactory, securityCache, logger);
+});
 builder.Services.AddSingleton<FileUploadService>();
 
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
@@ -308,8 +316,22 @@ api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, 
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
+        // Blokada Path Traversal w parametrze wyszukiwania (BE-SEARCH-1 / S-01)
+        if (!string.IsNullOrEmpty(query))
+        {
+            if (query.Contains('\\') || query.Contains('/') || query.Contains(':') || query.Contains("..") || query.Contains('\0') ||
+                query.IndexOfAny(Path.GetInvalidFileNameChars().Where(c => c != '*' && c != '?').ToArray()) >= 0)
+            {
+                return Results.BadRequest(new { success = false, message = "Nieprawidłowy parametr wyszukiwania (query zawiera niedozwolone znaki lub sekwencję traversalu)." });
+            }
+        }
+
         var result = fs.SearchSubdirectories(path, query, currentUser);
         return Results.Ok(result);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { success = false, message = ex.Message });
     }
     catch (UnauthorizedAccessException)
     {
@@ -408,7 +430,7 @@ var inlineSafeExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     ".txt", ".csv", ".json", ".mp3", ".mp4", ".webm"
 };
 
-api.MapGet("/raw", (HttpContext context, FileSystemService fs, string path) =>
+api.MapGet("/raw", (HttpContext context, FileSystemService fs, ILogger<Program> logger, string path) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
@@ -417,9 +439,10 @@ api.MapGet("/raw", (HttpContext context, FileSystemService fs, string path) =>
         fs.EnsureVisibleTo(validatedPath, currentUser);
         var contentType = fs.GetMimeType(validatedPath);
 
-        // Nagłówki bezpieczeństwa dla serwowanej zawartości (OWASP / F-12)
+        // Nagłówki bezpieczeństwa i ochrony buforowania dla serwowanej zawartości (OWASP / F-12 / BE-RAW-1)
         context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
         context.Response.Headers.Append("Content-Security-Policy", "sandbox; default-src 'none'");
+        context.Response.Headers.Append("Cache-Control", "no-store, no-cache, must-revalidate");
 
         string ext = Path.GetExtension(validatedPath).ToLowerInvariant();
         if (!inlineSafeExtensions.Contains(ext))
@@ -428,15 +451,22 @@ api.MapGet("/raw", (HttpContext context, FileSystemService fs, string path) =>
             return Results.File(validatedPath, contentType: "application/octet-stream", fileDownloadName: Path.GetFileName(validatedPath));
         }
 
+        context.Response.Headers.Append("Content-Disposition", $"inline; filename=\"{Path.GetFileName(validatedPath)}\"");
         return Results.File(validatedPath, contentType: contentType, enableRangeProcessing: true);
     }
     catch (UnauthorizedAccessException)
     {
         return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
-    catch
+    catch (FileNotFoundException)
     {
-        return Results.NotFound();
+        return Results.NotFound(new { success = false, message = "Żądany plik nie został odnaleziony." });
+    }
+    catch (Exception ex)
+    {
+        var errorId = Guid.NewGuid().ToString("N")[..8];
+        logger.LogError(ex, "Błąd odczytu/strumieniowania pliku w /raw. Path={Path}, ErrorId={ErrorId}", path, errorId);
+        return Results.Json(new { success = false, message = $"Błąd odczytu pliku z serwera. Kod błędu: {errorId}", errorId }, statusCode: StatusCodes.Status500InternalServerError);
     }
 });
 

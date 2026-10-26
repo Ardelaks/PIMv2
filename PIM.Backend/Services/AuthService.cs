@@ -212,7 +212,8 @@ public class AuthService
                 _cache.Set(revokeKey, true, new MemoryCacheEntryOptions
                 {
                     Size = 1,
-                    AbsoluteExpirationRelativeToNow = timeToLive
+                    AbsoluteExpirationRelativeToNow = timeToLive,
+                    Priority = CacheItemPriority.NeverRemove
                 });
             }
         }
@@ -270,7 +271,8 @@ public class AuthService
         _cache.Set($"login_attempts_{key}", attempts, new MemoryCacheEntryOptions
         {
             Size = 1,
-            AbsoluteExpirationRelativeToNow = LockoutWindow
+            AbsoluteExpirationRelativeToNow = LockoutWindow,
+            Priority = CacheItemPriority.NeverRemove
         });
     }
 
