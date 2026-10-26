@@ -18,16 +18,16 @@
 | **ARCH-2** | 🏛️ Gemini Architect | Nowy model autentykacji (HTTP-Only Cookie + CSRF) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **ARCH-3** | 🏛️ Gemini Architect | Szyfrowanie magistrali Frontend ➔ Backend (HTTPS) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **ARCH-4** | 🏛️ Gemini Architect | Architektura bezpiecznego podglądu PDF i odblokowanie CSP | 🔴 Blokujący | `[x] Zrealizowane (specs/architecture.md)` |
-| **FE-PDF-1** | 🎨 Gemini Frontend Dev | **Naprawa błędu podglądu PDF w CSP i obsługa Bloba w iframe (Q-02)** | 🔴 Blokujący | `[ ] DO REALIZACJI (NAJWYŻSZY PRIORYTET)` |
-| **FE-DEPTH-1** | 🎨 Gemini Frontend Dev | Niezależne od rootPath obliczanie głębokości folderu i uploadu (Q-01) | 🟠 Wysoki | `[ ] DO REALIZACJI` |
-| **FE-HTTPS-1** | 🎨 Gemini Frontend Dev | Wymuszenie HTTPS dla BaseUrl w środowisku produkcyjnym (S-06) | 🟡 Średni | `[ ] DO REALIZACJI` |
-| **FE-TEST-1** | 🎨 Gemini Frontend Dev | Rozbudowa testów automatycznych `FrontendTests` o frame-src i PDF | 🟡 Średni | `[ ] DO REALIZACJI` |
+| **FE-PDF-1** | 🎨 Gemini Frontend Dev | **Naprawa błędu podglądu PDF w CSP i obsługa Bloba w iframe (Q-02)** | 🔴 Blokujący | `[x] Zrealizowane` |
+| **FE-DEPTH-1** | 🎨 Gemini Frontend Dev | Niezależne od rootPath obliczanie głębokości folderu i uploadu (Q-01) | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-HTTPS-1** | 🎨 Gemini Frontend Dev | Wymuszenie HTTPS dla BaseUrl w środowisku produkcyjnym (S-06) | 🟡 Średni | `[x] Zrealizowane` |
+| **FE-TEST-1** | 🎨 Gemini Frontend Dev | Rozbudowa testów automatycznych `FrontendTests` o frame-src i PDF | 🟡 Średni | `[x] Zrealizowane (93/93 testów PASS)` |
 | **BE-RAW-1** | ⚙️ Gemini Backend Dev | Obsługa błędów, logowanie z errorId w /raw i Cache-Control: no-store | 🟠 Wysoki | `[x] Zrealizowane` |
 | **BE-SEARCH-1** | ⚙️ Gemini Backend Dev | Blokada Path Traversal w wyszukiwarce /search (S-01) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **BE-CACHE-1** | ⚙️ Gemini Backend Dev | Dedykowany cache bezpieczeństwa dla tokenów i blokad (S-04) | 🟡 Średni | `[x] Zrealizowane` |
 | **BE-1 .. 8** | ⚙️ Gemini Backend Dev | Zrealizowane zadania bazowe Backend (BFLA, upload, JWT, web.config)| 🟠 Wysoki | `[x] Zrealizowane (65/65 testów PASS)` |
-| **FE-1 .. 8** | 🎨 Gemini Frontend Dev | Zrealizowane zadania bazowe Frontend (DOMPurify, CSRF, cookie) | 🟠 Wysoki | `[x] Zrealizowane (77/77 testów PASS)` |
-| **QA-AUD-2** | 🛡️ Claude Code QA (RO) | Całościowy audyt bezpieczeństwa poprawek podglądu PDF i raport | 🔍 Audyt | `[ ] Oczekuje na implementację FE/BE` |
+| **FE-1 .. 8** | 🎨 Gemini Frontend Dev | Zrealizowane zadania bazowe Frontend (DOMPurify, CSRF, cookie) | 🟠 Wysoki | `[x] Zrealizowane (93/93 testów PASS)` |
+| **QA-AUD-2** | 🛡️ Claude Code QA (RO) | Całościowy audyt bezpieczeństwa poprawek podglądu PDF i raport | 🔍 Audyt | `[ ] Gotowy do audytu QA (implementacja FE/BE zakończona, 158/158 testów PASS)` |
 
 ---
 

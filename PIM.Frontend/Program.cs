@@ -27,7 +27,16 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.AddHttpClient("BackendClient", (sp, client) =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
-    var baseUrl = config["BackendApi:BaseUrl"] ?? "http://localhost:50086";
+    var env = sp.GetRequiredService<IWebHostEnvironment>();
+    var baseUrl = config["BackendApi:BaseUrl"];
+    if (string.IsNullOrWhiteSpace(baseUrl))
+    {
+        if (env.IsProduction())
+        {
+            throw new InvalidOperationException("Krytyczny błąd konfiguracji produkcyjnej: BackendApi:BaseUrl musi być skonfigurowany jako poprawny adres HTTPS.");
+        }
+        baseUrl = "http://localhost:50086";
+    }
     client.BaseAddress = new Uri(baseUrl);
     client.Timeout = TimeSpan.FromMinutes(10);
 });
@@ -94,12 +103,19 @@ if (string.IsNullOrWhiteSpace(configuredFrontendApiKey) || configuredFrontendApi
 }
 
 var configuredBackendBaseUrl = app.Configuration["BackendApi:BaseUrl"];
-if (string.IsNullOrWhiteSpace(configuredBackendBaseUrl))
+if (app.Environment.IsProduction())
 {
-    if (!app.Environment.IsDevelopment())
+    if (string.IsNullOrWhiteSpace(configuredBackendBaseUrl) || 
+        !Uri.TryCreate(configuredBackendBaseUrl, UriKind.Absolute, out var uri) || 
+        uri.Scheme != Uri.UriSchemeHttps)
     {
-        throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'BackendApi:BaseUrl' nie jest skonfigurowany. W środowisku produkcyjnym podaj adres HTTPS wewnętrznego API (np. https://backend-host).");
+        throw new InvalidOperationException(
+            "Krytyczny błąd konfiguracji produkcyjnej: BackendApi:BaseUrl musi być poprawnym adresem HTTPS.");
     }
+}
+else if (string.IsNullOrWhiteSpace(configuredBackendBaseUrl) && !app.Environment.IsDevelopment())
+{
+    throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'BackendApi:BaseUrl' nie jest skonfigurowany.");
 }
 
 if (!app.Environment.IsDevelopment())
@@ -134,6 +150,8 @@ app.Use(async (context, next) =>
         "font-src 'self' data:; " +
         "img-src 'self' blob: data:; " +
         "media-src 'self' blob:; " +
+        "frame-src 'self' blob:; " +
+        "worker-src 'self' blob:; " +
         "connect-src 'self'; " +
         "frame-ancestors 'self'; " +
         "object-src 'none'; " +
@@ -197,7 +215,15 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
         sessionToken = context.Request.Cookies["__Host-pim"];
     }
 
-    var backendBaseUrl = config["BackendApi:BaseUrl"] ?? "http://localhost:50086";
+    var backendBaseUrl = config["BackendApi:BaseUrl"];
+    if (string.IsNullOrWhiteSpace(backendBaseUrl))
+    {
+        if (app.Environment.IsProduction())
+        {
+            throw new InvalidOperationException("Krytyczny błąd konfiguracji produkcyjnej: BackendApi:BaseUrl musi być poprawnym adresem HTTPS.");
+        }
+        backendBaseUrl = "http://localhost:50086";
+    }
     var apiKey = config["BackendApi:ApiKey"];
     if (string.IsNullOrWhiteSpace(apiKey))
     {
@@ -216,12 +242,14 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
     var client = httpClientFactory.CreateClient("BackendClient");
     using var requestMessage = new HttpRequestMessage(new HttpMethod(context.Request.Method), targetUri);
 
-    // Forward incoming request headers except Host, Cookie, and Authorization (which we manage)
+    // Forward incoming request headers except Host, Cookie, Authorization, and hop-by-hop headers
     foreach (var header in context.Request.Headers)
     {
         if (header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
             header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
-            header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+            header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+            header.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
+            header.Key.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
         {
             continue;
         }
@@ -332,6 +360,10 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
         }
 
         context.Response.Headers.Remove("transfer-encoding");
+        if (!context.Response.Headers.ContainsKey("Cache-Control"))
+        {
+            context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+        }
 
         await responseMessage.Content.CopyToAsync(context.Response.Body, context.RequestAborted);
     }

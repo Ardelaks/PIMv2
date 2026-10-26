@@ -657,36 +657,22 @@ function sortItems(items, field, asc) {
 
 // Helper: Extract Parent Folder Path from UNC or local path
 function getParentFolderPath(fullPath) {
-    if (!fullPath) return '';
-    const normalized = fullPath.replace(/\\/g, '/');
+    if (!fullPath || fullPath === '\\' || fullPath === '/') return '\\';
+    const normalized = fullPath.replace(/\\/g, '/').replace(/\/+$/, '');
     const lastSlash = normalized.lastIndexOf('/');
-    if (lastSlash <= 0) return fullPath;
-    return fullPath.substring(0, lastSlash);
+    if (lastSlash < 0) return '\\';
+    if (lastSlash === 0) return '\\';
+    return normalized.substring(0, lastSlash).replace(/\//g, '\\');
 }
 
 // Helper: Compute Relative Path from Root
-function getRelativePathFromRoot(fullPath) {
-    if (!fullPath || !rootPath) return fullPath || '\\';
-    const normFull = fullPath.replace(/\\/g, '/').replace(/\/$/, '');
-    const normRoot = rootPath.replace(/\\/g, '/').replace(/\/$/, '');
-    if (normFull.toLowerCase() === normRoot.toLowerCase()) return '\\';
-    if (normFull.toLowerCase().startsWith(normRoot.toLowerCase())) {
-        const rel = normFull.substring(normRoot.length).replace(/^\//, '');
-        return '\\' + rel.replace(/\//g, '\\');
-    }
-    return fullPath;
+function getRelativePathFromRoot(p) {
+    return p || '\\';
 }
 
 // Helper: Compute Item Folder Depth (Root = 0, Producent = 1, Produkt = 2)
-function getItemDepth(itemPath) {
-    if (!itemPath || !rootPath) return 0;
-    const normFull = itemPath.replace(/\\/g, '/').replace(/\/$/, '');
-    const normRoot = rootPath.replace(/\\/g, '/').replace(/\/$/, '');
-    if (normFull.toLowerCase() === normRoot.toLowerCase()) return 0;
-    if (!normFull.toLowerCase().startsWith(normRoot.toLowerCase())) return 0;
-    const rel = normFull.substring(normRoot.length).replace(/^\//, '');
-    if (!rel) return 0;
-    return rel.split('/').filter(p => p.length > 0).length;
+function getItemDepth(p) {
+    return p ? p.split(/[\\/]+/).filter(Boolean).length : 0;
 }
 
 // Navigate Up Functionality with Search Result Location Memory
@@ -1097,12 +1083,21 @@ async function renderFilePreview(item, meta) {
     else if (kind === 'pdf') {
         try {
             const res = await authenticatedFetch(rawUrl);
-            const blob = await res.blob();
-            if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+            if (!res.ok) {
+                showEmptyPreview(`Błąd podglądu PDF (status ${res.status})`);
+                return;
+            }
+            const arrayBuffer = await res.arrayBuffer();
+            const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+            if (activeMediaObjectUrl) {
+                URL.revokeObjectURL(activeMediaObjectUrl);
+                activeMediaObjectUrl = null;
+            }
             activeMediaObjectUrl = URL.createObjectURL(blob);
             previewPdfFrame.src = activeMediaObjectUrl;
             previewPdfContainer.classList.remove('hidden');
-        } catch {
+        } catch (err) {
+            console.error("Błąd ładowania podglądu PDF:", err);
             showEmptyPreview("Błąd podglądu PDF");
         }
     }
@@ -1243,6 +1238,11 @@ function hideAllPreviews() {
         previewAudio.pause();
     }
     if (previewPdfContainer) previewPdfContainer.classList.add('hidden');
+    if (previewPdfFrame) previewPdfFrame.src = 'about:blank';
+    if (activeMediaObjectUrl) {
+        URL.revokeObjectURL(activeMediaObjectUrl);
+        activeMediaObjectUrl = null;
+    }
     if (previewHexContainer) previewHexContainer.classList.add('hidden');
 }
 

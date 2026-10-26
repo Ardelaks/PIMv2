@@ -312,7 +312,7 @@
     {
       "id": "FE-PDF-1",
       "priority": "High",
-      "status": "Planned",
+      "status": "Completed",
       "title": "Naprawa błędu podglądu PDF w CSP oraz bezpieczna obsługa Bloba w iframe (Q-02)",
       "description": "Rozbudowa nagłówka CSP w PIM.Frontend/Program.cs o dyrektywy 'frame-src 'self' blob:;' oraz 'worker-src 'self' blob:;'. W PIM.Frontend/wwwroot/js/app.js dodanie asercji res.ok, pobieranie surowego bufora przez res.arrayBuffer(), jawne tworzenie new Blob([buffer], { type: 'application/pdf' }) oraz resetowanie iframe.src = 'about:blank' i zwalnianie URL.revokeObjectURL w hideAllPreviews.",
       "files": [
@@ -330,7 +330,7 @@
     {
       "id": "FE-DEPTH-1",
       "priority": "High",
-      "status": "Planned",
+      "status": "Completed",
       "title": "Niezależne od rootPath obliczanie głębokości folderu i wyświetlanie przycisku uploadu (Q-01)",
       "description": "Korekta funkcji getItemDepth oraz getRelativePathFromRoot w PIM.Frontend/wwwroot/js/app.js, aby operowały bezpośrednio na ścieżkach względnych bez zależności od zmiennej rootPath, przywracając prawidłowe wyświetlanie przycisku uploadu oraz reguły nazewnictwa plików.",
       "files": [
@@ -345,7 +345,7 @@
     {
       "id": "FE-HTTPS-1",
       "priority": "Medium",
-      "status": "Planned",
+      "status": "Completed",
       "title": "Wymuszenie protokołu HTTPS dla połączeń Gateway ➔ Backend w środowisku produkcyjnym (S-06)",
       "description": "Weryfikacja w PIM.Frontend/Program.cs podczas startu w środowisku Production, że adres BackendApi:BaseUrl posiada schemat HTTPS, oraz usunięcie niezabezpieczonych fallbacków do http://localhost.",
       "files": [
@@ -359,7 +359,7 @@
     {
       "id": "FE-TEST-1",
       "priority": "Medium",
-      "status": "Planned",
+      "status": "Completed",
       "title": "Rozbudowa testów automatycznych FrontendTests o weryfikację frame-src i podglądu PDF",
       "description": "Dodanie w tests/FrontendTests/Program.cs asercji sprawdzających obecność dyrektywy frame-src 'self' blob: w CSP oraz poprawne konstruowanie obiektów Blob dla podglądu PDF.",
       "files": [

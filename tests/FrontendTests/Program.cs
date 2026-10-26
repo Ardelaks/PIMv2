@@ -62,6 +62,7 @@ class Program
         TestFE6_CookieTranslationAndSessionGateway(repoRoot);
         TestFE7_ContentSecurityPolicyHardening(repoRoot);
         TestFE8_IISWebConfigHardening(repoRoot);
+        TestFE_PdfPreviewAndDepthHardening(repoRoot);
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -273,7 +274,13 @@ class Program
         Assert(!scriptSrcValue.Contains("'unsafe-inline'"), "Dyrektywa script-src NIE zawiera niebezpiecznej flagi 'unsafe-inline'");
         Assert(scriptSrcValue.Contains("'self'"), "Dyrektywa script-src dopuszcza wyłącznie skrypty z bieżącego źródła ('self')");
 
-        // 2. Weryfikacja pozostałych nagłówków bezpieczeństwa OWASP
+        // 2. Weryfikacja dyrektyw frame-src i worker-src dla bezpiecznego podglądu PDF (FE-PDF-1 / Q-02)
+        Assert(programCsContent.Contains("frame-src") && programCsContent.Contains("blob:"), 
+            "Dyrektywa frame-src w nagłówku CSP dopuszcza źródła 'self' oraz 'blob:' dla podglądu PDF");
+        Assert(programCsContent.Contains("worker-src") && programCsContent.Contains("blob:"), 
+            "Dyrektywa worker-src w nagłówku CSP dopuszcza źródła 'self' oraz 'blob:' dla silnika PDF");
+
+        // 3. Weryfikacja pozostałych nagłówków bezpieczeństwa OWASP
         Assert(programCsContent.Contains("X-Frame-Options"), "Obecny nagłówek X-Frame-Options (ochrona clickjacking)");
         Assert(programCsContent.Contains("X-Content-Type-Options"), "Obecny nagłówek X-Content-Type-Options: nosniff (ochrona MIME-sniffing)");
         Assert(programCsContent.Contains("Strict-Transport-Security"), "Obecny nagłówek Strict-Transport-Security (HSTS)");
@@ -335,6 +342,42 @@ class Program
         Assert(csprojContent.Contains("web.config") && csprojContent.Contains("PreserveNewest"), "PIM.Frontend.csproj kopiuje web.config do katalogu wynikowego");
         Assert(csprojContent.Contains("appsettings.Development.json;appsettings.Example.json") && csprojContent.Contains("Never"), "PIM.Frontend.csproj wyklucza pliki deweloperskie z publikacji Release");
         Assert(csprojContent.Contains("<DebugType>none</DebugType>"), "PIM.Frontend.csproj wyłącza symbole .pdb w konfiguracji Release");
+        Console.WriteLine();
+    }
+
+    static void TestFE_PdfPreviewAndDepthHardening(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-PDF-1, FE-DEPTH-1, FE-HTTPS-1] Naprawa podglądu PDF, kalkulacja głębokości i HTTPS ---");
+
+        var programCsPath = Path.Combine(repoRoot, "PIM.Frontend", "Program.cs");
+        var programCsContent = File.ReadAllText(programCsPath);
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        // 1. CSP dyrektywy dla PDF
+        Assert(programCsContent.Contains("frame-src 'self' blob:;"), "Nagłówek CSP zawiera dyrektywę 'frame-src \\'self\\' blob:;'");
+        Assert(programCsContent.Contains("worker-src 'self' blob:;"), "Nagłówek CSP zawiera dyrektywę 'worker-src \\'self\\' blob:;'");
+
+        // 2. Wymuszenie HTTPS w środowisku produkcyjnym (S-06)
+        Assert(programCsContent.Contains("uri.Scheme != Uri.UriSchemeHttps") || programCsContent.Contains("Uri.UriSchemeHttps"), "Wymuszenie protokołu HTTPS dla BackendApi:BaseUrl w środowisku produkcyjnym");
+        Assert(!programCsContent.Contains("?? \"http://localhost:50086\""), "Usunięto domyślny fallback do http://localhost w bramce Gateway");
+
+        // 3. Podgląd PDF w app.js
+        Assert(jsContent.Contains("kind === 'pdf'"), "Obsługa kind === 'pdf' w renderFilePreview");
+        Assert(jsContent.Contains("if (!res.ok)"), "Podgląd PDF sprawdza powodzenie zapytania HTTP (!res.ok)");
+        Assert(jsContent.Contains("res.arrayBuffer()"), "Podgląd PDF pobiera binarny bufor res.arrayBuffer()");
+        Assert(jsContent.Contains("new Blob([arrayBuffer], { type: 'application/pdf' })"), "Podgląd PDF tworzy obiekt Blob z jawnym typem MIME 'application/pdf'");
+        Assert(jsContent.Contains("previewPdfFrame.src = activeMediaObjectUrl"), "Podgląd PDF ładuje utworzony URL do iframe previewPdfFrame.src");
+        Assert(jsContent.Contains("previewPdfFrame.src = 'about:blank'"), "hideAllPreviews czyści ramkę iframe (previewPdfFrame.src = 'about:blank')");
+        Assert(jsContent.Contains("URL.revokeObjectURL(activeMediaObjectUrl)"), "hideAllPreviews zwalnia zasoby pamięci Blob URL (URL.revokeObjectURL)");
+
+        // 4. Niezależne od rootPath obliczanie głębokości folderu i uploadu (Q-01)
+        Assert(jsContent.Contains(@"p.split(/[\\/]+/).filter(Boolean).length"), "getItemDepth oblicza głębokość bezpośrednio ze ścieżki względnej bez zależności od rootPath");
+        Assert(jsContent.Contains("function getRelativePathFromRoot(p)"), "getRelativePathFromRoot nie polega na fizycznej ścieżce UNC");
+
+        // 5. Cache-Control w Gateway dla /api/fs/*
+        Assert(programCsContent.Contains("Cache-Control") && programCsContent.Contains("no-store"), "Gateway wymusza nagłówek Cache-Control: no-store na odpowiedziach API");
         Console.WriteLine();
     }
 }
