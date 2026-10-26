@@ -42,8 +42,8 @@ def log_agent_header(agent_config: dict, step_name: str):
     color = agent_config.get("color", CYAN)
     name = agent_config.get("name", "Agent")
     role = agent_config.get("role", "")
-    read_only = agent_config.get("read_only", False)
-    perm_label = f"{YELLOW}[TRYB: READ-ONLY]{RESET}" if read_only else f"{GREEN}[TRYB: WRITE/FULL]{RESET}"
+    read_only_code = agent_config.get("read_only_code", False)
+    perm_label = f"{YELLOW}[CODE: READ-ONLY | SPECS: WRITE]{RESET}" if read_only_code else f"{GREEN}[FULL-ACCESS]{RESET}"
     
     print(f"\n{color}{BOLD}------------------------------------------------------------------------")
     print(f"  {icon} [{name}] - {role} {perm_label}")

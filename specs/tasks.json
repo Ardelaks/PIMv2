@@ -1,12 +1,14 @@
 {
   "project_name": "PIM (Product Information Management)",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "architecture_model": "Two-Tier IIS Deployment (DMZ Gateway + Internal LAN API)",
+  "target_objective": "ZAPOZNAJ SIĘ Z DANYMI W SPECS. NAPRAW BŁĄD PODGLĄDU pdf",
   "security_qa_mode": "READ_ONLY",
   "backend_tasks": [
     {
       "id": "BE-1",
       "priority": "High",
+      "status": "Completed",
       "title": "Startup Guards i blokada sekretów DEV-ONLY",
       "description": "Wykluczenie plików deweloperskich appsettings.Development.json i appsettings.Example.json z publikacji Release w PIM.Backend.csproj oraz asercja w Program.cs blokująca uruchomienie na produkcji z sekretami testowymi lub pustymi wartościami.",
       "files": [
@@ -22,6 +24,7 @@
     {
       "id": "BE-2",
       "priority": "High",
+      "status": "Completed",
       "title": "Global Exception Handler z unikalnym errorId i eliminacja wycieków ex.Message",
       "description": "Rejestracja app.UseExceptionHandler jako pierwszego middleware w potoku ASP.NET Core oraz zastąpienie zwracania ex.Message w FileUploadService i kontrolerach uniwersalnym obiektem JSON z kodem errorId.",
       "files": [
@@ -38,6 +41,7 @@
     {
       "id": "BE-3",
       "priority": "High",
+      "status": "Completed",
       "title": "Serwerowa autoryzacja zasobów i ochrona BFLA (katalog ARCHIWUM)",
       "description": "Weryfikacja uprawnień EnsureVisibleTo dla użytkowników o roli 'user' uniemożliwiająca dostęp do folderu ARCHIWUM, skrótów 8.3 z symbolem tyldy (~) oraz plików luźnych na poziomie głównym i poziomie producenta we wszystkich endpointach odczytu.",
       "files": [
@@ -53,6 +57,7 @@
     {
       "id": "BE-4",
       "priority": "High",
+      "status": "Completed",
       "title": "Ochrona przed atakiem Account Lockout DoS",
       "description": "Weryfikacja liczby nieudanych prób logowania w AuthService w oparciu o adres IP klienta przekazany z bramki w nagłówku X-PIM-Client-IP, zapobiegając blokadzie globalnej kont z jednego źródła.",
       "files": [
@@ -68,6 +73,7 @@
     {
       "id": "BE-5",
       "priority": "High",
+      "status": "Completed",
       "title": "Skanowanie uploadowanych plików przez Windows Defender / AMSI w kwarantannie",
       "description": "Zapis każdego przesyłanego pliku w bezpiecznym katalogu kwarantanny (%TEMP%\\PIM_Quarantine), wykonanie skanu antywirusowego Windows Defender (MpCmdRun.exe) i przeniesienie na docelowy udział SMB dopiero po pomyślnej weryfikacji.",
       "files": [
@@ -83,6 +89,7 @@
     {
       "id": "BE-6",
       "priority": "Medium",
+      "status": "Completed",
       "title": "Utwardzenie tokenów JWT (HS256, claims iss/aud, exp mandatory, 60m TTL)",
       "description": "Skrócenie czasu życia tokenu sesyjnego do 60 minut, wymuszenie obecności i walidacji claimu exp, dodanie claims iss (PIM.Backend) i aud (PIM.Frontend) oraz weryfikacja poprawności nagłówka alg (HS256) i typ (JWT).",
       "files": [
@@ -98,6 +105,7 @@
     {
       "id": "BE-7",
       "priority": "Medium",
+      "status": "Completed",
       "title": "Eliminacja wycieków pełnych ścieżek fizycznych UNC",
       "description": "Usunięcie ujawniania rootPath z odpowiedzi endpointu /api/fs/version oraz zamiana pełnych ścieżek fizycznych na ścieżki względne w obiektach FileItemDto i UploadResult.",
       "files": [
@@ -114,6 +122,7 @@
     {
       "id": "BE-8",
       "priority": "High",
+      "status": "Completed",
       "title": "Konfiguracja IIS web.config dla PIM.Backend",
       "description": "Utworzenie pliku web.config dla PIM.Backend z obsługą AspNetCore in-process, blokadą czasowników unlisted (zezwolenie tylko na GET, HEAD, POST), wyłączeniem nagłówków Server/X-Powered-By oraz regułą ipSecurity dopuszczającą tylko IP serwera Frontend.",
       "files": [
@@ -125,12 +134,60 @@
         "customHeaders usuwa nagłówek X-Powered-By, a requestFiltering usuwa Server",
         "ipSecurity allowUnlisted='false' ogranicza dostęp do adresu IP bramy Frontend"
       ]
+    },
+    {
+      "id": "BE-RAW-1",
+      "priority": "High",
+      "status": "Planned",
+      "title": "Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw oraz nagłówek Cache-Control: no-store",
+      "description": "Zastąpienie pustego bloku catch {} w endpointcie /api/fs/raw w PIM.Backend/Program.cs ustrukturyzowanym logowaniem z identyfikatorem errorId, zwracaniem dedykowanych kodów (403 dla BFLA, 404 z JSON dla braku pliku, 500 z errorId dla błędów wejścia/wyjścia) oraz ustawieniem nagłówka Cache-Control: no-store.",
+      "files": [
+        "PIM.Backend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Błędy odczytu plików w /api/fs/raw są rejestrowane w loggerze z unikalnym identyfikatorem GUID errorId",
+        "Brak pliku zwraca HTTP 404 z obiektem JSON zawierającym success=false i zrozumiały komunikat",
+        "Błędy I/O / błędy serwera zwracają HTTP 500 z kodem errorId, bez stack trace",
+        "Odpowiedź strumieniowania pliku zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate"
+      ]
+    },
+    {
+      "id": "BE-SEARCH-1",
+      "priority": "High",
+      "status": "Planned",
+      "title": "Blokada Path Traversal w wyszukiwarce /api/fs/search (S-01)",
+      "description": "Walidacja parametru query w FileSystemService i Program.cs pod kątem eliminacji sekwencji '\\', '/', ':', '..', '\\0' oraz filtracja wyników w FastSearchDirectory gwarantująca, że żaden zwrócony plik nie leży poza canonicalRoot.",
+      "files": [
+        "PIM.Backend/Services/FileSystemService.cs",
+        "PIM.Backend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Przekazanie query zawierającego znaki '\\', '/', '..', ':' lub znaki niedozwolone w nazwie pliku zwraca HTTP 400 Bad Request",
+        "FastSearchDirectory pomija wszystkie wyniki, które nie zaczynają się od canonicalRoot + separator",
+        "Wyszukiwarka nie ujawnia plików ani ścieżek z katalogów nadrzędnych względem RootPath"
+      ]
+    },
+    {
+      "id": "BE-CACHE-1",
+      "priority": "Medium",
+      "status": "Planned",
+      "title": "Dedykowana instancja cache bezpieczeństwa dla tokenów i blokad (S-04)",
+      "description": "Rozdzielenie pamięci podręcznej dla czarnej listy tokenów JWT i liczników lockout od pamięci podręcznej eksploratora plików/wyszukiwarki z ustawieniem CacheItemPriority.NeverRemove, chroniąc przed atakami Cache Eviction DoS.",
+      "files": [
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/AuthService.cs"
+      ],
+      "acceptance_criteria": [
+        "Unieważnione tokeny jti są rejestrowane z priorytetem CacheItemPriority.NeverRemove",
+        "Zalanie cache zapytaniami /api/fs/search lub /ls nie usuwa wpisów czarnej listy tokenów ani blokad lockout"
+      ]
     }
   ],
   "frontend_tasks": [
     {
       "id": "FE-1",
       "priority": "High",
+      "status": "Completed",
       "title": "Sanityzacja HTML fail-closed przy użyciu DOMPurify",
       "description": "Wymuszenie obsługi sanityzacji treści w trybie Fail-Closed za pomocą funkcji sanitizeOrFail rzucającej wyjątek w przypadku braku biblioteki DOMPurify przy podglądzie dokumentów DOCX, XLSX oraz opisów z Oracle.",
       "files": [
@@ -146,6 +203,7 @@
     {
       "id": "FE-2",
       "priority": "High",
+      "status": "Completed",
       "title": "Ekstrakcja skryptów inline z index.html do wwwroot/js/app.js",
       "description": "Wydzielenie wszystkich bloków <script> z pliku index.html do dedykowanego zewnętrznego pliku statycznego wwwroot/js/app.js, pozostawiając w index.html jedynie bezpieczne odwołanie do skryptu.",
       "files": [
@@ -161,6 +219,7 @@
     {
       "id": "FE-3",
       "priority": "Medium",
+      "status": "Completed",
       "title": "Zastąpienie zdarzeń inline onsubmit/onclick listenerami addEventListener",
       "description": "Refaktoryzacja atrybutów inline zdarzeń w formularzach i przyciskach index.html na rzecz czystych listenerów addEventListener rejestrowanych w pliku app.js.",
       "files": [
@@ -176,6 +235,7 @@
     {
       "id": "FE-4",
       "priority": "High",
+      "status": "Completed",
       "title": "Migracja uwierzytelniania na ciasteczka HTTP-Only i czyszczenie sessionStorage",
       "description": "Zaprzestanie zapisu surowego tokenu JWT w sessionStorage przeglądarki; przechowywanie w sessionStorage wyłącznie danych prezentacyjnych użytkownika (username, role, nopr).",
       "files": [
@@ -190,6 +250,7 @@
     {
       "id": "FE-5",
       "priority": "High",
+      "status": "Completed",
       "title": "Implementacja ochrony CSRF z nagłówkiem X-Requested-With: pim",
       "description": "Dołączenie nagłówka X-Requested-With: pim do wszystkich żądań POST/mutujących w JS oraz weryfikacja obecności tego nagłówka w Gateway (PIM.Frontend/Program.cs).",
       "files": [
@@ -205,6 +266,7 @@
     {
       "id": "FE-6",
       "priority": "High",
+      "status": "Completed",
       "title": "Implementacja translacji ciasteczka na Bearer JWT i obsługa sesji w Gateway",
       "description": "Przeprojektowanie bramki PIM.Frontend do przechwytywania odpowiedzi logowania, ustawiania ciasteczka __Host-pim (HttpOnly, Secure, SameSite=Strict), translacji ciasteczka na nagłówek Authorization: Bearer przy przekazywaniu do Backend oraz czyszczenia ciasteczka przy /logout.",
       "files": [
@@ -220,6 +282,7 @@
     {
       "id": "FE-7",
       "priority": "High",
+      "status": "Completed",
       "title": "Zaostrzenie nagłówka Content-Security-Policy (CSP)",
       "description": "Usunięcie flagi 'unsafe-inline' z dyrektywy script-src w middleware nagłówków bezpieczeństwa w PIM.Frontend/Program.cs po wydzieleniu skryptów do app.js.",
       "files": [
@@ -234,6 +297,7 @@
     {
       "id": "FE-8",
       "priority": "High",
+      "status": "Completed",
       "title": "Konfiguracja IIS web.config dla PIM.Frontend",
       "description": "Utworzenie pliku web.config dla PIM.Frontend z modułem AspNetCore in-process, blokadą niedozwolonych metod HTTP, ukryciem plików .pdb/.map/folderu logs oraz usunięciem nagłówka X-Powered-By.",
       "files": [
@@ -243,6 +307,68 @@
         "Plik PIM.Frontend/web.config istnieje i zawiera konfigurację aspNetCore hostingModel='inprocess'",
         "requestFiltering blokuje czasowniki inne niż GET, HEAD, POST oraz ukrywa pliki wrażliwe",
         "customHeaders usuwa nagłówek X-Powered-By, a requestFiltering usuwa Server"
+      ]
+    },
+    {
+      "id": "FE-PDF-1",
+      "priority": "High",
+      "status": "Planned",
+      "title": "Naprawa błędu podglądu PDF w CSP oraz bezpieczna obsługa Bloba w iframe (Q-02)",
+      "description": "Rozbudowa nagłówka CSP w PIM.Frontend/Program.cs o dyrektywy 'frame-src 'self' blob:;' oraz 'worker-src 'self' blob:;'. W PIM.Frontend/wwwroot/js/app.js dodanie asercji res.ok, pobieranie surowego bufora przez res.arrayBuffer(), jawne tworzenie new Blob([buffer], { type: 'application/pdf' }) oraz resetowanie iframe.src = 'about:blank' i zwalnianie URL.revokeObjectURL w hideAllPreviews.",
+      "files": [
+        "PIM.Frontend/Program.cs",
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "Nagłówek Content-Security-Policy w PIM.Frontend/Program.cs zawiera jawne dyrektywy frame-src 'self' blob: oraz worker-src 'self' blob:",
+        "Podgląd dokumentu PDF w przeglądarce ładuje się w elemencie <iframe id='preview-pdf-frame'> bez błędów naruszenia CSP w konsoli deweloperskiej",
+        "W przypadku błędu pobierania pliku PDF (status != 200) skrypt wyświetla bezpieczny komunikat 'Błąd podglądu PDF (status: ...)' zamiast ładowania błędu JSON do iframe",
+        "Obiekt Blob tworzony jest z jawnym typem 'application/pdf'",
+        "Zamknięcie lub przełączenie pliku wywołuje URL.revokeObjectURL i resetuje previewPdfFrame.src do 'about:blank'"
+      ]
+    },
+    {
+      "id": "FE-DEPTH-1",
+      "priority": "High",
+      "status": "Planned",
+      "title": "Niezależne od rootPath obliczanie głębokości folderu i wyświetlanie przycisku uploadu (Q-01)",
+      "description": "Korekta funkcji getItemDepth oraz getRelativePathFromRoot w PIM.Frontend/wwwroot/js/app.js, aby operowały bezpośrednio na ścieżkach względnych bez zależności od zmiennej rootPath, przywracając prawidłowe wyświetlanie przycisku uploadu oraz reguły nazewnictwa plików.",
+      "files": [
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "Funkcja getItemDepth zwraca poprawną liczbę segmentów dla ścieżek względnych (np. '\\PROD\\1001' -> 2)",
+        "Przycisk 'Wgraj plik' wyświetla się poprawnie dla administratora na odpowiednich głębokościach katalogów",
+        "Zmienna rootPath nie jest wymagana do poprawnego funkcjonowania interfejsu"
+      ]
+    },
+    {
+      "id": "FE-HTTPS-1",
+      "priority": "Medium",
+      "status": "Planned",
+      "title": "Wymuszenie protokołu HTTPS dla połączeń Gateway ➔ Backend w środowisku produkcyjnym (S-06)",
+      "description": "Weryfikacja w PIM.Frontend/Program.cs podczas startu w środowisku Production, że adres BackendApi:BaseUrl posiada schemat HTTPS, oraz usunięcie niezabezpieczonych fallbacków do http://localhost.",
+      "files": [
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "W środowisku Production próba startu PIM.Frontend z BackendApi:BaseUrl innym niż https:// rzuca InvalidOperationException",
+        "Usunięto domyślny fallback http://localhost w środowisku produkcyjnym"
+      ]
+    },
+    {
+      "id": "FE-TEST-1",
+      "priority": "Medium",
+      "status": "Planned",
+      "title": "Rozbudowa testów automatycznych FrontendTests o weryfikację frame-src i podglądu PDF",
+      "description": "Dodanie w tests/FrontendTests/Program.cs asercji sprawdzających obecność dyrektywy frame-src 'self' blob: w CSP oraz poprawne konstruowanie obiektów Blob dla podglądu PDF.",
+      "files": [
+        "tests/FrontendTests/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Testy automatyczne FrontendTests weryfikują obecność 'frame-src' oraz 'blob:' w nagłówku Content-Security-Policy",
+        "Testy automatyczne weryfikują, że renderFilePreview dla pdf sprawdza res.ok oraz tworzy Blob z typem 'application/pdf'",
+        "Wszystkie testy w FrontendTests kończą się wynikiem PASS (0 failed)"
       ]
     }
   ]

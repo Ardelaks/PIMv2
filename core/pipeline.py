@@ -85,21 +85,21 @@ class DevTeamPipeline:
             working_dir=self.workspace_dir,
             logs_dir=self.logs_dir
         )
-        # Security QA jest read-only, więc nie tworzy commitów zmian kodu
-        if success and not agent.get("read_only", False) and step_key != "qa_security":
+        # Security QA zapisuje tylko dokumentację w specs/, nie tworzy commitów zmian kodu
+        if success and not agent.get("read_only_code", False) and step_key != "qa_security":
             self._maybe_git_commit(agent.get("name", "Agent"), title)
         return success
 
     def run_full_pipeline(self, goal: str, auto_confirm: bool = True) -> bool:
         """
         Runs the full 4-stage pipeline for PIM:
-        Gemini Architect -> Gemini Backend -> Gemini Frontend -> Claude Code QA/Security (Read-Only)
+        Gemini Architect -> Gemini Backend -> Gemini Frontend -> Claude Code QA/Security (Code: Read-Only, Specs: Write)
         """
         steps = [
             ("architect", "Architektura i planowanie (Gemini)"),
             ("backend", "Implementacja warstwy serwera / API (Gemini)"),
             ("frontend", "Implementacja interfejsu i integracja bramy (Gemini)"),
-            ("qa_security", "Audyt bezpieczeństwa i analiza QA — Read-Only (Claude Code)"),
+            ("qa_security", "Audyt bezpieczeństwa i analiza QA (Claude Code — Code: Read-Only, Specs: Write)"),
         ]
 
         total = len(steps)

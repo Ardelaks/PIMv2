@@ -1,10 +1,11 @@
 # 📋 PIM AI DEV TEAM — Zadania Robocze (TO DO) dla Agentów
 
 > **Kontekst:** Główny dokument roboczy dla autonomicznego zespołu AI DevTeam (.NET 9, Oracle, IIS, Tailwind).  
+> **Cel Bieżącego Sprintu:** **NAPRAWA BŁĘDU PODGLĄDU PDF** oraz usunięcie krytycznych regresji wskazanych w audycie QA (`Q-01`, `Q-02`, `S-01`).  
 > **Zasady Współpracy:**  
 > 1. **Architekt (Gemini Architect):** Definiuje architekturę, kontrakty API i specyfikację (`specs/architecture.md`, `specs/tasks.json`).  
-> 2. **Backend Developer (Gemini Backend Dev):** Implementuje kod w `PIM.Backend` (zadania `BE-1` do `BE-8`).  
-> 3. **Frontend Developer (Gemini Frontend Dev):** Implementuje kod w `PIM.Frontend` (zadania `FE-1` do `FE-8`).  
+> 2. **Frontend Developer (Gemini Frontend Dev):** Implementuje kod w `PIM.Frontend` (zadania `FE-PDF-1`, `FE-DEPTH-1`, `FE-HTTPS-1`, `FE-TEST-1`).  
+> 3. **Backend Developer (Gemini Backend Dev):** Implementuje kod w `PIM.Backend` (zadania `BE-RAW-1`, `BE-SEARCH-1`, `BE-CACHE-1`).  
 > 4. **Security QA (Claude Code QA - READ-ONLY):** Działa w **ścisłym trybie tylko do odczytu** (nie modyfikuje plików projektu). Przeprowadza weryfikację OWASP i sporządza raport w `specs/qa_security_report.md`.
 
 ---
@@ -16,270 +17,260 @@
 | **ARCH-1** | 🏛️ Gemini Architect | Architektura 2-Maszynowa IIS (DMZ / LAN) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **ARCH-2** | 🏛️ Gemini Architect | Nowy model autentykacji (HTTP-Only Cookie + CSRF) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **ARCH-3** | 🏛️ Gemini Architect | Szyfrowanie magistrali Frontend ➔ Backend (HTTPS) | 🟠 Wysoki | `[x] Zrealizowane` |
-| **BE-1**   | ⚙️ Gemini Backend Dev | Startup Guards i blokada sekretów `DEV-ONLY` | 🟠 Wysoki | `[x] Zrealizowane` |
-| **BE-2**   | ⚙️ Gemini Backend Dev | Globalna obsługa wyjątków (`errorId`) bez stack trace | 🟠 Wysoki | `[x] Zrealizowane` |
-| **BE-3**   | ⚙️ Gemini Backend Dev | Serwerowa blokada BFLA (katalog `ARCHIWUM` dla `user`) | 🟠 Wysoki | `[x] Zrealizowane` |
-| **BE-4**   | ⚙️ Gemini Backend Dev | Poprawka Account Lockout DoS (`X-PIM-Client-IP`) | 🟠 Wysoki | `[x] Zrealizowane` |
-| **BE-5**   | ⚙️ Gemini Backend Dev | Kwarantanna i skan antywirusowy uploadu (Defender/AMSI)| 🟠 Wysoki | `[x] Zrealizowane` |
-| **BE-6**   | ⚙️ Gemini Backend Dev | Utwardzenie tokenów JWT (HS256, typ, iss, aud, exp 60m)| 🟡 Średni | `[x] Zrealizowane` |
-| **BE-7**   | ⚙️ Gemini Backend Dev | Eliminacja wycieków pełnych ścieżek fizycznych UNC | 🟡 Średni | `[x] Zrealizowane` |
-| **BE-8**   | ⚙️ Gemini Backend Dev | Plik utwardzający `PIM.Backend/web.config` pod IIS | 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-1**   | 🎨 Gemini Frontend Dev | Sanityzacja HTML fail-closed (`sanitizeOrFail` DOMPurify)| 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-2**   | 🎨 Gemini Frontend Dev | Ekstrakcja inline JS z `index.html` do `wwwroot/js/app.js`| 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-3**   | 🎨 Gemini Frontend Dev | Zastąpienie `onsubmit` zdarzeniami `addEventListener` | 🟡 Średni | `[x] Zrealizowane` |
-| **FE-4**   | 🎨 Gemini Frontend Dev | Usunięcie tokenu JWT z `sessionStorage` (tylko profil) | 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-5**   | 🎨 Gemini Frontend Dev | Ochrona CSRF: nagłówek `X-Requested-With: pim` w POST | 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-6**   | 🎨 Gemini Frontend Dev | Obsługa ciasteczka `__Host-pim` i translacja w Gateway | 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-7**   | 🎨 Gemini Frontend Dev | Zaostrzenie nagłówka CSP (usunięcie `'unsafe-inline'`) | 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-8**   | 🎨 Gemini Frontend Dev | Plik utwardzający `PIM.Frontend/web.config` pod IIS | 🟠 Wysoki | `[x] Zrealizowane` |
-| **QA-AUD** | 🛡️ Claude Code QA (RO) | Całościowy audyt bezpieczeństwa OWASP i raport końcowy | 🔍 Audyt | `[ ] Oczekuje na implementację` |
+| **ARCH-4** | 🏛️ Gemini Architect | Architektura bezpiecznego podglądu PDF i odblokowanie CSP | 🔴 Blokujący | `[x] Zrealizowane (specs/architecture.md)` |
+| **FE-PDF-1** | 🎨 Gemini Frontend Dev | **Naprawa błędu podglądu PDF w CSP i obsługa Bloba w iframe (Q-02)** | 🔴 Blokujący | `[ ] DO REALIZACJI (NAJWYŻSZY PRIORYTET)` |
+| **FE-DEPTH-1** | 🎨 Gemini Frontend Dev | Niezależne od rootPath obliczanie głębokości folderu i uploadu (Q-01) | 🟠 Wysoki | `[ ] DO REALIZACJI` |
+| **FE-HTTPS-1** | 🎨 Gemini Frontend Dev | Wymuszenie HTTPS dla BaseUrl w środowisku produkcyjnym (S-06) | 🟡 Średni | `[ ] DO REALIZACJI` |
+| **FE-TEST-1** | 🎨 Gemini Frontend Dev | Rozbudowa testów automatycznych `FrontendTests` o frame-src i PDF | 🟡 Średni | `[ ] DO REALIZACJI` |
+| **BE-RAW-1** | ⚙️ Gemini Backend Dev | Obsługa błędów, logowanie z errorId w /raw i Cache-Control: no-store | 🟠 Wysoki | `[ ] DO REALIZACJI` |
+| **BE-SEARCH-1** | ⚙️ Gemini Backend Dev | Blokada Path Traversal w wyszukiwarce /search (S-01) | 🟠 Wysoki | `[ ] DO REALIZACJI` |
+| **BE-CACHE-1** | ⚙️ Gemini Backend Dev | Dedykowany cache bezpieczeństwa dla tokenów i blokad (S-04) | 🟡 Średni | `[ ] DO REALIZACJI` |
+| **BE-1 .. 8** | ⚙️ Gemini Backend Dev | Zrealizowane zadania bazowe Backend (BFLA, upload, JWT, web.config)| 🟠 Wysoki | `[x] Zrealizowane (52/52 testów PASS)` |
+| **FE-1 .. 8** | 🎨 Gemini Frontend Dev | Zrealizowane zadania bazowe Frontend (DOMPurify, CSRF, cookie) | 🟠 Wysoki | `[x] Zrealizowane (77/77 testów PASS)` |
+| **QA-AUD-2** | 🛡️ Claude Code QA (RO) | Całościowy audyt bezpieczeństwa poprawek podglądu PDF i raport | 🔍 Audyt | `[ ] Oczekuje na implementację FE/BE` |
 
 ---
 
 ## 🏛️ 1. ZREALIZOWANE ZADANIA ARCHITEKTONICZNE (Gemini Architect)
 
-### ✅ Zadanie ARCH-1: Architektura 2-Maszynowa IIS (DMZ / LAN)
-- Zdefiniowano pełną separację: Maszyna 1 (DMZ) `PIM.Frontend` na puli `PIM_Frontend_Pool` oraz Maszyna 2 (LAN) `PIM.Backend` na puli `PIM_Backend_Pool` (konto domenowe gMSA).
-- Wyeliminowano dostęp do poświadczeń Oracle i udziału sieciowego z poziomu serwera DMZ.
-- Szczegóły zawarto w pliku `specs/architecture.md §2`.
-
-### ✅ Zadanie ARCH-2: Architektura sesji (HTTP-Only Cookie + CSRF)
-- Opracowano model sesji oparty o ciasteczko `__Host-pim` z flagami `HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600`.
-- Zdefiniowano translację w Gateway: przeglądarka wysyła ciasteczko, brama wstrzykuje nagłówek `Authorization: Bearer <token>` do żądania backendowego.
-- Zdefiniowano wymóg nagłówka antyspoofingowego `X-Requested-With: pim` dla wszystkich mutujących zapytań HTTP POST.
-
-### ✅ Zadanie ARCH-3: Szyfrowanie magistrali Frontend ➔ Backend
-- Zdefiniowano wymóg szyfrowania HTTPS dla połączeń wewnętrznych pomiędzy Maszyną 1 a Maszyną 2.
-- Wymuszono stałoczasową weryfikację nagłówka `X-API-Key` oraz reguły zapory Windows Firewall / IIS `ipSecurity`.
+### ✅ Zadanie ARCH-4: Architektura Bezpiecznego Podglądu Dokumentów PDF (RCA & Specyfikacja)
+- **Przyczyna źródłowa błędu podglądu PDF (Q-02):**
+  - Nagłówek `Content-Security-Policy` w `PIM.Frontend/Program.cs` nie posiadał dyrektywy `frame-src`. Silnik przeglądarki wycofywał się do `default-src 'self'`, które **nie zezwala na schemat `blob:` wewnątrz elementów `<iframe>`**.
+  - W `app.js` funkcja `renderFilePreview` wywoływała `res.blob()` bez weryfikacji `res.ok`. W przypadku błędu (np. 401/403/404/500) treść błędu JSON była przekazywana do podglądu PDF jako uszkodzony plik binarny. Ponadto brakowało jawnego typu MIME `application/pdf` oraz czyszczenia pamięci (`URL.revokeObjectURL`) i resetu `previewPdfFrame.src = 'about:blank'`.
+- **Zdefiniowane Rozwiązanie Architektoniczne:**
+  1. Dodanie dyrektyw `frame-src 'self' blob:; worker-src 'self' blob:;` do nagłówka CSP na bramce DMZ.
+  2. Implementacja ścisłego kontraktu odczytu w `app.js` z weryfikacją statusu HTTP, pobieraniem bufora `res.arrayBuffer()` i instancjacją `new Blob([arrayBuffer], { type: 'application/pdf' })`.
+  3. Bezpieczne czyszczenie kontenera ramki i zwalnianie zasobów pamięci.
+  4. Szczegóły techniczne i diagram sekwencji zawarto w pliku `specs/architecture.md §1.3, §3.2 i §5.1`.
 
 ---
 
-## ⚙️ 2. ZADANIA DLA BACKEND DEVELOPERA (Gemini Backend Dev)
+## 🎨 2. WYTYCZNE DLA FRONTEND DEVELOPERA (Gemini Frontend Dev)
 
-### ✅ Zadanie BE-1: Startup Guards i blokada sekretów DEV-ONLY
-- **Lokalizacja:** `PIM.Backend/PIM.Backend.csproj`, `PIM.Backend/Program.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
-- **Wymagania:**
-  - W `PIM.Backend.csproj` wykluczyć pliki deweloperskie z publikacji Release:
-    ```xml
-    <ItemGroup>
-      <Content Update="appsettings.Development.json;appsettings.Example.json" CopyToPublishDirectory="Never" />
-    </ItemGroup>
-    <PropertyGroup Condition="'$(Configuration)' == 'Release'">
-      <DebugType>none</DebugType>
-    </PropertyGroup>
-    ```
-  - W `Program.cs` dodać asercję sprawdzającą, czy w środowisku produkcyjnym `Backend:JwtSecret` lub `Backend:ApiKey` nie zawierają ciągu `DEV-ONLY` ani wartości pustych. Jeśli tak – przerwać start aplikacji wyjątkiem krytycznym `InvalidOperationException`.
+### 🔴 Zadanie FE-PDF-1 (Q-02): Naprawa Błędu Podglądu PDF w CSP i Obsługa Bloba w Iframe (NAJWYŻSZY PRIORYTET)
 
-### ✅ Zadanie BE-2: Global Exception Handler (`errorId`) i eliminacja `ex.Message`
-- **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/FileUploadService.cs`, `PIM.Backend/Services/FileSystemService.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
-- **Wymagania:**
-  - Upewnić się, że `app.UseExceptionHandler()` jest zarejestrowany jako pierwszy middleware w potoku.
-  - W `FileUploadService.cs` (w metodach `ProcessFileUpload` i `ArchiveFile`) zastąpić zwracanie `ex.Message` uniwersalnym komunikatem błędu z identyfikatorem GUID `errorId`:
-    ```csharp
-    var errorId = Guid.NewGuid().ToString("N")[..8];
-    _logger.LogError(ex, "Błąd operacji na pliku. ErrorId={ErrorId}", errorId);
-    return new UploadResult(false, $"Wystąpił błąd serwera podczas operacji na pliku. Kod: {errorId}");
-    ```
+- **Lokalizacja:** `PIM.Frontend/Program.cs`, `PIM.Frontend/wwwroot/js/app.js`
+- **Priorytet:** Blokujący wydanie (Krytyczny)
+- **Kroki do wdrożenia:**
 
-### ✅ Zadanie BE-3: Serwerowa autoryzacja zasobów i ochrona BFLA (katalog ARCHIWUM)
-- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs`, `PIM.Backend/Program.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (w tym partycjonowanie cache per rola).
-- **Wymagania:**
-  - W metodzie `FileSystemService.EnsureVisibleTo(string resolvedPath, AuthenticatedUser? user)`:
-    - Dla roli `user` zabronić dostępu do jakiejkolwiek ścieżki zawierającej segment `ARCHIWUM` lub znak tyldy `~` (zabezpieczenie przed notacją DOS 8.3, np. `ARCHIW~1`).
-    - Dla roli `user` zabronić dostępu do plików luźnych na poziomie głównym i poziomie producenta (głębokość <= 2).
-  - Podpiąć weryfikację pod endpointy `/ls`, `/search`, `/meta`, `/text`, `/sha256`, `/raw`.
-  - W przypadku naruszenia reguły zwracać kod **HTTP 403 Forbidden**.
+1. **W `PIM.Frontend/Program.cs` (linie 130-141):**
+   Zaktualizować nagłówek `Content-Security-Policy`, dodając dyrektywy `frame-src 'self' blob:;` oraz `worker-src 'self' blob:;`:
+   ```csharp
+   context.Response.Headers.Append("Content-Security-Policy", 
+       "default-src 'self'; " +
+       "script-src 'self'; " +
+       "style-src 'self' 'unsafe-inline'; " +
+       "font-src 'self' data:; " +
+       "img-src 'self' blob: data:; " +
+       "media-src 'self' blob:; " +
+       "frame-src 'self' blob:; " +
+       "worker-src 'self' blob:; " +
+       "connect-src 'self'; " +
+       "frame-ancestors 'self'; " +
+       "object-src 'none'; " +
+       "base-uri 'none'; " +
+       "form-action 'self';");
+   ```
 
-### ✅ Zadanie BE-4: Ochrona przed Account Lockout DoS (`X-PIM-Client-IP`)
-- **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/AuthService.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
-- **Wymagania:**
-  - W endpointcie `/api/fs/login` odczytywać nagłówek `X-PIM-Client-IP` przekazany przez zaufaną bramę Gateway (która weryfikuje `X-API-Key`).
-  - W `AuthService.Authenticate(login, password, clientIp)` klucz blokady tworzyć jako:
-    ```csharp
-    string lockKey = $"{clientIp}_{login.Trim().ToUpperInvariant()}";
-    ```
-  - Po pomyślnym logowaniu wywoływać `ResetFailedLogin(lockKey)`.
+2. **W `PIM.Frontend/wwwroot/js/app.js` (linie 1097-1108):**
+   Zastąpić blok obsługi PDF w `renderFilePreview`:
+   ```javascript
+   else if (kind === 'pdf') {
+       try {
+           const res = await authenticatedFetch(rawUrl);
+           if (!res.ok) {
+               showEmptyPreview(`Błąd podglądu PDF (status ${res.status})`);
+               return;
+           }
+           const arrayBuffer = await res.arrayBuffer();
+           const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+           if (activeMediaObjectUrl) {
+               URL.revokeObjectURL(activeMediaObjectUrl);
+               activeMediaObjectUrl = null;
+           }
+           activeMediaObjectUrl = URL.createObjectURL(blob);
+           previewPdfFrame.src = activeMediaObjectUrl;
+           previewPdfContainer.classList.remove('hidden');
+       } catch (err) {
+           console.error("Błąd ładowania podglądu PDF:", err);
+           showEmptyPreview("Błąd podglądu PDF");
+       }
+   }
+   ```
 
-### ✅ Zadanie BE-5: Kwarantanna i skan antywirusowy uploadowanych plików
-- **Lokalizacja:** `PIM.Backend/Services/FileUploadService.cs`, `PIM.Backend/Services/AmsiScanner.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (AMSI + MpCmdRun).
-- **Wymagania:**
-  - W metodzie `ProcessFileUpload`:
-    1. Utworzyć katalog kwarantanny `%TEMP%\PIM_Quarantine` jeśli nie istnieje.
-    2. Zapisać plik tymczasowy pod unikalną nazwą GUID (np. `Path.Combine(quarantineDir, $"{Guid.NewGuid():N}.tmp")`).
-    3. Wywołać skan Windows Defender przez proces:
-       ```csharp
-       var psi = new ProcessStartInfo
-       {
-           FileName = @"C:\Program Files\Windows Defender\MpCmdRun.exe",
-           Arguments = $"-Scan -ScanType 3 -File \"{tempFilePath}\" -DisableRemediation",
-           RedirectStandardOutput = true,
-           RedirectStandardError = true,
-           UseShellExecute = false,
-           CreateNoWindow = true
-       };
-       ```
-    4. Jeśli kod wyjścia procesu jest różny od 0: usunąć plik tymczasowy, zarejestrować ostrzeżenie w logach i zwrócić `new UploadResult(false, "Plik został odrzucony przez skaner antywirusowy serwera.")`.
-    5. Jeśli kod wyjścia == 0: bezpiecznie przenieść plik z kwarantanny na udział docelowy za pomocą `FileStream` z `FileMode.CreateNew`.
-
-### ✅ Zadanie BE-6: Utwardzenie tokenów JWT
-- **Lokalizacja:** `PIM.Backend/Services/AuthService.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
-- **Wymagania:**
-  - Skrócić czas życia tokenu z 8 godzin do **60 minut**:
-    ```csharp
-    exp = now.AddMinutes(60).ToUnixTimeSeconds()
-    ```
-  - Dodać claims: `iss = "PIM.Backend"`, `aud = "PIM.Frontend"`.
-  - W metodzie `ValidateToken`:
-    - Wymusić nagłówek `alg == "HS256"` oraz `typ == "JWT"`.
-    - Wymusić obecność claimu `exp` (odrzucać tokeny, które nie posiadają pola `exp`).
-    - Weryfikować claims `iss` i `aud`.
-
-### ✅ Zadanie BE-7: Eliminacja wycieków pełnych ścieżek fizycznych UNC
-- **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/FileUploadService.cs`, `PIM.Backend/Services/FileSystemService.cs`, `PIM.Backend/DTOs/FileSystemModels.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
-- **Wymagania:**
-  - W endpointcie `/api/fs/version` usunąć pole `rootPath`.
-  - W obiekcie `FileItemDto` ustawiać pole `Path` jako ścieżkę względną (zgodną z `RelativePath`), eliminując wyciek fizycznego zasobu `\\srvfile\zasoby\...`.
-  - W `UploadResult` zwracać ścieżkę względną zapisanego pliku.
-
-### ✅ Zadanie BE-8: Plik utwardzający `PIM.Backend/web.config` pod IIS
-- **Lokalizacja:** `PIM.Backend/web.config`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
-- **Wymagania:**
-  - Utworzyć plik `web.config` z konfiguracją:
-    - Moduł `aspNetCore` z `hostingModel="inprocess"`, `stdoutLogEnabled="false"`.
-    - `requestFiltering`: `verbs allowUnlisted="false"` zezwalające tylko na `GET`, `HEAD`, `POST`.
-    - Usunięcie nagłówków serwera: `removeServerHeader="true"` oraz `<remove name="X-Powered-By" />`.
-    - Blokada segmentu `logs` oraz rozszerzeń `.pdb` i `.map`.
-    - Restrykcja `ipSecurity allowUnlisted="false"` dopuszczająca wyłącznie adres IP serwera Frontend.
+3. **W `PIM.Frontend/wwwroot/js/app.js` w funkcji `hideAllPreviews()`:**
+   Dodać reset ramki `previewPdfFrame.src = 'about:blank'` oraz zwolnienie zasobów pamięci Blob URL, aby zamknąć instancje silnika PDF:
+   ```javascript
+   function hideAllPreviews() {
+       ...
+       if (previewPdfContainer) previewPdfContainer.classList.add('hidden');
+       if (previewPdfFrame) previewPdfFrame.src = 'about:blank';
+       if (activeMediaObjectUrl) {
+           URL.revokeObjectURL(activeMediaObjectUrl);
+           activeMediaObjectUrl = null;
+       }
+       if (previewHexContainer) previewHexContainer.classList.add('hidden');
+   }
+   ```
 
 ---
 
-## 🎨 3. ZADANIA DLA FRONTEND DEVELOPERA (Gemini Frontend Dev)
+### 🟠 Zadanie FE-DEPTH-1 (Q-01): Niezależne od `rootPath` Obliczanie Głębokości Folderu i Uploadu
 
-### ✅ Zadanie FE-1: Sanityzacja HTML fail-closed przy użyciu DOMPurify
-- **Lokalizacja:** `PIM.Frontend/wwwroot/index.html`, `PIM.Frontend/wwwroot/js/app.js`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - Zdefiniowano i zastosowano funkcję pomocniczą w trybie Fail-Closed:
-    ```javascript
-    function sanitizeOrFail(html, opts = {}) {
-        if (typeof DOMPurify === 'undefined' || !DOMPurify.isSupported) {
-            throw new Error('Biblioteka sanityzacji HTML (DOMPurify) jest niedostępna.');
-        }
-        return DOMPurify.sanitize(html, opts);
-    }
-    ```
-  - Usunięto wszelkie konstrukcje fallbackowe do niesanitized kodu `rawHtml`. W przypadku błędu podglądu Word (.docx), Excel (.xlsx) lub opisu Oracle wyświetlany jest bezpieczny komunikat o błędzie ("Błąd podglądu").
+- **Lokalizacja:** `PIM.Frontend/wwwroot/js/app.js`
+- **Priorytet:** Blokujący wydanie (Wysoki)
+- **Problem:** Usunięcie `rootPath` z endpointu `/version` (wymóg BE-7) spowodowało, że zmienna `rootPath` jest pusta, przez co `getItemDepth` zwracało 0 dla wszystkich elementów, blokując wyświetlanie przycisku "Wgraj plik" oraz psując reguły nazewnictwa plików.
+- **Kroki do wdrożenia:**
+  W pliku `app.js` zaktualizować funkcje pomocnicze:
+  ```javascript
+  function getItemDepth(p) {
+      return p ? p.split(/[\\/]+/).filter(Boolean).length : 0;
+  }
 
-### ✅ Zadanie FE-2: Ekstrakcja inline JS z `index.html` do `wwwroot/js/app.js`
-- **Lokalizacja:** `PIM.Frontend/wwwroot/index.html`, `PIM.Frontend/wwwroot/js/app.js`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - Utworzono plik `PIM.Frontend/wwwroot/js/app.js` (60 KB) zawierający kompletną logikę aplikacji.
-  - W `index.html` usunięto wszystkie bloki kodu inline `<script>` (ponad 1370 linii) i pozostawiono jedynie czyste odwołanie: `<script src="js/app.js"></script>`.
+  function getRelativePathFromRoot(p) {
+      return p || '\\';
+  }
+  ```
+  oraz upewnić się, że żadna logika interfejsu (np. widoczność przycisku uploadu `#btn-upload`) nie jest zależna od fizycznej wartości `rootPath`.
 
-### ✅ Zadanie FE-3: Zastąpienie zdarzeń inline `onsubmit`/`onclick` listenerami
-- **Lokalizacja:** `PIM.Frontend/wwwroot/index.html`, `PIM.Frontend/wwwroot/js/app.js`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - Usunięto ze znaczników HTML wszystkie atrybuty zdarzeń: `onsubmit="..."`, `onclick="..."`.
-  - W pliku `app.js` podpięto zdarzenia za pomocą standardowego `addEventListener`:
-    - Formularz logowania: `loginForm.addEventListener('submit', ...);`
-    - Formularz wgrywania pliku: `uploadForm.addEventListener('submit', ...);`
-    - Wylogowanie, nawigacja, przełącznik ról, sortowanie kolumn, wiersze tabeli plików (`click`, `dblclick`) podpięte czystymi listenerami.
+---
 
-### ✅ Zadanie FE-4: Usunięcie tokenu JWT z `sessionStorage`
-- **Lokalizacja:** `PIM.Frontend/wwwroot/js/app.js`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - W kodzie JavaScript całkowicie usunięto odwołania do `currentUser.token` oraz pole `token` z obiektu `currentUser`.
-  - W `sessionStorage` pod kluczem `pim_user` przechowywane są wyłącznie dane profilowe:
-    ```javascript
-    currentUser = {
-        username: data.username,
-        role: data.role,
-        nopr: data.nopr
-    };
-    ```
-  - W funkcji `authenticatedFetch` usunięto ręczne dodawanie nagłówka `Authorization: Bearer` (sesję obsługuje ciasteczko `__Host-pim` wysyłane automatycznie przez przeglądarkę dzięki `credentials: 'same-origin'`).
+### 🟡 Zadanie FE-HTTPS-1 (S-06): Wymuszenie HTTPS dla Połączeń Wewnętrznych Gateway ➔ Backend
 
-### ✅ Zadanie FE-5: Implementacja ochrony CSRF (`X-Requested-With: pim`)
-- **Lokalizacja:** `PIM.Frontend/wwwroot/js/app.js`, `PIM.Frontend/Program.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - W pliku `app.js` w każdym wywołaniu mutującym (`POST`, `PUT`, `PATCH`, `DELETE`) automatycznie dołączany jest nagłówek:
-    `'X-Requested-With': 'pim'`.
-  - W `PIM.Frontend/Program.cs` dodano asercję weryfikującą obecność nagłówka na bramce DMZ, odrzucającą żądania bez niego z kodem **HTTP 403 Forbidden**.
-
-### ✅ Zadanie FE-6: Obsługa ciasteczka `__Host-pim` i translacja w Gateway
-- **Lokalizacja:** `PIM.Frontend/Program.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - **Dla `/api/fs/login`:**
-    - Gateway przechwytuje odpowiedź Backend API, pobiera `token`, wycina właściwość `token` z JSON zwracanego do klienta i ustawia ciasteczko:
-      ```csharp
-      context.Response.Cookies.Append("__Host-pim", tokenValue, new CookieOptions
+- **Lokalizacja:** `PIM.Frontend/Program.cs`
+- **Priorytet:** Średni
+- **Kroki do wdrożenia:**
+  W `PIM.Frontend/Program.cs` podczas inicjalizacji aplikacji dodać asercję produkcyjną:
+  ```csharp
+  var backendBaseUrl = builder.Configuration["BackendApi:BaseUrl"];
+  if (builder.Environment.IsProduction())
+  {
+      if (string.IsNullOrWhiteSpace(backendBaseUrl) || 
+          !Uri.TryCreate(backendBaseUrl, UriKind.Absolute, out var uri) || 
+          uri.Scheme != Uri.UriSchemeHttps)
       {
-          HttpOnly = true,
-          Secure = true,
-          SameSite = SameSiteMode.Strict,
-          Path = "/",
-          MaxAge = TimeSpan.FromHours(1)
-      });
-      ```
-  - **Dla chronionych endpointów `/api/fs/*`:**
-    - Brama odczytuje ciasteczko `__Host-pim`, weryfikuje obecność (zwraca 401 w przypadku braku) i wstrzykuje nagłówek `Authorization: Bearer <token>` do żądania backendowego.
-  - **Dla `/api/fs/logout` i wygasłych sesji:**
-    - Gateway usuwa ciasteczko `__Host-pim` z przeglądarki.
+          throw new InvalidOperationException(
+              "Krytyczny błąd konfiguracji produkcyjnej: BackendApi:BaseUrl musi być poprawnym adresem HTTPS.");
+      }
+  }
+  ```
+  oraz w endpointzie proxy usunąć domyślny fallback do niezabezpieczonego `http://localhost:50086`.
 
-### ✅ Zadanie FE-7: Zaostrzenie nagłówka Content-Security-Policy (CSP)
-- **Lokalizacja:** `PIM.Frontend/Program.cs`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - Usunięto `'unsafe-inline'` z dyrektywy `script-src` w nagłówku CSP:
-    ```csharp
-    context.Response.Headers.Append("Content-Security-Policy",
-        "default-src 'self'; " +
-        "script-src 'self'; " +
-        "style-src 'self' 'unsafe-inline'; " +
-        "font-src 'self' data:; " +
-        "img-src 'self' blob: data:; " +
-        "media-src 'self' blob:; " +
-        "connect-src 'self'; " +
-        "frame-ancestors 'self'; " +
-        "object-src 'none'; " +
-        "base-uri 'none'; " +
-        "form-action 'self';");
-    ```
+---
 
-### ✅ Zadanie FE-8: Plik utwardzający `PIM.Frontend/web.config` pod IIS
-- **Lokalizacja:** `PIM.Frontend/web.config`, `PIM.Frontend/PIM.Frontend.csproj`.
-- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
-- **Wdrożenie:**
-  - Utworzono plik `PIM.Frontend/web.config` z konfiguracją:
-    - Moduł `aspNetCore` z `hostingModel="inprocess"`.
-    - `requestFiltering`: `verbs allowUnlisted="false"` zezwalające tylko na `GET`, `HEAD`, `POST`.
-    - Ukrycie folderu `logs` oraz zablokowanie plików `.pdb` i `.map`.
-    - Usunięcie nagłówków `Server` (`removeServerHeader="true"`) oraz `X-Powered-By`.
-  - W `PIM.Frontend.csproj` dodano kopiowanie `web.config` do publikacji oraz wykluczenia deweloperskie w trybie Release.
+### 🟡 Zadanie FE-TEST-1: Rozbudowa Testów Automatycznych `FrontendTests`
+
+- **Lokalizacja:** `tests/FrontendTests/Program.cs`
+- **Kroki do wdrożenia:**
+  W metodzie `TestFE7_ContentSecurityPolicyHardening` dodać asercje:
+  ```csharp
+  Assert(programCsContent.Contains("frame-src") && programCsContent.Contains("blob:"), 
+      "Dyrektywa frame-src w nagłówku CSP dopuszcza źródła 'self' oraz 'blob:' dla podglądu PDF");
+  Assert(programCsContent.Contains("worker-src") && programCsContent.Contains("blob:"), 
+      "Dyrektywa worker-src w nagłówku CSP dopuszcza źródła 'self' oraz 'blob:' dla silnika PDF");
+  ```
+  oraz dodać test sprawdzający, czy w `app.js` podgląd PDF sprawdza `res.ok`, pobiera `arrayBuffer()` i tworzy obiekt `new Blob([arrayBuffer], { type: 'application/pdf' })`.
+
+---
+
+## ⚙️ 3. ZADANIA DLA BACKEND DEVELOPERA (Gemini Backend Dev)
+
+### 🟠 Zadanie BE-RAW-1 (Q-05): Obsługa Błędów w `/api/fs/raw`, Kod `errorId` i Nagłówek `Cache-Control: no-store`
+
+- **Lokalizacja:** `PIM.Backend/Program.cs`
+- **Priorytet:** Wysoki
+- **Kroki do wdrożenia:**
+  Zrefaktoryzować endpoint `/raw` w `PIM.Backend/Program.cs`:
+  ```csharp
+  api.MapGet("/raw", (HttpContext context, FileSystemService fs, ILogger<Program> logger, string path) =>
+  {
+      var currentUser = context.Items["User"] as AuthenticatedUser;
+      try
+      {
+          string validatedPath = fs.ValidateAndResolvePath(path, mustExist: true);
+          fs.EnsureVisibleTo(validatedPath, currentUser);
+          var contentType = fs.GetMimeType(validatedPath);
+
+          // Nagłówki bezpieczeństwa dla serwowanej zawartości (OWASP / F-12)
+          context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
+          context.Response.Headers.Append("Content-Security-Policy", "sandbox; default-src 'none'");
+          context.Response.Headers.Append("Cache-Control", "no-store, no-cache, must-revalidate");
+
+          string ext = Path.GetExtension(validatedPath).ToLowerInvariant();
+          if (!inlineSafeExtensions.Contains(ext))
+          {
+              return Results.File(validatedPath, contentType: "application/octet-stream", fileDownloadName: Path.GetFileName(validatedPath));
+          }
+
+          return Results.File(validatedPath, contentType: contentType, enableRangeProcessing: true);
+      }
+      catch (UnauthorizedAccessException)
+      {
+          return Results.StatusCode(StatusCodes.Status403Forbidden);
+      }
+      catch (FileNotFoundException)
+      {
+          return Results.NotFound(new { success = false, message = "Żądany plik nie został odnaleziony." });
+      }
+      catch (Exception ex)
+      {
+          var errorId = Guid.NewGuid().ToString("N")[..8];
+          logger.LogError(ex, "Błąd odczytu/strumieniowania pliku w /raw. Path={Path}, ErrorId={ErrorId}", path, errorId);
+          return Results.Json(new { success = false, message = $"Błąd odczytu pliku z serwera. Kod błędu: {errorId}", errorId }, statusCode: StatusCodes.Status500InternalServerError);
+      }
+  });
+  ```
+
+---
+
+### 🟠 Zadanie BE-SEARCH-1 (S-01): Blokada Path Traversal w Wyszukiwarce `/api/fs/search`
+
+- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs`, `PIM.Backend/Program.cs`
+- **Priorytet:** Wysoki
+- **Problem:** Przekazanie w parametrze `query` znaków `..` lub separatorów ścieżki w połączeniu ze wzorcem `*{query}*` w systemowej metodzie `EnumerateFileSystemInfos` umożliwiało ucieczkę poza `RootPath`.
+- **Kroki do wdrożenia:**
+  1. W endpointzie `/search` weryfikować `query` — jeśli zawiera `\`, `/`, `:`, `..`, `\0` lub niedozwolone znaki z `Path.GetInvalidFileNameChars()`, zwracać **HTTP 400 Bad Request**.
+  2. W metodzie `FastSearchDirectory` w `FileSystemService.cs` dodać bezwzględne sprawdzenie kotwicy separatora:
+     ```csharp
+     var canonicalRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+     // W pętli enumeracji plików:
+     if (!f.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase))
+     {
+         continue; // Bezwzględne pominięcie każdego pliku leżącego poza root
+     }
+     ```
+
+---
+
+### 🟡 Zadanie BE-CACHE-1 (S-04): Dedykowana Pamięć Podręczna Bezpieczeństwa dla Tokenów i Blokad
+
+- **Lokalizacja:** `PIM.Backend/Services/AuthService.cs`, `PIM.Backend/Program.cs`
+- **Priorytet:** Średni
+- **Kroki do wdrożenia:**
+  Zabezpieczyć wpisy unieważnionych tokenów (`jti`) przed usunięciem w wyniku zalania pamięci cache (Cache Eviction DoS), ustawiając priorytet:
+  ```csharp
+  var cacheOptions = new MemoryCacheEntryOptions
+  {
+      AbsoluteExpirationRelativeToNow = ttl,
+      Priority = CacheItemPriority.NeverRemove
+  };
+  _cache.Set(cacheKey, true, cacheOptions);
+  ```
 
 ---
 
 ## 🛡️ 4. WYTYCZNE DLA AUDYTORA SECURITY & QA (Claude Code - READ-ONLY)
 
-1. **Charakter Roli:**
-   - Agent **Security QA** działa w **ścisłym trybie READ-ONLY** (`permission_mode: "plan"`).
-   - Nie modyfikuje bezpośrednio kodu źródłowego ani plików konfiguracyjnych.
-2. **Procedura Weryfikacji:**
-   - Sprawdzenie poprawności kompilacji obu projektów (`dotnet build PIM.sln`).
-   - Statyczna analiza kodu pod kątem podatności OWASP Top 10 (SQLi, XSS, Path Traversal, BFLA, CSRF).
-   - Weryfikacja usunięcia tokenu z `sessionStorage` i poprawnego ustawiania ciasteczka `__Host-pim`.
-   - Weryfikacja działania mechanizmu kwarantanny antywirusowej w `FileUploadService`.
-   - Przygotowanie raportu końcowego w pliku `specs/qa_security_report.md`.
+1. **Tryb Działania:** Agent działa w **ścisłym trybie READ-ONLY** (`permission_mode: "plan"`).
+2. **Kryteria Akceptacji Wdrożenia:**
+   - [ ] Rozwiązanie kompiluje się czysto: `dotnet build PIM.sln` zwraca 0 błędów i 0 ostrzeżeń.
+   - [ ] Wszystkie testy automatyczne w obu projektach testowych przechodzą:
+     - `dotnet run --project tests/BackendTests/BackendTests.csproj` -> Wszystkie PASS.
+     - `dotnet run --project tests/FrontendTests/FrontendTests.csproj` -> Wszystkie PASS.
+   - [ ] Podgląd PDF:
+     - Nagłówek CSP zawiera `frame-src 'self' blob:; worker-src 'self' blob:;`.
+     - Skrypt `app.js` pobiera bufor przez `arrayBuffer()`, tworzy `new Blob(..., { type: 'application/pdf' })` i obsługuje kody błędu.
+     - W konsoli brak ostrzeżeń CSP dotyczących blokowania zasobów `blob:`.
+   - [ ] Wyszukiwarka: Próba przesłania `query=..\..\` zwraca kod HTTP 400 i nie ujawnia plików zewnętrznych.
+   - [ ] Obliczanie głębokości folderów (`getItemDepth`) działa prawidłowo bez fizycznej ścieżki `rootPath`.
+   - [ ] Sporządzenie zaktualizowanego raportu końcowego w `specs/qa_security_report.md`.

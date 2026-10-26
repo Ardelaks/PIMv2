@@ -64,10 +64,10 @@ AGENTS_CONFIG = {
         "name": "Claude Code Security & QA",
         "engine": "claude",
         "model": "claude-code-default",
-        "role": "Security Auditor & QA Lead (Read-Only)",
+        "role": "Security Auditor & QA Lead (Code: Read-Only | Specs: Write)",
         "icon": "[QA/SEC]",
         "color": "\033[93m",  # Yellow
-        "read_only": True,    # Uprawnienia ograniczone wyłącznie do odczytu (plan mode)
-        "permission_mode": "plan",
+        "read_only": False,   # Pozwala na zapis raportów i zadań w specs/
+        "read_only_code": True, # Chroni kod źródłowy (PIM.Backend, PIM.Frontend) przed modyfikacjami
     },
 }

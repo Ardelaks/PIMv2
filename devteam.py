@@ -30,8 +30,8 @@ def cmd_status(pipeline: DevTeamPipeline):
         engine = agent.get("engine")
         model = agent.get("model", "default")
         role = agent.get("role")
-        read_only = agent.get("read_only", False)
-        mode_badge = f"{YELLOW}[READ-ONLY]{RESET}" if read_only else f"{GREEN}[FULL-ACCESS]{RESET}"
+        read_only_code = agent.get("read_only_code", False)
+        mode_badge = f"{YELLOW}[CODE: READ-ONLY | SPECS: WRITE]{RESET}" if read_only_code else f"{GREEN}[FULL-ACCESS]{RESET}"
         print(f"  {icon} {BOLD}{name:26}{RESET} | Silnik: {engine:6} | Model: {model:22} | Uprawnienia: {mode_badge} | Rola: {role}")
 
     print("\nŚcieżki robocze:")

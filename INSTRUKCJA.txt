@@ -38,7 +38,7 @@ Możesz zlecić pracę wybranemu specjaliście w dowolnym momencie:
 * 🎨 FRONTEND DEVELOPER (Gemini Frontend Dev - JS / UI / Gateway):
    python devteam.py agent frontend "Zaimplementuj zadania FE-1 i FE-2 z specs/TODO_AGENTS.md"
 
-* 🛡️ AUDYTOR SECURITY & QA (Claude Code - Ścisły tryb READ-ONLY):
+* 🛡️ AUDYTOR SECURITY & QA (Claude Code — Kod: READ-ONLY, Zapis w specs/ DOZWOLONY):
    python devteam.py agent qa_security "Przeprowadź audyt bezpieczeństwa OWASP i zaktualizuj specs/TODO_AGENTS.md"
 
 

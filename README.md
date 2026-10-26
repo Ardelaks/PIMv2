@@ -12,7 +12,7 @@ Architektura łączy moc modeli **Gemini** (Google Antigravity CLI) do planowani
 | **Architekt Systemowy** | `agy` (Gemini) | Gemini 3.8 Flash High | **Pełne (Zapis/Edycja)** | Projektowanie architektury, separacji 2-maszynowej IIS, specyfikacji API i kontraktów sesji w `specs/architecture.md` i `specs/tasks.json`. |
 | **Backend Developer** | `agy` (Gemini) | Gemini 3.8 Flash High | **Pełne (Zapis/Edycja)** | Implementacja logiki biznesowej w `PIM.Backend`: startup guards, obsługa BFLA, ochrona uploadu (Defender), obsługa Oracle i kontrolerów API. |
 | **Frontend Developer** | `agy` (Gemini) | Gemini 3.8 Flash High | **Pełne (Zapis/Edycja)** | Rozwój interfejsu i bramy w `PIM.Frontend`: sanityzacja HTML fail-closed (DOMPurify), migracja z inline JS do `app.js`, zaostrzenie CSP i obsługa ciasteczek sesyjnych. |
-| **Security & QA Lead** | `claude` (Claude Code) | Claude Sonnet / Opus | 🔒 **READ-ONLY (Tylko odczyt)** | **Niezależny audyt bezpieczeństwa i jakości.** Agent nie modyfikuje kodu bezpośrednio. Analizuje luki (OWASP Top 10, CWE) i tworzy listę zadań naprawczych (TO DO) dla pozostałych programistów w `specs/TODO_AGENTS.md` oraz raport w `specs/qa_security_report.md`. |
+| **Security & QA Lead** | `claude` (Claude Code) | Claude Sonnet / Opus | 🔒 **Kod: READ-ONLY / specs: ZAPIS** | **Niezależny audyt bezpieczeństwa i jakości.** Agent nie modyfikuje kodu źródłowego (PIM.Backend, PIM.Frontend). Posiada uprawnienia do zapisu raportów i zadań w katalogu `specs/`. Analizuje luki (OWASP Top 10, CWE) i tworzy listę zadań naprawczych (TO DO) dla programistów w `specs/TODO_AGENTS.md` oraz raport w `specs/qa_security_report.md`. |
 
 ---
 
