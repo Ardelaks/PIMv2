@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <Content Update="appsettings.Development.json;appsettings.Example.json" CopyToPublishDirectory="Never" />
+    <None Update="web.config" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

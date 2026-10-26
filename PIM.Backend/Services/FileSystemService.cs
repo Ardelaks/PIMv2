@@ -1,9 +1,15 @@
+using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
 using PIMExplorer.Models;
@@ -75,7 +81,7 @@ public class FileSystemService
         }
         catch (Exception ex)
         {
-            throw new ArgumentException($"Nieprawidłowa ścieżka pliku: {ex.Message}", nameof(requestedPath));
+            throw new ArgumentException("Nieprawidłowa ścieżka zasobu.", nameof(requestedPath), ex);
         }
 
         fullRequested = fullRequested.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -126,7 +132,7 @@ public class FileSystemService
     }
 
     /// <summary>
-    /// Enforces BFLA visibility rules on the server (M-2):
+    /// Enforces BFLA visibility rules on the server (BE-3 / M-2):
     /// - Admin: full visibility
     /// - User: cannot access any path containing an "ARCHIWUM" segment (or short-name ~ bypass)
     /// - User: cannot access loose files located at Root (depth 0) or Producer level (depth 1)
@@ -152,7 +158,7 @@ public class FileSystemService
         }
 
         // Loose files at root (depth 0, i.e. 1 segment) or producer level (depth 1, i.e. 2 segments)
-        bool isFile = File.Exists(resolvedPath);
+        bool isFile = File.Exists(resolvedPath) || (!Directory.Exists(resolvedPath) && Path.HasExtension(resolvedPath));
         if (isFile && segments.Length <= 2)
         {
             throw new UnauthorizedAccessException("Odmowa dostępu: Pliki luźne w katalogu głównym i folderach producentów są widoczne tylko dla Administratora.");
@@ -189,7 +195,8 @@ public class FileSystemService
         EnsureVisibleTo(currentPath, user);
         var rootPath = GetHardcodedRootPath();
 
-        var cacheKey = $"v{_cacheVersion}_dir_{currentPath.ToLowerInvariant()}";
+        var userRole = user != null && string.Equals(user.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "user";
+        var cacheKey = $"v{_cacheVersion}_dir_{userRole}_{currentPath.ToLowerInvariant()}";
         if (_cache.TryGetValue(cacheKey, out DirectoryListResult? cached) && cached != null)
         {
             return cached;
@@ -200,7 +207,7 @@ public class FileSystemService
         if (!Directory.Exists(currentPath))
         {
             return new DirectoryListResult(
-                CurrentPath: currentPath,
+                CurrentPath: relCurrent,
                 RelativePath: relCurrent,
                 ParentPath: null,
                 RelativeParentPath: null,
@@ -240,10 +247,11 @@ public class FileSystemService
             {
                 try
                 {
+                    var relDirPath = FormatRelativePath(dir.FullName, rootPath);
                     items.Add(new FileItemDto(
                         Name: dir.Name,
-                        Path: dir.FullName,
-                        RelativePath: FormatRelativePath(dir.FullName, rootPath),
+                        Path: relDirPath, // Masking physical UNC path (BE-7)
+                        RelativePath: relDirPath,
                         IsDirectory: true,
                         Extension: "",
                         SizeBytes: null,
@@ -267,10 +275,11 @@ public class FileSystemService
                 {
                     totalSizeBytes += file.Length;
                     fileCount++;
+                    var relFilePath = FormatRelativePath(file.FullName, rootPath);
                     items.Add(new FileItemDto(
                         Name: file.Name,
-                        Path: file.FullName,
-                        RelativePath: FormatRelativePath(file.FullName, rootPath),
+                        Path: relFilePath, // Masking physical UNC path (BE-7)
+                        RelativePath: relFilePath,
                         IsDirectory: false,
                         Extension: file.Extension.TrimStart('.').ToLowerInvariant(),
                         SizeBytes: file.Length,
@@ -306,9 +315,9 @@ public class FileSystemService
             .ToList();
 
         var result = new DirectoryListResult(
-            CurrentPath: currentPath,
+            CurrentPath: relCurrent,
             RelativePath: relCurrent,
-            ParentPath: parentPath,
+            ParentPath: relParent,
             RelativeParentPath: relParent,
             Items: sortedItems,
             TotalFiles: sortedItems.Count(i => !i.IsDirectory),
@@ -332,7 +341,8 @@ public class FileSystemService
         if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return;
 
         if (dir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
-            dir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase))
+            dir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+            dir.Name.Contains('~'))
         {
             return;
         }
@@ -346,12 +356,14 @@ public class FileSystemService
                 if (fsi is DirectoryInfo subDir)
                 {
                     if (!subDir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) &&
-                        !subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase))
+                        !subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) &&
+                        !subDir.Name.Contains('~'))
                     {
+                        var relDirPath = FormatRelativePath(subDir.FullName, rootPath);
                         items.Add(new FileItemDto(
                             Name: subDir.Name,
-                            Path: subDir.FullName,
-                            RelativePath: FormatRelativePath(subDir.FullName, rootPath),
+                            Path: relDirPath, // Masking physical UNC path (BE-7)
+                            RelativePath: relDirPath,
                             IsDirectory: true,
                             Extension: "",
                             SizeBytes: null,
@@ -364,10 +376,11 @@ public class FileSystemService
                 }
                 else if (fsi is FileInfo file)
                 {
+                    var relFilePath = FormatRelativePath(file.FullName, rootPath);
                     items.Add(new FileItemDto(
                         Name: file.Name,
-                        Path: file.FullName,
-                        RelativePath: FormatRelativePath(file.FullName, rootPath),
+                        Path: relFilePath, // Masking physical UNC path (BE-7)
+                        RelativePath: relFilePath,
                         IsDirectory: false,
                         Extension: file.Extension.TrimStart('.').ToLowerInvariant(),
                         SizeBytes: file.Length,
@@ -386,7 +399,8 @@ public class FileSystemService
                 if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
 
                 if (!subDir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) &&
-                    !subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase))
+                    !subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) &&
+                    !subDir.Name.Contains('~'))
                 {
                     FastSearchDirectory(subDir, searchPattern, cleanQuery, rootPath, items, maxResults, currentDepth + 1, maxDepth);
                 }
@@ -419,7 +433,8 @@ public class FileSystemService
             return GetDirectoryContents(startPath, user);
         }
 
-        var cacheKey = $"v{_cacheVersion}_search_{currentPath.ToLowerInvariant()}||{cleanQuery.ToLowerInvariant()}";
+        var userRole = user != null && string.Equals(user.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "user";
+        var cacheKey = $"v{_cacheVersion}_search_{userRole}_{currentPath.ToLowerInvariant()}||{cleanQuery.ToLowerInvariant()}";
 
         if (_cache.TryGetValue(cacheKey, out DirectoryListResult? cached) && cached != null)
         {
@@ -441,17 +456,19 @@ public class FileSystemService
                 Parallel.ForEach(subDirs, new ParallelOptions { MaxDegreeOfParallelism = 8 }, subDir =>
                 {
                     if (subDir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
-                        subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase))
+                        subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+                        subDir.Name.Contains('~'))
                     {
                         return;
                     }
 
                     if (subDir.Name.Contains(cleanQuery, StringComparison.OrdinalIgnoreCase))
                     {
+                        var relDirPath = FormatRelativePath(subDir.FullName, rootPath);
                         items.Add(new FileItemDto(
                             Name: subDir.Name,
-                            Path: subDir.FullName,
-                            RelativePath: FormatRelativePath(subDir.FullName, rootPath),
+                            Path: relDirPath, // Masking physical UNC path (BE-7)
+                            RelativePath: relDirPath,
                             IsDirectory: true,
                             Extension: "",
                             SizeBytes: null,
@@ -500,9 +517,9 @@ public class FileSystemService
         var relCurrentSearch = FormatRelativePath(currentPath, rootPath);
 
         var result = new DirectoryListResult(
-            CurrentPath: currentPath,
+            CurrentPath: relCurrentSearch, // Relative path (BE-7)
             RelativePath: relCurrentSearch,
-            ParentPath: currentPath,
+            ParentPath: relCurrentSearch,
             RelativeParentPath: relCurrentSearch,
             Items: sortedItems,
             TotalFiles: fileCount,
@@ -529,7 +546,7 @@ public class FileSystemService
         var parts = relPath.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) return null;
 
-        if (parts.Any(p => string.Equals(p, "Archiwum", StringComparison.OrdinalIgnoreCase)))
+        if (parts.Any(p => string.Equals(p, "Archiwum", StringComparison.OrdinalIgnoreCase) || p.Contains('~')))
         {
             return null;
         }
@@ -589,12 +606,13 @@ public class FileSystemService
             previewKind = DeterminePreviewKind(ext, mimeType);
         }
 
+        var relPath = FormatRelativePath(validatedPath, rootPath);
         var extraInfo = new Dictionary<string, string>
         {
             { "Nazwa", name },
             { "Typ", isDir ? "Katalog" : "Plik" },
             { "Rozszerzenie", string.IsNullOrWhiteSpace(ext) ? "(brak)" : ext },
-            { "Ścieżka względna", FormatRelativePath(validatedPath, rootPath) },
+            { "Ścieżka względna", relPath },
             { "Modyfikacja", dateModified.ToString("yyyy-MM-dd HH:mm:ss") }
         };
 
@@ -602,7 +620,7 @@ public class FileSystemService
 
         return new FileMetadataDto(
             Name: name,
-            Path: validatedPath,
+            Path: relPath, // Masking physical UNC path (BE-7)
             Extension: ext,
             SizeBytes: size,
             FormattedSize: isDir ? "<DIR>" : FormatFileSize(size),
@@ -640,7 +658,7 @@ public class FileSystemService
             return "<div class='text-slate-500 italic p-3 bg-slate-950 rounded border border-slate-800 text-xs font-sans'>Brak aktywnego połączenia z bazą towarową Oracle.</div>";
         }
 
-        string query = _configuration["OracleDb:ProductQuery"] ?? "SELECT ntwr, nazw, nprd, nu01 FROM twr WHERE ntwr = :ntwr";
+        string query = _configuration["OracleDb:ProductQuery"] ?? "SELECT twr.ntwr nr_twr, twr.nazw towar, prd.nazw producent, twr.nu01 FROM twr left join prd on prd.nprd = twr.nprd WHERE ntwr = :ntwr";
 
         try
         {
@@ -662,8 +680,8 @@ public class FileSystemService
                     string safeName = System.Net.WebUtility.HtmlEncode(colName.ToUpperInvariant());
                     string safeVal = System.Net.WebUtility.HtmlEncode(colVal);
 
-                    string valueClass = safeName == "NAZW" ? "text-slate-100 font-sans font-medium" :
-                                        safeName == "NTWR" ? "text-amber-400 font-semibold" : "text-slate-300";
+                    string valueClass = safeName == "NAZW" || safeName == "TOWAR" ? "text-slate-100 font-sans font-medium" :
+                                        safeName == "NTWR" || safeName == "NR_TWR" ? "text-amber-400 font-semibold" : "text-slate-300";
 
                     rowsHtml.Append($"""
                     <tr class="hover:bg-slate-800/40">
@@ -676,12 +694,6 @@ public class FileSystemService
                 return $"""
                 <div class="text-xs font-sans">
                     <table class="w-full border-collapse border border-slate-800 text-[11px]">
-                        <!--<thead>
-                            <tr class="bg-slate-800/80 text-slate-300 font-semibold text-left">
-                                <th class="p-1.5 border border-slate-700 w-1/3">Pole SQL</th>
-                                <th class="p-1.5 border border-slate-700">Wartość w bazie (TWR)</th>
-                            </tr>
-                        </thead>-->
                         <tbody class="divide-y divide-slate-800 text-slate-300 font-mono">
                             {rowsHtml}
                         </tbody>
@@ -727,7 +739,7 @@ public class FileSystemService
                         <td class="p-1.5 border border-slate-800 text-slate-200 font-sans font-medium">Przykładowy Towar Testowy dla NTWR = {safeCode}</td>
                     </tr>
                     <tr class="hover:bg-slate-800/40">
-                        <td class="p-1.5 border border-slate-800 text-slate-400 font-semibold">NPRD</td>
+                        <td class="p-1.5 border border-slate-800 text-slate-400 font-semibold">PRODUCENT</td>
                         <td class="p-1.5 border border-slate-800 text-slate-300">PROD-1024</td>
                     </tr>
                     <tr class="hover:bg-slate-800/40">

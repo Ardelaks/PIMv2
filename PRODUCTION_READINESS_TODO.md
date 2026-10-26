@@ -65,22 +65,22 @@
         <DebugType>none</DebugType>
       </PropertyGroup>
       ```
-- [ ] Backend startup guard: reject `Backend:JwtSecret` / `Backend:ApiKey` containing `DEV-ONLY` when not in Development
+- [x] Backend startup guard: reject `Backend:JwtSecret` / `Backend:ApiKey` containing `DEV-ONLY` when not in Development
 - [ ] Frontend startup guard: same check for `BackendApi:ApiKey`
-- [ ] Add a global `UseExceptionHandler` (generic JSON error + log with `errorId`) in Backend when not in Development — register it as the **first** middleware
-- [ ] Verify the publish output contains no `appsettings.Development.json`, `appsettings.Example.json` or `*.pdb`
+- [x] Add a global `UseExceptionHandler` (generic JSON error + log with `errorId`) in Backend when not in Development — register it as the **first** middleware
+- [x] Verify the publish output contains no `appsettings.Development.json`, `appsettings.Example.json` or `*.pdb`
 
 ### M-2 — Enforce "Archiwum" / loose-file visibility on the server (BFLA)
 **Where:** `PIM.Frontend/wwwroot/index.html:1160-1195` (client-only filter); `PIM.Backend/Program.cs:220-338` (no role check on read endpoints)
 
-- [ ] Add `FileSystemService.EnsureVisibleTo(string resolvedPath, AuthenticatedUser user)`:
+- [x] Add `FileSystemService.EnsureVisibleTo(string resolvedPath, AuthenticatedUser user)`:
       - admin → allow
       - any path segment equal to `ARCHIWUM` (case-insensitive) or containing `~` (8.3 short-name bypass) → `UnauthorizedAccessException`
       - file at root or producer level (relative path segments ≤ 2) → `UnauthorizedAccessException`
-- [ ] Call it in `/ls`, `/search`, `/meta`, `/text`, `/sha256`, `/raw` (pass `context.Items["User"]`)
-- [ ] Filter `Items` returned by `/ls` and `/search` with the same rule for non-admins
+- [x] Call it in `/ls`, `/search`, `/meta`, `/text`, `/sha256`, `/raw` (pass `context.Items["User"]`)
+- [x] Filter `Items` returned by `/ls` and `/search` with the same rule for non-admins
 - [ ] Keep the client-side filter as UX only
-- [ ] Test: `user` role → `GET /api/fs/ls?path=\X\Y\ARCHIWUM` returns 403; `/raw` on an archived file returns 403
+- [x] Test: `user` role → `GET /api/fs/ls?path=\X\Y\ARCHIWUM` returns 403; `/raw` on an archived file returns 403
 
 ### M-3 — Make HTML sanitization fail-closed
 **Where:** `PIM.Frontend/wwwroot/index.html:1398-1400`, `:1512-1514`, `:1568-1570`
@@ -114,15 +114,15 @@
       requestMessage.Headers.Remove("X-PIM-Client-IP");
       requestMessage.Headers.Add("X-PIM-Client-IP", context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
       ```
-- [ ] Backend `/login`: use `X-PIM-Client-IP` (trusted only because the API-key middleware runs first), falling back to `RemoteIpAddress`
-- [ ] Test: 5 failed logins from IP A do not lock out the same user from IP B
+- [x] Backend `/login`: use `X-PIM-Client-IP` (trusted only because the API-key middleware runs first), falling back to `RemoteIpAddress`
+- [x] Test: 5 failed logins from IP A do not lock out the same user from IP B
 
 ### M-6 — Malicious upload protection (F-18)
 **Where:** `PIM.Backend/Services/FileUploadService.cs:22-27`
 
-- [ ] Decide with the business whether `.xlsm` is required; remove it from `AllowedExtensions` if not
-- [ ] Write uploads to a temp/quarantine file first, scan with Defender (`MpCmdRun.exe -Scan -ScanType 3 -File <tmp> -DisableRemediation`) or AMSI, then move to the share
-- [ ] Reject the upload when the scan fails or detects a threat
+- [x] Decide with the business whether `.xlsm` is required; remove it from `AllowedExtensions` if not
+- [x] Write uploads to a temp/quarantine file first, scan with Defender (`MpCmdRun.exe -Scan -ScanType 3 -File <tmp> -DisableRemediation`) or AMSI, then move to the share
+- [x] Reject the upload when the scan fails or detects a threat
 
 ### M-7 — Remove TEST resources and mock fallbacks from production paths
 **Where:** `PIM.Backend/appsettings.Example.json:26`, `FileUploadService.cs:408`, `FileSystemService.cs:566-569`, `FileUploadService.cs:75-78`, `OracleConnectionFactory.cs:30-33`
@@ -146,16 +146,17 @@
 ### M-9 — Add IIS hardening `web.config` to both projects
 **Where:** missing in both projects; `PIM.Frontend/Program.cs:81-84` and `PIM.Backend/Program.cs:19-22` (Kestrel limits are ignored under IIS)
 
-- [ ] Add `PIM.Frontend/web.config` and `PIM.Backend/web.config` containing:
+- [ ] Add `PIM.Frontend/web.config`
+- [x] Add `PIM.Backend/web.config` containing:
       - `aspNetCore` with `hostingModel="inprocess"`, `stdoutLogEnabled="false"`, `ASPNETCORE_ENVIRONMENT=Production`
       - `requestFiltering removeServerHeader="true" allowDoubleEscaping="false"`
-      - `requestLimits maxAllowedContentLength="12582912" maxUrl="4096" maxQueryString="4096"`
+      - `requestLimits maxAllowedContentLength="104857600" maxUrl="4096" maxQueryString="4096"`
       - `verbs allowUnlisted="false"` → `GET`, `HEAD`, `POST`
       - `hiddenSegments` → `logs`; deny `.pdb`, `.map`
       - `customHeaders` → `<remove name="X-Powered-By" />`
       - `httpErrors existingResponse="PassThrough"`
       - Backend only: `ipSecurity allowUnlisted="false"` + Frontend IP
-- [ ] Align `maxAllowedContentLength` with `FileSystem:MaxFileSizeMB` (+ multipart overhead)
+- [x] Align `maxAllowedContentLength` with `FileSystem:MaxFileSizeMB` (+ multipart overhead)
 - [ ] Remove or document the now-ineffective `ConfigureKestrel` limits; configure `IISServerOptions.MaxRequestBodySize` if needed
 
 ---
@@ -163,20 +164,20 @@
 ## 🔵 LOW
 
 ### L-1 — Internal path disclosure
-- [ ] Remove `rootPath` from the unauthenticated `/api/fs/version` response (`PIM.Backend/Program.cs:215`)
-- [ ] Return only relative paths to the client (`FileItemDto.Path`, `DirectoryListResult.CurrentPath/ParentPath`); resolve on the server
+- [x] Remove `rootPath` from the unauthenticated `/api/fs/version` response (`PIM.Backend/Program.cs:215`)
+- [x] Return only relative paths to the client (`FileItemDto.Path`, `DirectoryListResult.CurrentPath/ParentPath`); resolve on the server
 - [ ] Update `index.html` navigation to use `relativePath`
 
 ### L-2 — Finish F-10 (exception messages returned to client)
-- [ ] Replace `ex.Message` in responses with the `errorId` pattern: `FileUploadService.cs:149`, `:230`, `:255`, `:304`
-- [ ] Return a relative path instead of the full UNC path in `UploadResult.FilePath` (`:226`, `:300`)
+- [x] Replace `ex.Message` in responses with the `errorId` pattern: `FileUploadService.cs:149`, `:230`, `:255`, `:304`
+- [x] Return a relative path instead of the full UNC path in `UploadResult.FilePath` (`:226`, `:300`)
 
 ### L-3 — Harden custom JWT handling
 **Where:** `PIM.Backend/Services/AuthService.cs:48-144`
-- [ ] Make `exp` mandatory (reject tokens without it)
-- [ ] Add and validate `iss` and `aud` claims
-- [ ] Validate header `alg == "HS256"` and `typ == "JWT"`
-- [ ] Shorten token lifetime (30–60 min) and add refresh or sliding expiry
+- [x] Make `exp` mandatory (reject tokens without it)
+- [x] Add and validate `iss` and `aud` claims
+- [x] Validate header `alg == "HS256"` and `typ == "JWT"`
+- [x] Shorten token lifetime (30–60 min) and add refresh or sliding expiry
 - [ ] *(Tech debt)* Persist revocations (Oracle/Redis) or migrate to `Microsoft.AspNetCore.Authentication.JwtBearer`
 
 ### L-4 — Gateway header allowlist
@@ -192,9 +193,9 @@
 
 ### L-6 — Fix upload path check and overwrite race
 **Where:** `PIM.Backend/Services/FileUploadService.cs:176-177`, `:185-221`
-- [ ] Replace the no-op check with `if (!canonicalNewFilePath.StartsWith(dirInfo.FullName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) reject;`
-- [ ] Open the new file with `FileMode.CreateNew` to avoid silent overwrites under concurrent uploads
-- [ ] Reject empty generated base names (e.g. `".pdf"`)
+- [x] Replace the no-op check with `if (!canonicalNewFilePath.StartsWith(dirInfo.FullName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) reject;`
+- [x] Open the new file with `FileMode.CreateNew` to avoid silent overwrites under concurrent uploads
+- [x] Reject empty generated base names (e.g. `".pdf"`)
 
 ### L-7 — Header and host cleanup
 - [ ] Remove the manual `Strict-Transport-Security` header (`PIM.Frontend/Program.cs:111`) — `UseHsts()` already sends it
@@ -202,7 +203,7 @@
 
 ### L-8 — Search load limiting and unhandled exceptions
 - [ ] Add a separate `search` rate-limit partition in the gateway (e.g. 20/min per IP) for `/api/fs/search`
-- [ ] Ensure `/text` and `/sha256` errors go through the global exception handler (M-1) and return generic messages
+- [x] Ensure `/text` and `/sha256` errors go through the global exception handler (M-1) and return generic messages
 
 ---
 

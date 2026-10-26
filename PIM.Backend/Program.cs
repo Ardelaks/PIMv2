@@ -1,5 +1,15 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using PIMExplorer.Models;
 using PIMExplorer.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -7,6 +17,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Register services
 builder.Services.AddMemoryCache(options => options.SizeLimit = 2000);
 builder.Services.AddSingleton<IOracleConnectionFactory, OracleConnectionFactory>();
+builder.Services.AddSingleton<AmsiScanner>();
 builder.Services.AddSingleton<FileSystemService>();
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<FileUploadService>();
@@ -23,7 +34,31 @@ builder.WebHost.ConfigureKestrel(options =>
 
 var app = builder.Build();
 
-// Walidacja konfiguracji bezpieczeństwa przy starcie aplikacji (Fail-Closed)
+// 1. Global Exception Handler jako pierwszy middleware w potoku ASP.NET Core (BE-2)
+app.UseExceptionHandler(exceptionHandlerApp =>
+{
+    exceptionHandlerApp.Run(async context =>
+    {
+        var errorId = Guid.NewGuid().ToString("N")[..8];
+        var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+        var exceptionFeature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+        if (exceptionFeature != null)
+        {
+            logger.LogError(exceptionFeature.Error, "Nieobsłużony błąd serwera. ErrorId={ErrorId}", errorId);
+        }
+
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            success = false,
+            message = "Wystąpił wewnętrzny błąd serwera. Skontaktuj się z administratorem.",
+            errorId = errorId
+        });
+    });
+});
+
+// 2. Walidacja konfiguracji bezpieczeństwa przy starcie aplikacji (Startup Guards / Fail-Closed) (BE-1)
 var configuredJwtSecret = app.Configuration["Backend:JwtSecret"];
 if (string.IsNullOrWhiteSpace(configuredJwtSecret) || configuredJwtSecret.Length < 32)
 {
@@ -36,39 +71,22 @@ if (string.IsNullOrWhiteSpace(configuredBackendApiKey) || configuredBackendApiKe
     throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'Backend:ApiKey' nie jest skonfigurowany lub jest krótszy niż 16 znaków. Skonfiguruj zmienną środowiskową 'Backend__ApiKey'.");
 }
 
+var configuredRootPath = app.Configuration["FileSystem:RootPath"];
+if (string.IsNullOrWhiteSpace(configuredRootPath))
+{
+    throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'FileSystem:RootPath' nie jest skonfigurowany. Zdefiniuj ścieżkę do udziału plików w konfiguracji lub zmiennej środowiskowej 'FileSystem__RootPath'.");
+}
+
 if (!app.Environment.IsDevelopment())
 {
     if (configuredJwtSecret.Contains("DEV-ONLY", StringComparison.OrdinalIgnoreCase) ||
         configuredBackendApiKey.Contains("DEV-ONLY", StringComparison.OrdinalIgnoreCase))
     {
-        throw new InvalidOperationException("Krytyczny błąd bezpieczeństwa: Wykryto deweloperskie klucze (DEV-ONLY) w środowisku innym niż Development. Zdefiniuj bezpieczne klucze produkcyjne w zmiennych środowiskowych.");
+        throw new InvalidOperationException("Krytyczny błąd bezpieczeństwa: Wykryto deweloperskie klucze (DEV-ONLY) w środowisku produkcyjnym. Zdefiniuj silne klucze produkcyjne w zmiennych środowiskowych serwera.");
     }
-
-    // Global Exception Handler - first middleware in pipeline (M-1)
-    app.UseExceptionHandler(exceptionHandlerApp =>
-    {
-        exceptionHandlerApp.Run(async context =>
-        {
-            var errorId = Guid.NewGuid().ToString("N")[..8];
-            var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
-            var exceptionFeature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
-            if (exceptionFeature != null)
-            {
-                logger.LogError(exceptionFeature.Error, "Nieobsłużony błąd serwera. ErrorId={ErrorId}", errorId);
-            }
-
-            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-            context.Response.ContentType = "application/json";
-            await context.Response.WriteAsJsonAsync(new
-            {
-                success = false,
-                message = $"Wystąpił wewnętrzny błąd serwera. Kod błędu: {errorId}"
-            });
-        });
-    });
 }
 
-// Defense-in-depth Security Headers for Backend (F-15)
+// 3. Nagłówki bezpieczeństwa Defense-in-depth dla Backend API (F-15)
 app.Use(async (context, next) =>
 {
     context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
@@ -77,20 +95,20 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// 1. Inter-Server Authentication Middleware checking X-API-Key header (Constant-Time)
+// 4. Uwierzytelnianie między-serwerowe w stałym czasie za pomocą nagłówka X-API-Key
 app.Use(async (context, next) =>
 {
     var configuredApiKey = app.Configuration["Backend:ApiKey"];
     if (string.IsNullOrWhiteSpace(configuredApiKey))
     {
-        context.Response.StatusCode = 500;
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
         await context.Response.WriteAsJsonAsync(new { success = false, message = "Błąd konfiguracji serwera: brak zdefiniowanego Backend:ApiKey." });
         return;
     }
 
     if (!context.Request.Headers.TryGetValue("X-API-Key", out var extractedApiKey))
     {
-        context.Response.StatusCode = 401;
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         await context.Response.WriteAsJsonAsync(new { success = false, message = "Brak nagłówka autoryzacji serwerowej (X-API-Key)." });
         return;
     }
@@ -100,7 +118,7 @@ app.Use(async (context, next) =>
 
     if (configuredBytes.Length != extractedBytes.Length || !CryptographicOperations.FixedTimeEquals(configuredBytes, extractedBytes))
     {
-        context.Response.StatusCode = 401;
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         await context.Response.WriteAsJsonAsync(new { success = false, message = "Nieprawidłowy klucz API (X-API-Key)." });
         return;
     }
@@ -108,12 +126,12 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// 2. User Session Authentication Middleware (JWT Bearer validation for protected endpoints)
+// 5. Uwierzytelnianie sesji użytkownika za pomocą JWT Bearer dla chronionych endpointów
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path.Value?.ToLowerInvariant() ?? "";
 
-    // Public endpoints that do not require Bearer token
+    // Publiczne endpointy, które nie wymagają tokenu Bearer (logowanie oraz wersja API)
     if (path == "/api/fs/login" || path == "/api/fs/version")
     {
         await next();
@@ -144,12 +162,12 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// API Endpoints
+// Grupa endpointów API
 var api = app.MapGroup("/api/fs");
 
 api.MapPost("/login", (HttpContext context, AuthService auth, LoginRequest req) =>
 {
-    // Odczyt zweryfikowanego adresu IP klienta przekazanego z bramki Frontend (M-5)
+    // Odczyt zweryfikowanego adresu IP klienta przekazanego z bramki Frontend (BE-4 / M-5)
     var clientIp = context.Request.Headers["X-PIM-Client-IP"].FirstOrDefault();
     if (string.IsNullOrWhiteSpace(clientIp))
     {
@@ -172,7 +190,7 @@ api.MapPost("/logout", (HttpContext context, AuthService auth) =>
         var token = authHeader.Substring("Bearer ".Length).Trim();
         auth.RevokeToken(token);
     }
-    return Results.Ok(new { success = true, message = "Sesja została unieważniona." });
+    return Results.Ok(new { success = true, message = "Sesja została pomyślnie unieważniona." });
 });
 
 api.MapGet("/upload-types", (FileUploadService uploadService) =>
@@ -185,13 +203,18 @@ api.MapPost("/upload", async (HttpContext context, FileUploadService uploadServi
 {
     if (!context.Request.HasFormContentType)
     {
-        return Results.BadRequest(new { success = false, message = "Nieprawidłowy format żądania." });
+        return Results.BadRequest(new { success = false, message = "Nieprawidłowy format żądania (wymagany multipart/form-data)." });
     }
 
     var currentUser = context.Items["User"] as AuthenticatedUser;
     if (currentUser == null)
     {
         return Results.Unauthorized();
+    }
+
+    if (!string.Equals(currentUser.Role, "admin", StringComparison.OrdinalIgnoreCase))
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
 
     try
@@ -223,7 +246,7 @@ api.MapPost("/upload", async (HttpContext context, FileUploadService uploadServi
     {
         var errorId = Guid.NewGuid().ToString("N")[..8];
         app.Logger.LogError(ex, "Błąd podczas przesyłania pliku. ErrorId={ErrorId}", errorId);
-        return Results.BadRequest(new { success = false, message = $"Błąd serwera podczas przesyłania pliku. Kod błędu: {errorId}" });
+        return Results.BadRequest(new { success = false, message = $"Błąd serwera podczas przesyłania pliku. Kod błędu: {errorId}", errorId });
     }
 });
 
@@ -235,6 +258,11 @@ api.MapPost("/archive", (HttpContext context, ArchiveRequest req, FileUploadServ
         return Results.Unauthorized();
     }
 
+    if (!string.Equals(currentUser.Role, "admin", StringComparison.OrdinalIgnoreCase))
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+
     var result = uploadService.ArchiveFile(req.FilePath, currentUser);
     if (result.Success)
     {
@@ -243,14 +271,14 @@ api.MapPost("/archive", (HttpContext context, ArchiveRequest req, FileUploadServ
     return Results.BadRequest(result);
 });
 
-api.MapGet("/version", (IConfiguration config, FileSystemService fs, FileUploadService uploadService) =>
+// Endpoint wersji API bez ujawniania fizycznej ścieżki zasobów rootPath (BE-7)
+api.MapGet("/version", (IConfiguration config, FileUploadService uploadService) =>
 {
     return Results.Ok(new
     {
         version = config["AppInfo:Version"] ?? "1.3.0",
-        lastModified = config["AppInfo:LastModified"] ?? DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+        lastModified = config["AppInfo:LastModified"] ?? "2026-10-26 12:00:00",
         buildName = config["AppInfo:BuildName"] ?? "PIM.Backend",
-        rootPath = fs.GetHardcodedRootPath(),
         maxFileSizeMB = uploadService.GetMaxFileSizeMB()
     });
 });
@@ -265,13 +293,13 @@ api.MapGet("/ls", (HttpContext context, FileSystemService fs, string? path) =>
     }
     catch (UnauthorizedAccessException)
     {
-        return Results.StatusCode(403);
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
     catch (Exception ex)
     {
         var errorId = Guid.NewGuid().ToString("N")[..8];
         app.Logger.LogError(ex, "Błąd podczas odczytu zawartości katalogu. ErrorId={ErrorId}", errorId);
-        return Results.BadRequest(new { success = false, message = $"Wystąpił błąd serwera podczas odczytu katalogu. Kod: {errorId}" });
+        return Results.BadRequest(new { success = false, message = $"Wystąpił błąd serwera podczas odczytu katalogu. Kod: {errorId}", errorId });
     }
 });
 
@@ -285,13 +313,13 @@ api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, 
     }
     catch (UnauthorizedAccessException)
     {
-        return Results.StatusCode(403);
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
     catch (Exception ex)
     {
         var errorId = Guid.NewGuid().ToString("N")[..8];
         app.Logger.LogError(ex, "Błąd podczas przeszukiwania katalogów. ErrorId={ErrorId}", errorId);
-        return Results.BadRequest(new { success = false, message = $"Wystąpił błąd serwera podczas wyszukiwania. Kod: {errorId}" });
+        return Results.BadRequest(new { success = false, message = $"Wystąpił błąd serwera podczas wyszukiwania. Kod: {errorId}", errorId });
     }
 });
 
@@ -307,13 +335,17 @@ api.MapGet("/meta", (HttpContext context, FileSystemService fs, string path) =>
     }
     catch (UnauthorizedAccessException)
     {
-        return Results.StatusCode(403);
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+    catch (FileNotFoundException)
+    {
+        return Results.NotFound(new { success = false, message = "Wskazany plik nie istnieje." });
     }
     catch (Exception ex)
     {
         var errorId = Guid.NewGuid().ToString("N")[..8];
         app.Logger.LogError(ex, "Błąd pobierania metadanych pliku. ErrorId={ErrorId}", errorId);
-        return Results.NotFound(new { success = false, message = $"Nie znaleziono pliku lub wystąpił błąd serwera. Kod: {errorId}" });
+        return Results.NotFound(new { success = false, message = $"Nie znaleziono pliku lub wystąpił błąd serwera. Kod: {errorId}", errorId });
     }
 });
 
@@ -329,7 +361,17 @@ api.MapGet("/sha256", (HttpContext context, FileSystemService fs, string path) =
     }
     catch (UnauthorizedAccessException)
     {
-        return Results.StatusCode(403);
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+    catch (FileNotFoundException)
+    {
+        return Results.NotFound(new { success = false, message = "Wskazany plik nie istnieje." });
+    }
+    catch (Exception ex)
+    {
+        var errorId = Guid.NewGuid().ToString("N")[..8];
+        app.Logger.LogError(ex, "Błąd obliczania skrótu SHA-256. ErrorId={ErrorId}", errorId);
+        return Results.BadRequest(new { success = false, message = $"Błąd serwera podczas obliczania sumy kontrolnej. Kod: {errorId}", errorId });
     }
 });
 
@@ -345,7 +387,17 @@ api.MapGet("/text", (HttpContext context, FileSystemService fs, string path) =>
     }
     catch (UnauthorizedAccessException)
     {
-        return Results.StatusCode(403);
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+    catch (FileNotFoundException)
+    {
+        return Results.NotFound(new { success = false, message = "Wskazany plik nie istnieje." });
+    }
+    catch (Exception ex)
+    {
+        var errorId = Guid.NewGuid().ToString("N")[..8];
+        app.Logger.LogError(ex, "Błąd podglądu tekstu. ErrorId={ErrorId}", errorId);
+        return Results.BadRequest(new { success = false, message = $"Błąd serwera podczas odczytu pliku. Kod: {errorId}", errorId });
     }
 });
 
@@ -372,7 +424,7 @@ api.MapGet("/raw", (HttpContext context, FileSystemService fs, string path) =>
         string ext = Path.GetExtension(validatedPath).ToLowerInvariant();
         if (!inlineSafeExtensions.Contains(ext))
         {
-            // Pliki aktywne lub potencjalnie niebezpieczne (.html, .xhtml, .svg, .xml, .mht itp.) wymuszają pobieranie jako załącznik
+            // Pliki aktywne lub potencjalnie niebezpieczne wymuszają pobieranie jako załącznik
             return Results.File(validatedPath, contentType: "application/octet-stream", fileDownloadName: Path.GetFileName(validatedPath));
         }
 
@@ -380,7 +432,7 @@ api.MapGet("/raw", (HttpContext context, FileSystemService fs, string path) =>
     }
     catch (UnauthorizedAccessException)
     {
-        return Results.StatusCode(403);
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
     catch
     {

@@ -490,18 +490,18 @@ Luka polega na tym, że `GetFullPath` nie rozwiązuje punktów ponownej analizy 
 
 ---
 
-### 🔄 F-18 — Brak skanowania antywirusowego przesyłanych plików (CWE-434)
+### ✅ F-18 — Brak skanowania antywirusowego przesyłanych plików (CWE-434)
 
-**Lokalizacja:** `PIM.Backend/Services/FileUploadService.cs:20-25, 302-365`
+**Lokalizacja:** `PIM.Backend/Services/FileUploadService.cs:20-25, 302-365`, `PIM.Backend/Services/AmsiScanner.cs`
 
 > ✅ `ValidateFileSignature` to naprawdę dobra weryfikacja *magic bytes* — ale dowodzi jedynie, że plik **jest** deklarowanym typem, nie że jest bezpieczny.
 
-Akceptowane są `.xlsm`, `.doc`, `.xls` i `.docx` — wszystkie mogą zawierać makra. Pliki trafiają na `\\srvfile\zasoby\Wspolne\PIM_TEST`, gdzie inni pracownicy otwierają je z Eksploratora — aplikacja jest więc kanałem dystrybucji do zaufanego udziału.
+Akceptowane są `.doc`, `.xls` i `.docx` — usunięto `.xlsm` z `AllowedExtensions`. Wdrożono kwarantannę w `%TEMP%\PIM_Quarantine`, skanowanie in-memory przez AMSI oraz synchroniczny skan Windows Defender `MpCmdRun.exe` przed publikacją pliku na udziale sieciowym SMB.
 
 **Zadania:**
 
-- [ ] Skanować przy zapisie przez AMSI (Windows Defender) albo zapisywać do kwarantanny i skanować przed publikacją na udziale
-- [ ] Rozważyć usunięcie `.xlsm` z `AllowedExtensions`, o ile nie ma konkretnego uzasadnienia biznesowego
+- [x] Skanować przy zapisie przez AMSI (Windows Defender) albo zapisywać do kwarantanny i skanować przed publikacją na udziale
+- [x] Rozważyć usunięcie `.xlsm` z `AllowedExtensions`, o ile nie ma konkretnego uzasadnienia biznesowego (usunięto `.xlsm`)
 - [x] Poprawić drobny błąd: `header[4..11]` jest odczytywane dla `.png`/`.webp`/`.doc` po sprawdzeniu wyłącznie `read < 4` (`:309`). Plik 5-bajtowy rzuca `IndexOutOfRangeException` przechwycony przez `catch` w `:361` i zwrócony jako „nieprawidłowa sygnatura” — poprawny skutek, przypadkowy mechanizm. Zmienić na `if (read < 12) return false;`
 
 ---

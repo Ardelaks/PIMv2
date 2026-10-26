@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
+using PIMExplorer.Models;
 
 namespace PIMExplorer.Services;
 
@@ -16,12 +19,13 @@ public class FileUploadService
     private readonly IConfiguration _configuration;
     private readonly FileSystemService _fileSystemService;
     private readonly IOracleConnectionFactory _oracleFactory;
+    private readonly AmsiScanner _amsiScanner;
     private readonly ILogger<FileUploadService> _logger;
 
-    // Strict whitelist of safe business extensions
+    // Strict whitelist of safe business extensions (without executable/macro formats)
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".xlsm", ".csv",
+        ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".csv",
         ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff",
         ".txt", ".json"
     };
@@ -30,11 +34,13 @@ public class FileUploadService
         IConfiguration configuration, 
         FileSystemService fileSystemService, 
         IOracleConnectionFactory oracleFactory,
+        AmsiScanner amsiScanner,
         ILogger<FileUploadService> logger)
     {
         _configuration = configuration;
         _fileSystemService = fileSystemService;
         _oracleFactory = oracleFactory;
+        _amsiScanner = amsiScanner;
         _logger = logger;
     }
 
@@ -97,8 +103,125 @@ public class FileUploadService
         return 10;
     }
 
+    private string? ResolveMpCmdRunPath()
+    {
+        var configuredPath = _configuration["Antivirus:ScannerPath"];
+        if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
+        {
+            return configuredPath;
+        }
+
+        const string standardPath = @"C:\Program Files\Windows Defender\MpCmdRun.exe";
+        if (File.Exists(standardPath))
+        {
+            return standardPath;
+        }
+
+        const string platformDir = @"C:\ProgramData\Microsoft\Windows Defender\Platform";
+        if (Directory.Exists(platformDir))
+        {
+            var platformExe = Directory.EnumerateFiles(platformDir, "MpCmdRun.exe", SearchOption.AllDirectories)
+                .OrderByDescending(f => f)
+                .FirstOrDefault();
+            if (!string.IsNullOrEmpty(platformExe) && File.Exists(platformExe))
+            {
+                return platformExe;
+            }
+        }
+
+        return null;
+    }
+
+    private (bool Clean, string? ErrorMessage) ScanFileWithAntivirus(string tempFilePath, string fileName)
+    {
+        // 1. AMSI in-memory buffer scan (BE-5 / AMSI)
+        try
+        {
+            byte[] fileBytes;
+            using (var fs = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                int bytesToRead = (int)Math.Min(fs.Length, 50 * 1024 * 1024);
+                fileBytes = new byte[bytesToRead];
+                int read = fs.Read(fileBytes, 0, bytesToRead);
+                if (read < bytesToRead)
+                {
+                    Array.Resize(ref fileBytes, read);
+                }
+            }
+
+            if (_amsiScanner.IsThreatDetected(fileBytes, fileName))
+            {
+                _logger.LogWarning("Zagrożenie złośliwym oprogramowaniem wykryte przez AMSI dla pliku: {FileName}", fileName);
+                return (false, "Plik został odrzucony przez skaner antywirusowy serwera (wykryto zagrożenie).");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Błąd podczas weryfikacji AMSI dla pliku: {FileName}", fileName);
+        }
+
+        // 2. Windows Defender MpCmdRun.exe scan (BE-5 / Windows Defender)
+        var scannerPath = ResolveMpCmdRunPath();
+        if (string.IsNullOrEmpty(scannerPath))
+        {
+            _logger.LogWarning("Nie odnaleziono pliku MpCmdRun.exe na serwerze.");
+            var isDev = string.Equals(_configuration["ASPNETCORE_ENVIRONMENT"], "Development", StringComparison.OrdinalIgnoreCase);
+            if (isDev)
+            {
+                return (true, null);
+            }
+            return (false, "Skaner antywirusowy jest niedostępny na serwerze produkcyjnym.");
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = scannerPath,
+                Arguments = $"-Scan -ScanType 3 -File \"{tempFilePath}\" -DisableRemediation",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc == null)
+            {
+                _logger.LogError("Nie udało się uruchomić procesu skanera MpCmdRun.exe.");
+                return (false, "Błąd uruchomienia skanera antywirusowego serwera.");
+            }
+
+            string stdout = proc.StandardOutput.ReadToEnd();
+            string stderr = proc.StandardError.ReadToEnd();
+            proc.WaitForExit(30000); // 30 sekund timeout
+
+            if (proc.ExitCode == 0)
+            {
+                _logger.LogInformation("Skan Windows Defender zakończony sukcesem (plik czysty): {FileName}", fileName);
+                return (true, null);
+            }
+
+            var isDev = string.Equals(_configuration["ASPNETCORE_ENVIRONMENT"], "Development", StringComparison.OrdinalIgnoreCase);
+            if (isDev && (stdout.Contains("Product/Feature disabled") || stderr.Contains("Product/Feature disabled") || stdout.Contains("0x80004005")))
+            {
+                _logger.LogWarning("Skaner Windows Defender MpCmdRun jest wyłączony w lokalnym środowisku deweloperskim. Skan AMSI nie wykrył zagrożeń.");
+                return (true, null);
+            }
+
+            _logger.LogWarning("Plik odrzucony przez Windows Defender. ExitCode={ExitCode}, StdOut={StdOut}, StdErr={StdErr}", proc.ExitCode, stdout, stderr);
+            return (false, "Plik został odrzucony przez skaner antywirusowy serwera.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Wyjątek podczas uruchamiania skanera antywirusowego Windows Defender dla pliku: {FileName}", fileName);
+            return (false, "Błąd wykonania skanu antywirusowego na serwerze.");
+        }
+    }
+
     /// <summary>
-    /// Processes file upload with strict whitelist, path traversal protection, server-side role validation, and archive history.
+    /// Processes file upload with strict whitelist, path traversal protection, server-side role validation,
+    /// quarantine isolation, antivirus scanning (Defender/AMSI), and archive history.
     /// </summary>
     public UploadResult ProcessFileUpload(IFormFile file, string targetPath, string fileType, AuthenticatedUser currentUser, int folderDepth)
     {
@@ -125,7 +248,7 @@ public class FileUploadService
 
         if (string.IsNullOrEmpty(ext) || !AllowedExtensions.Contains(ext))
         {
-            return new UploadResult(false, $"Niedozwolony format pliku '{ext}'. Dozwolone rozszerzenia: PDF, DOCX, DOC, XLSX, XLS, CSV, JPG, PNG, WEBP, TIF, TXT, JSON.");
+            return new UploadResult(false, $"Niedozwolony format pliku '{ext}'. Dozwolone rozszerzenia biznesowe: PDF, DOCX, DOC, XLSX, XLS, CSV, JPG, PNG, WEBP, TIF, TXT, JSON.");
         }
 
         if (!ValidateFileSignature(file, ext))
@@ -152,44 +275,111 @@ public class FileUploadService
                 return new UploadResult(false, "Wskazana ścieżka docelowa nie jest katalogiem.");
             }
         }
+        catch (UnauthorizedAccessException)
+        {
+            return new UploadResult(false, "Odmowa dostępu do wskazanego katalogu docelowego.");
+        }
         catch (Exception ex)
         {
-            return new UploadResult(false, $"Błąd walidacji katalogu docelowego: {ex.Message}");
+            var errId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "Błąd walidacji katalogu docelowego. ErrorId={ErrorId}", errId);
+            return new UploadResult(false, $"Błąd walidacji katalogu docelowego (kod: {errId}).");
         }
+
+        // 1. Skan in-memory bufora przez AMSI przed zapisem na dysk (BE-5)
+        try
+        {
+            using var memStream = file.OpenReadStream();
+            int bytesToRead = (int)Math.Min(file.Length, 50 * 1024 * 1024);
+            byte[] initialBytes = new byte[bytesToRead];
+            int totalRead = 0;
+            while (totalRead < bytesToRead)
+            {
+                int r = memStream.Read(initialBytes, totalRead, bytesToRead - totalRead);
+                if (r <= 0) break;
+                totalRead += r;
+            }
+            if (totalRead < bytesToRead)
+            {
+                Array.Resize(ref initialBytes, totalRead);
+            }
+
+            if (_amsiScanner.IsThreatDetected(initialBytes, safeFileName))
+            {
+                _logger.LogWarning("Zagrożenie złośliwym oprogramowaniem wykryte przez AMSI dla pliku: {FileName}", safeFileName);
+                return new UploadResult(false, "Plik został odrzucony przez skaner antywirusowy serwera (wykryto zagrożenie).");
+            }
+        }
+        catch (Exception amsiEx)
+        {
+            _logger.LogError(amsiEx, "Błąd podczas wstępnej weryfikacji AMSI dla pliku: {FileName}", safeFileName);
+        }
+
+        // 2. Zapis do izolowanego katalogu kwarantanny (%TEMP%\PIM_Quarantine) (BE-5)
+        string quarantineDir = Path.Combine(Path.GetTempPath(), "PIM_Quarantine");
+        try
+        {
+            if (!Directory.Exists(quarantineDir))
+            {
+                Directory.CreateDirectory(quarantineDir);
+            }
+        }
+        catch (Exception ex)
+        {
+            var errId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "Nie można utworzyć katalogu kwarantanny. ErrorId={ErrorId}", errId);
+            return new UploadResult(false, $"Błąd serwera podczas przygotowywania kwarantanny (kod: {errId}).");
+        }
+
+        string tempFilePath = Path.Combine(quarantineDir, $"{Guid.NewGuid():N}.tmp");
+        string newFilePath = string.Empty;
 
         try
         {
+            using (var tempStream = new FileStream(tempFilePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.CopyTo(tempStream);
+            }
+
+            // 3. Synchroniczny skan antywirusowy Windows Defender / AMSI (BE-5)
+            var (isClean, avError) = ScanFileWithAntivirus(tempFilePath, safeFileName);
+            if (!isClean)
+            {
+                return new UploadResult(false, avError ?? "Plik został odrzucony przez skaner antywirusowy serwera.");
+            }
+
+            // 4. Przygotowanie docelowej nazwy i weryfikacja granic (L-6)
             var dirInfo = new DirectoryInfo(validTargetPath);
             string newFileName;
-
             bool isProductFolder = folderDepth >= 2;
 
             if (isProductFolder && !string.IsNullOrWhiteSpace(fileType))
             {
-                // Sanitize fileType: strip invalid chars and separators
                 string cleanType = SanitizeFileNamePart(fileType);
                 string productCode = ExtractProductCode(dirInfo.Name);
                 newFileName = $"{productCode}_{cleanType}{ext}";
             }
             else
             {
-                // Supplier folder: keep sanitized safe filename
                 newFileName = SanitizeFileNamePart(Path.GetFileNameWithoutExtension(safeFileName)) + ext;
             }
 
-            string newFilePath = Path.Combine(dirInfo.FullName, newFileName);
-
-            // Double check that newFilePath does not escape dirInfo.FullName
-            string canonicalNewFilePath = Path.GetFullPath(newFilePath);
-            if (!canonicalNewFilePath.StartsWith(dirInfo.FullName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                !canonicalNewFilePath.Equals(newFilePath, StringComparison.OrdinalIgnoreCase))
+            string baseName = Path.GetFileNameWithoutExtension(newFileName);
+            if (string.IsNullOrWhiteSpace(baseName))
             {
-                return new UploadResult(false, "Wykryto nieprawidłową nazwę pliku.");
+                return new UploadResult(false, "Nieprawidłowa nazwa pliku (pusta nazwa bazowa).");
+            }
+
+            newFilePath = Path.Combine(dirInfo.FullName, newFileName);
+            string canonicalNewFilePath = Path.GetFullPath(newFilePath);
+            if (!canonicalNewFilePath.StartsWith(dirInfo.FullName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return new UploadResult(false, "Wykryto nieprawidłową nazwę lub ścieżkę pliku (Path Traversal).");
             }
 
             string archiwumDir = Path.Combine(dirInfo.FullName, "ARCHIWUM");
 
-            // Check if active file already exists in target folder
+            // 4. Jeśli plik już istnieje, przenieś go do ARCHIWUM
             if (File.Exists(newFilePath))
             {
                 if (!Directory.Exists(archiwumDir))
@@ -202,7 +392,6 @@ public class FileUploadService
                 string oldExt = existingFileInfo.Extension;
                 string dateStr = DateTime.Now.ToString("yyyy_MM_dd");
 
-                // Target filename in Archiwum: NAZWA_YYYY_MM_DD_NOPR.ext
                 string archiveFileName = $"{oldNameWithoutExt}_{dateStr}_{currentUser.Nopr}{oldExt}";
                 string archiveFullPath = Path.Combine(archiwumDir, archiveFileName);
 
@@ -215,27 +404,59 @@ public class FileUploadService
                 }
 
                 string oldFullPath = existingFileInfo.FullName;
-
-                // Move existing file to Archiwum
                 existingFileInfo.MoveTo(archiveFullPath);
 
-                // Log move to Oracle PIM_TEST_LOG with authenticated NOPR
+                // Zapis audytu w Oracle z rolą i NOPR
                 LogToOracle(oldFullPath, archiveFullPath, currentUser.Nopr);
             }
 
-            // Save newly uploaded file
-            using (var stream = new FileStream(newFilePath, FileMode.Create))
+            // 5. Atomowe przeniesienie z kwarantanny do katalogu docelowego z użyciem FileMode.CreateNew (L-6 / BE-5)
+            using (var sourceStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (var destStream = new FileStream(newFilePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                file.CopyTo(stream);
+                sourceStream.CopyTo(destStream);
             }
 
             _fileSystemService.ClearSearchCache();
 
-            return new UploadResult(true, $"Plik '{newFileName}' został pomyślnie dodany.", newFilePath);
+            var rootPath = _fileSystemService.GetHardcodedRootPath();
+            var relativeFilePath = _fileSystemService.FormatRelativePath(newFilePath, rootPath);
+
+            return new UploadResult(true, $"Plik '{newFileName}' został pomyślnie dodany.", relativeFilePath);
+        }
+        catch (IOException ioEx) when (File.Exists(newFilePath))
+        {
+            var errId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ioEx, "Kolizja zapisu pliku: plik docelowy już istnieje. ErrorId={ErrorId}", errId);
+            return new UploadResult(false, $"Plik o wskazanej nazwie już istnieje w katalogu docelowym (kod: {errId}).");
+        }
+        catch (Exception ex) when (ex.HResult == -2147024671 /* ERROR_VIRUS_INFECTED 0x800700E1 */ ||
+                                   ex.Message.Contains("virus", StringComparison.OrdinalIgnoreCase) ||
+                                   ex.Message.Contains("wirus", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning(ex, "Plik zablokowany przez ochronę antywirusową systemu. FileName={FileName}", safeFileName);
+            return new UploadResult(false, "Plik został odrzucony przez skaner antywirusowy serwera (wykryto zagrożenie).");
         }
         catch (Exception ex)
         {
-            return new UploadResult(false, $"Błąd podczas wgrywania pliku: {ex.Message}");
+            var errId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "Błąd podczas wgrywania pliku. ErrorId={ErrorId}", errId);
+            return new UploadResult(false, $"Wystąpił błąd serwera podczas operacji na pliku. Kod: {errId}");
+        }
+        finally
+        {
+            // Zawsze posprzątaj plik z kwarantanny
+            try
+            {
+                if (File.Exists(tempFilePath))
+                {
+                    File.Delete(tempFilePath);
+                }
+            }
+            catch (Exception cleanupEx)
+            {
+                _logger.LogWarning(cleanupEx, "Nie udało się usunąć pliku kwarantanny: {TempPath}", tempFilePath);
+            }
         }
     }
 
@@ -258,9 +479,15 @@ public class FileUploadService
                 return new UploadResult(false, "Wskazana ścieżka nie jest plikiem.");
             }
         }
+        catch (UnauthorizedAccessException)
+        {
+            return new UploadResult(false, "Odmowa dostępu do wskazanego pliku.");
+        }
         catch (Exception ex)
         {
-            return new UploadResult(false, $"Błąd walidacji pliku: {ex.Message}");
+            var errId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "Błąd walidacji pliku do archiwizacji. ErrorId={ErrorId}", errId);
+            return new UploadResult(false, $"Błąd walidacji pliku (kod: {errId}).");
         }
 
         try
@@ -305,11 +532,16 @@ public class FileUploadService
 
             _fileSystemService.ClearSearchCache();
 
-            return new UploadResult(true, $"Plik '{fileInfo.Name}' został pomyślnie zarchiwizowany jako '{archiveFileName}'.", archiveFullPath);
+            var rootPath = _fileSystemService.GetHardcodedRootPath();
+            var relativeArchivePath = _fileSystemService.FormatRelativePath(archiveFullPath, rootPath);
+
+            return new UploadResult(true, $"Plik '{fileInfo.Name}' został pomyślnie zarchiwizowany jako '{archiveFileName}'.", relativeArchivePath);
         }
         catch (Exception ex)
         {
-            return new UploadResult(false, $"Błąd podczas archiwizacji pliku: {ex.Message}");
+            var errId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "Błąd podczas archiwizacji pliku. ErrorId={ErrorId}", errId);
+            return new UploadResult(false, $"Wystąpił błąd serwera podczas archiwizacji pliku. Kod: {errId}");
         }
     }
 
@@ -339,7 +571,6 @@ public class FileUploadService
 
                 case ".docx":
                 case ".xlsx":
-                case ".xlsm":
                     // ZIP format: PK\x03\x04
                     return header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04;
 

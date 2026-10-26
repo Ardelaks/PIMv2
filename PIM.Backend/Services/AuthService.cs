@@ -1,7 +1,10 @@
+using System;
+using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
 using PIMExplorer.Models;
@@ -9,7 +12,7 @@ using PIMExplorer.Models;
 namespace PIMExplorer.Services;
 
 public record LoginRequest(string Login, string Password);
-public record LoginResponse(bool Success, string Message, string? Username = null, string? Role = null, long? Nopr = null, string? Token = null);
+public record LoginResponse(bool Success, string Message, string? Username = null, string? Role = null, long? Nopr = null, string? Token = null, string? ErrorId = null);
 public record AuthenticatedUser(string Username, string Role, long Nopr);
 
 public class AuthService
@@ -43,7 +46,7 @@ public class AuthService
     }
 
     /// <summary>
-    /// Generates a signed, tamper-proof Bearer token (JWT HS256) valid for 8 hours with unique jti (F-20).
+    /// Generates a signed, tamper-proof Bearer token (JWT HS256) valid for 60 minutes with unique jti, iss and aud (BE-6).
     /// </summary>
     public string GenerateToken(string username, string role, long nopr)
     {
@@ -52,11 +55,13 @@ public class AuthService
         var payload = new
         {
             jti = Guid.NewGuid().ToString("N"),
+            iss = "PIM.Backend",
+            aud = "PIM.Frontend",
             sub = username,
             role = role,
             nopr = nopr,
             iat = now.ToUnixTimeSeconds(),
-            exp = now.AddHours(8).ToUnixTimeSeconds()
+            exp = now.AddMinutes(60).ToUnixTimeSeconds() // 60 min TTL (BE-6)
         };
 
         string headerJson = JsonSerializer.Serialize(header);
@@ -75,7 +80,7 @@ public class AuthService
     }
 
     /// <summary>
-    /// Validates Bearer token signature and expiration in constant time.
+    /// Validates Bearer token signature, expiration (mandatory exp), iss, aud, alg and revocation in constant time (BE-6).
     /// </summary>
     public bool ValidateToken(string? token, out AuthenticatedUser? user)
     {
@@ -91,22 +96,65 @@ public class AuthService
 
         try
         {
+            // 1. Walidacja nagłówka JWT (alg == HS256, typ == JWT) (BE-6)
+            byte[] headerBytes = Base64UrlDecode(headerEncoded);
+            using var headerDoc = JsonDocument.Parse(headerBytes);
+            var headerRoot = headerDoc.RootElement;
+
+            if (!headerRoot.TryGetProperty("alg", out var algProp) || !string.Equals(algProp.GetString(), "HS256", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!headerRoot.TryGetProperty("typ", out var typProp) || !string.Equals(typProp.GetString(), "JWT", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            // 2. Stałoczasowa weryfikacja kryptograficznego podpisu HMAC-SHA256
             string dataToSign = $"{headerEncoded}.{payloadEncoded}";
             byte[] key = GetJwtSecretKey();
             using var hmac = new HMACSHA256(key);
             byte[] expectedSigBytes = hmac.ComputeHash(Encoding.UTF8.GetBytes(dataToSign));
             byte[] providedSigBytes = Base64UrlDecode(signatureEncoded);
 
-            if (!CryptographicOperations.FixedTimeEquals(expectedSigBytes, providedSigBytes))
+            if (expectedSigBytes.Length != providedSigBytes.Length ||
+                !CryptographicOperations.FixedTimeEquals(expectedSigBytes, providedSigBytes))
             {
                 return false;
             }
 
+            // 3. Walidacja claims w payloadzie (iss, aud, exp) (BE-6)
             byte[] payloadBytes = Base64UrlDecode(payloadEncoded);
             using var doc = JsonDocument.Parse(payloadBytes);
             var root = doc.RootElement;
 
-            // Check if token has been revoked by jti or signature (F-11, F-20)
+            // Wymuszona walidacja claimu iss ("PIM.Backend")
+            if (!root.TryGetProperty("iss", out var issProp) || !string.Equals(issProp.GetString(), "PIM.Backend", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            // Wymuszona walidacja claimu aud ("PIM.Frontend")
+            if (!root.TryGetProperty("aud", out var audProp) || !string.Equals(audProp.GetString(), "PIM.Frontend", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            // Wymuszona obecność i walidacja claimu exp (mandatory exp claim)
+            if (!root.TryGetProperty("exp", out var expProp))
+            {
+                return false; // Odrzucenie tokenu bez exp (BE-6)
+            }
+
+            long exp = expProp.GetInt64();
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (now > exp)
+            {
+                return false; // Token wygasł
+            }
+
+            // 4. Sprawdzenie unieważnienia na czarnej liście IMemoryCache (po jti lub sygnaturze)
             if (root.TryGetProperty("jti", out var jtiProp))
             {
                 string jti = jtiProp.GetString() ?? "";
@@ -118,16 +166,6 @@ public class AuthService
             else if (_cache.TryGetValue($"revoked_{signatureEncoded}", out _))
             {
                 return false;
-            }
-
-            if (root.TryGetProperty("exp", out var expProp))
-            {
-                long exp = expProp.GetInt64();
-                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                if (now > exp)
-                {
-                    return false; // Token expired
-                }
             }
 
             string sub = root.GetProperty("sub").GetString() ?? "unknown";
@@ -144,7 +182,7 @@ public class AuthService
     }
 
     /// <summary>
-    /// Revokes an active Bearer token and stores its jti/signature in bounded memory cache until token expiration (F-11, F-20).
+    /// Revokes an active Bearer token and stores its jti/signature in bounded memory cache until token expiration (BE-6).
     /// </summary>
     public void RevokeToken(string? token)
     {
@@ -158,7 +196,7 @@ public class AuthService
             byte[] payloadBytes = Base64UrlDecode(parts[1]);
             using var doc = JsonDocument.Parse(payloadBytes);
 
-            DateTimeOffset expiry = DateTimeOffset.UtcNow.AddHours(8);
+            DateTimeOffset expiry = DateTimeOffset.UtcNow.AddMinutes(60);
             if (doc.RootElement.TryGetProperty("exp", out var expProp))
             {
                 expiry = DateTimeOffset.FromUnixTimeSeconds(expProp.GetInt64());
@@ -217,7 +255,7 @@ public class AuthService
         return Convert.ToHexString(hashBytes).ToUpperInvariant();
     }
 
-    private bool IsIpOrUserLockedOut(string key)
+    public bool IsIpOrUserLockedOut(string key)
     {
         if (_cache.TryGetValue($"login_attempts_{key}", out int attempts) && attempts >= MaxFailedAttempts)
         {
@@ -226,7 +264,7 @@ public class AuthService
         return false;
     }
 
-    private void RecordFailedLogin(string key)
+    public void RecordFailedLogin(string key)
     {
         int attempts = _cache.TryGetValue($"login_attempts_{key}", out int existing) ? existing + 1 : 1;
         _cache.Set($"login_attempts_{key}", attempts, new MemoryCacheEntryOptions
@@ -236,7 +274,7 @@ public class AuthService
         });
     }
 
-    private void ResetFailedLogin(string key)
+    public void ResetFailedLogin(string key)
     {
         _cache.Remove($"login_attempts_{key}");
     }
@@ -248,10 +286,12 @@ public class AuthService
             return new LoginResponse(false, "Login i hasło są wymagane.");
         }
 
-        string lockKey = $"{clientIp}_{login.Trim().ToUpperInvariant()}";
+        string safeClientIp = string.IsNullOrWhiteSpace(clientIp) ? "unknown" : clientIp.Trim();
+        string lockKey = $"{safeClientIp}_{login.Trim().ToUpperInvariant()}";
+
         if (IsIpOrUserLockedOut(lockKey))
         {
-            return new LoginResponse(false, "Zbyt wiele nieudanych prób logowania. Konto zablokowane na 5 minut.");
+            return new LoginResponse(false, "Zbyt wiele nieudanych prób logowania. Dostęp z tego adresu IP został tymczasowo zablokowany na 5 minut.");
         }
 
         var connStr = _oracleFactory.GetConnectionString();
@@ -336,7 +376,7 @@ public class AuthService
         {
             var errorId = Guid.NewGuid().ToString("N")[..8];
             _logger.LogError(ex, "Błąd weryfikacji tożsamości w bazie Oracle. ErrorId={ErrorId}", errorId);
-            return new LoginResponse(false, $"Wystąpił błąd podczas weryfikacji tożsamości w bazie danych (kod: {errorId}). Spróbuj ponownie lub skontaktuj się z administratorem.");
+            return new LoginResponse(false, $"Wystąpił błąd podczas weryfikacji tożsamości w bazie danych (kod: {errorId}). Spróbuj ponownie lub skontaktuj się z administratorem.", ErrorId: errorId);
         }
     }
 }

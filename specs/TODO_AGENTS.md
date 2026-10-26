@@ -16,14 +16,14 @@
 | **ARCH-1** | 🏛️ Gemini Architect | Architektura 2-Maszynowa IIS (DMZ / LAN) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **ARCH-2** | 🏛️ Gemini Architect | Nowy model autentykacji (HTTP-Only Cookie + CSRF) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **ARCH-3** | 🏛️ Gemini Architect | Szyfrowanie magistrali Frontend ➔ Backend (HTTPS) | 🟠 Wysoki | `[x] Zrealizowane` |
-| **BE-1**   | ⚙️ Gemini Backend Dev | Startup Guards i blokada sekretów `DEV-ONLY` | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **BE-2**   | ⚙️ Gemini Backend Dev | Globalna obsługa wyjątków (`errorId`) bez stack trace | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **BE-3**   | ⚙️ Gemini Backend Dev | Serwerowa blokada BFLA (katalog `ARCHIWUM` dla `user`) | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **BE-4**   | ⚙️ Gemini Backend Dev | Poprawka Account Lockout DoS (`X-PIM-Client-IP`) | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **BE-5**   | ⚙️ Gemini Backend Dev | Kwarantanna i skan antywirusowy uploadu (Defender/AMSI)| 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **BE-6**   | ⚙️ Gemini Backend Dev | Utwardzenie tokenów JWT (HS256, typ, iss, aud, exp 60m)| 🟡 Średni | `[ ] Do wdrożenia` |
-| **BE-7**   | ⚙️ Gemini Backend Dev | Eliminacja wycieków pełnych ścieżek fizycznych UNC | 🟡 Średni | `[ ] Do wdrożenia` |
-| **BE-8**   | ⚙️ Gemini Backend Dev | Plik utwardzający `PIM.Backend/web.config` pod IIS | 🟠 Wysoki | `[ ] Do wdrożenia` |
+| **BE-1**   | ⚙️ Gemini Backend Dev | Startup Guards i blokada sekretów `DEV-ONLY` | 🟠 Wysoki | `[x] Zrealizowane` |
+| **BE-2**   | ⚙️ Gemini Backend Dev | Globalna obsługa wyjątków (`errorId`) bez stack trace | 🟠 Wysoki | `[x] Zrealizowane` |
+| **BE-3**   | ⚙️ Gemini Backend Dev | Serwerowa blokada BFLA (katalog `ARCHIWUM` dla `user`) | 🟠 Wysoki | `[x] Zrealizowane` |
+| **BE-4**   | ⚙️ Gemini Backend Dev | Poprawka Account Lockout DoS (`X-PIM-Client-IP`) | 🟠 Wysoki | `[x] Zrealizowane` |
+| **BE-5**   | ⚙️ Gemini Backend Dev | Kwarantanna i skan antywirusowy uploadu (Defender/AMSI)| 🟠 Wysoki | `[x] Zrealizowane` |
+| **BE-6**   | ⚙️ Gemini Backend Dev | Utwardzenie tokenów JWT (HS256, typ, iss, aud, exp 60m)| 🟡 Średni | `[x] Zrealizowane` |
+| **BE-7**   | ⚙️ Gemini Backend Dev | Eliminacja wycieków pełnych ścieżek fizycznych UNC | 🟡 Średni | `[x] Zrealizowane` |
+| **BE-8**   | ⚙️ Gemini Backend Dev | Plik utwardzający `PIM.Backend/web.config` pod IIS | 🟠 Wysoki | `[x] Zrealizowane` |
 | **FE-1**   | 🎨 Gemini Frontend Dev | Sanityzacja HTML fail-closed (`sanitizeOrFail` DOMPurify)| 🟠 Wysoki | `[ ] Do wdrożenia` |
 | **FE-2**   | 🎨 Gemini Frontend Dev | Ekstrakcja inline JS z `index.html` do `wwwroot/js/app.js`| 🟠 Wysoki | `[ ] Do wdrożenia` |
 | **FE-3**   | 🎨 Gemini Frontend Dev | Zastąpienie `onsubmit` zdarzeniami `addEventListener` | 🟡 Średni | `[ ] Do wdrożenia` |
@@ -56,8 +56,9 @@
 
 ## ⚙️ 2. ZADANIA DLA BACKEND DEVELOPERA (Gemini Backend Dev)
 
-### 📌 Zadanie BE-1: Startup Guards i blokada sekretów DEV-ONLY
+### ✅ Zadanie BE-1: Startup Guards i blokada sekretów DEV-ONLY
 - **Lokalizacja:** `PIM.Backend/PIM.Backend.csproj`, `PIM.Backend/Program.cs`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
 - **Wymagania:**
   - W `PIM.Backend.csproj` wykluczyć pliki deweloperskie z publikacji Release:
     ```xml
@@ -70,8 +71,9 @@
     ```
   - W `Program.cs` dodać asercję sprawdzającą, czy w środowisku produkcyjnym `Backend:JwtSecret` lub `Backend:ApiKey` nie zawierają ciągu `DEV-ONLY` ani wartości pustych. Jeśli tak – przerwać start aplikacji wyjątkiem krytycznym `InvalidOperationException`.
 
-### 📌 Zadanie BE-2: Global Exception Handler (`errorId`) i eliminacja `ex.Message`
+### ✅ Zadanie BE-2: Global Exception Handler (`errorId`) i eliminacja `ex.Message`
 - **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/FileUploadService.cs`, `PIM.Backend/Services/FileSystemService.cs`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
 - **Wymagania:**
   - Upewnić się, że `app.UseExceptionHandler()` jest zarejestrowany jako pierwszy middleware w potoku.
   - W `FileUploadService.cs` (w metodach `ProcessFileUpload` i `ArchiveFile`) zastąpić zwracanie `ex.Message` uniwersalnym komunikatem błędu z identyfikatorem GUID `errorId`:
@@ -81,8 +83,9 @@
     return new UploadResult(false, $"Wystąpił błąd serwera podczas operacji na pliku. Kod: {errorId}");
     ```
 
-### 📌 Zadanie BE-3: Serwerowa autoryzacja zasobów i ochrona BFLA (katalog ARCHIWUM)
+### ✅ Zadanie BE-3: Serwerowa autoryzacja zasobów i ochrona BFLA (katalog ARCHIWUM)
 - **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs`, `PIM.Backend/Program.cs`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (w tym partycjonowanie cache per rola).
 - **Wymagania:**
   - W metodzie `FileSystemService.EnsureVisibleTo(string resolvedPath, AuthenticatedUser? user)`:
     - Dla roli `user` zabronić dostępu do jakiejkolwiek ścieżki zawierającej segment `ARCHIWUM` lub znak tyldy `~` (zabezpieczenie przed notacją DOS 8.3, np. `ARCHIW~1`).
@@ -90,8 +93,9 @@
   - Podpiąć weryfikację pod endpointy `/ls`, `/search`, `/meta`, `/text`, `/sha256`, `/raw`.
   - W przypadku naruszenia reguły zwracać kod **HTTP 403 Forbidden**.
 
-### 📌 Zadanie BE-4: Ochrona przed Account Lockout DoS (`X-PIM-Client-IP`)
+### ✅ Zadanie BE-4: Ochrona przed Account Lockout DoS (`X-PIM-Client-IP`)
 - **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/AuthService.cs`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
 - **Wymagania:**
   - W endpointcie `/api/fs/login` odczytywać nagłówek `X-PIM-Client-IP` przekazany przez zaufaną bramę Gateway (która weryfikuje `X-API-Key`).
   - W `AuthService.Authenticate(login, password, clientIp)` klucz blokady tworzyć jako:
@@ -100,8 +104,9 @@
     ```
   - Po pomyślnym logowaniu wywoływać `ResetFailedLogin(lockKey)`.
 
-### 📌 Zadanie BE-5: Kwarantanna i skan antywirusowy uploadowanych plików
-- **Lokalizacja:** `PIM.Backend/Services/FileUploadService.cs`.
+### ✅ Zadanie BE-5: Kwarantanna i skan antywirusowy uploadowanych plików
+- **Lokalizacja:** `PIM.Backend/Services/FileUploadService.cs`, `PIM.Backend/Services/AmsiScanner.cs`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (AMSI + MpCmdRun).
 - **Wymagania:**
   - W metodzie `ProcessFileUpload`:
     1. Utworzyć katalog kwarantanny `%TEMP%\PIM_Quarantine` jeśli nie istnieje.
@@ -121,8 +126,9 @@
     4. Jeśli kod wyjścia procesu jest różny od 0: usunąć plik tymczasowy, zarejestrować ostrzeżenie w logach i zwrócić `new UploadResult(false, "Plik został odrzucony przez skaner antywirusowy serwera.")`.
     5. Jeśli kod wyjścia == 0: bezpiecznie przenieść plik z kwarantanny na udział docelowy za pomocą `FileStream` z `FileMode.CreateNew`.
 
-### 📌 Zadanie BE-6: Utwardzenie tokenów JWT
+### ✅ Zadanie BE-6: Utwardzenie tokenów JWT
 - **Lokalizacja:** `PIM.Backend/Services/AuthService.cs`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
 - **Wymagania:**
   - Skrócić czas życia tokenu z 8 godzin do **60 minut**:
     ```csharp
@@ -134,15 +140,17 @@
     - Wymusić obecność claimu `exp` (odrzucać tokeny, które nie posiadają pola `exp`).
     - Weryfikować claims `iss` i `aud`.
 
-### 📌 Zadanie BE-7: Eliminacja wycieków pełnych ścieżek fizycznych UNC
-- **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/FileUploadService.cs`, `PIM.Backend/DTOs/FileSystemModels.cs`.
+### ✅ Zadanie BE-7: Eliminacja wycieków pełnych ścieżek fizycznych UNC
+- **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/FileUploadService.cs`, `PIM.Backend/Services/FileSystemService.cs`, `PIM.Backend/DTOs/FileSystemModels.cs`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
 - **Wymagania:**
   - W endpointcie `/api/fs/version` usunąć pole `rootPath`.
   - W obiekcie `FileItemDto` ustawiać pole `Path` jako ścieżkę względną (zgodną z `RelativePath`), eliminując wyciek fizycznego zasobu `\\srvfile\zasoby\...`.
   - W `UploadResult` zwracać ścieżkę względną zapisanego pliku.
 
-### 📌 Zadanie BE-8: Plik utwardzający `PIM.Backend/web.config` pod IIS
+### ✅ Zadanie BE-8: Plik utwardzający `PIM.Backend/web.config` pod IIS
 - **Lokalizacja:** `PIM.Backend/web.config`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi.
 - **Wymagania:**
   - Utworzyć plik `web.config` z konfiguracją:
     - Moduł `aspNetCore` z `hostingModel="inprocess"`, `stdoutLogEnabled="false"`.
