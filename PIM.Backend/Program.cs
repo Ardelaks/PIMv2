@@ -345,6 +345,32 @@ api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, 
     }
 });
 
+// Endpoint szybkiego wyszukiwania towarów w bazie Oracle z bezpośrednim skokiem SMB (BE-SEARCH-OPT-1, BE-SEARCH-CACHE-1)
+api.MapGet("/products/search", (HttpContext context, FileSystemService fs, string? q, int? limit) =>
+{
+    if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2)
+    {
+        return Results.BadRequest(new { success = false, message = "Fraza wyszukiwania musi zawierać co najmniej 2 znaki." });
+    }
+
+    try
+    {
+        int safeLimit = Math.Clamp(limit ?? 25, 1, 100);
+        var results = fs.SearchProducts(q.Trim(), safeLimit);
+        return Results.Ok(results);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { success = false, message = ex.Message });
+    }
+    catch (Exception ex)
+    {
+        var errorId = Guid.NewGuid().ToString("N")[..8];
+        app.Logger.LogError(ex, "Błąd szybkiego wyszukiwania towarów. Query={Query}, ErrorId={ErrorId}", q, errorId);
+        return Results.Json(new { success = false, message = $"Wystąpił błąd serwera podczas wyszukiwania towarów. Kod: {errorId}", errorId }, statusCode: StatusCodes.Status500InternalServerError);
+    }
+});
+
 api.MapGet("/meta", (HttpContext context, FileSystemService fs, string path) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;

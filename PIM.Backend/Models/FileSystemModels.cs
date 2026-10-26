@@ -47,3 +47,15 @@ public record FileMetadataDto(
     Dictionary<string, string> ExtraInfo,
     string? OracleDescriptionHtml
 );
+
+public record ProductSearchResultDto(
+    string Ntwr,
+    string Name,
+    string Producer,
+    string IndexCode,
+    string RelativePath,
+    bool FolderExists
+)
+{
+    public string Path => RelativePath;
+}

@@ -169,7 +169,8 @@ public class AuthService
             }
 
             string sub = root.GetProperty("sub").GetString() ?? "unknown";
-            string role = root.GetProperty("role").GetString() ?? "user";
+            string rawRole = root.TryGetProperty("role", out var rProp) ? (rProp.GetString() ?? "user") : "user";
+            string role = string.Equals(rawRole, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "user";
             long nopr = root.TryGetProperty("nopr", out var noprProp) ? noprProp.GetInt64() : 0;
 
             user = new AuthenticatedUser(sub, role, nopr);

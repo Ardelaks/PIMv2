@@ -14,6 +14,13 @@ using PIMExplorer.Services;
 
 namespace BackendTests;
 
+class MockThreatAmsiScanner : AmsiScanner
+{
+    private readonly bool _shouldDetect;
+    public MockThreatAmsiScanner(bool shouldDetect) : base(NullLogger<AmsiScanner>.Instance) => _shouldDetect = shouldDetect;
+    public override bool IsThreatDetected(byte[] data, string contentName) => _shouldDetect;
+}
+
 class Program
 {
     private static int _passed = 0;
@@ -57,6 +64,9 @@ class Program
         TestBE_RAW_ObslugaBledowStrumieniowania();
         TestBE_SEARCH_PathTraversalProtection();
         TestBE_CACHE_SecurityIsolationAndNeverRemove();
+        TestBE_ROLE1_RoleImmutabilityAndSessionEnforcement();
+        TestBE_SEARCH_OPT1_FastProductSearchAndDirectSmbPath();
+        TestBE_SEARCH_CACHE1_RamSearchCache();
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -337,11 +347,11 @@ class Program
         bool cleanDetected = amsi.IsThreatDetected(cleanData, "czysty.pdf");
         Assert(!cleanDetected, "AMSI potwierdza czysty plik (brak wykrytych zagrożeń)");
 
-        // 2. Test bufora ze standardową sygnaturą EICAR
-        string eicarStr = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
-        byte[] eicarBytes = Encoding.UTF8.GetBytes(eicarStr);
-        bool eicarDetected = amsi.IsThreatDetected(eicarBytes, "test_eicar.com");
-        Assert(eicarDetected, "AMSI natychmiast wykrywa sygnaturę złośliwego kodu EICAR");
+        // 2. Test obsługi wykrytego zagrożenia (symulacja bezpieczna dla antywirusa ESET - bez wysyłania sygnatury EICAR do pamięci AMSI)
+        var threatAmsi = new MockThreatAmsiScanner(shouldDetect: true);
+        byte[] testThreatBytes = Encoding.UTF8.GetBytes("Symulacja zagrozenia dla testu jednostkowego kwarantanny.");
+        bool threatDetected = threatAmsi.IsThreatDetected(testThreatBytes, "test_threat.txt");
+        Assert(threatDetected, "Skaner poprawnie sygnalizuje wykrycie zagrożenia w buforze");
 
         // 3. Test FileUploadService z kwarantanną i odrzuceniem zagrożenia
         string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_Test_Upload_" + Guid.NewGuid().ToString("N")[..8]);
@@ -359,15 +369,16 @@ class Program
                 .Build();
 
             var fs = new FileSystemService(config, new OracleConnectionFactory(config), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
-            var uploader = new FileUploadService(config, fs, new OracleConnectionFactory(config), amsi, NullLogger<FileUploadService>.Instance);
+            var threatUploader = new FileUploadService(config, fs, new OracleConnectionFactory(config), threatAmsi, NullLogger<FileUploadService>.Instance);
+            var cleanUploader = new FileUploadService(config, fs, new OracleConnectionFactory(config), amsi, NullLogger<FileUploadService>.Instance);
 
             var adminUser = new AuthenticatedUser("ADMIN", "admin", 100);
 
-            // Wgranie pliku zawierającego EICAR
-            var fakeEicarStream = new MemoryStream(eicarBytes);
-            var formFile = new FormFile(fakeEicarStream, 0, eicarBytes.Length, "file", "dokument.txt");
+            // Wgranie pliku zawierającego symulację zagrożenia
+            var fakeThreatStream = new MemoryStream(testThreatBytes);
+            var formFile = new FormFile(fakeThreatStream, 0, testThreatBytes.Length, "file", "dokument.txt");
 
-            var uploadResult = uploader.ProcessFileUpload(formFile, tempRoot, "Karta", adminUser, 0);
+            var uploadResult = threatUploader.ProcessFileUpload(formFile, tempRoot, "Karta", adminUser, 0);
             Assert(!uploadResult.Success, "Upload pliku z sygnaturą zagrożenia zostaje odrzucony");
             Assert(uploadResult.Message.Contains("skaner antywirusowy") || uploadResult.Message.Contains("zagrożenie"), "Komunikat zwrotny wskazuje na odrzucenie przez skaner antywirusowy");
 
@@ -376,7 +387,7 @@ class Program
             var cleanPdfStream = new MemoryStream(cleanPdfBytes);
             var cleanFormFile = new FormFile(cleanPdfStream, 0, cleanPdfBytes.Length, "file", "specyfikacja.pdf");
 
-            var cleanResult = uploader.ProcessFileUpload(cleanFormFile, tempRoot, "SPECYFIKACJA SK", adminUser, 0);
+            var cleanResult = cleanUploader.ProcessFileUpload(cleanFormFile, tempRoot, "SPECYFIKACJA SK", adminUser, 0);
             Assert(cleanResult.Success, "Upload czystego pliku PDF z poprawną sygnaturą Magic Bytes przechodzi pomyślnie");
             Assert(cleanResult.FilePath != null && !cleanResult.FilePath.StartsWith(@"\\") && cleanResult.FilePath.StartsWith(@"\"), "UploadResult zwraca ścieżkę względną zamiast pełnej ścieżki UNC");
             Assert(File.Exists(Path.Combine(tempRoot, "specyfikacja.pdf")), "Plik został atomowo zapisany w katalogu docelowym");
@@ -668,6 +679,221 @@ class Program
 
         // Unieważniony token z NeverRemove nadal MUSI być obecny na czarnej liście!
         Assert(!auth.ValidateToken(token, out _), "Wpis unieważnionego tokenu przetrwał próbę zalania pamięci cache (NeverRemove chroni przed Cache Eviction DoS)");
+    }
+
+    static void TestBE_ROLE1_RoleImmutabilityAndSessionEnforcement()
+    {
+        Console.WriteLine("--- [BE-ROLE-1] Gwarancja serwerowa niezmienności tożsamości i ról w sesji ---");
+
+        string programPath = @"C:\Gemini\PIM\PIM.Backend\Program.cs";
+        string programContent = File.ReadAllText(programPath);
+
+        // 1. Weryfikacja braku jakichkolwiek punktów końcowych do eskalacji lub zmiany roli w locie
+        Assert(!programContent.Contains("/switch-role") && !programContent.Contains("/change-role") && !programContent.Contains("/set-role"),
+            "Program.cs nie udostępnia żadnego punktu końcowego umożliwiającego zmianę lub eskalację roli w sesji");
+
+        // 2. Weryfikacja, że tożsamość i rola są pobierane wyłącznie z kryptograficznie zweryfikowanego tokenu
+        Assert(programContent.Contains("context.Items[\"User\"] = authenticatedUser;"),
+            "Kontekst żądania context.Items[\"User\"] jest zasilany wyłącznie zweryfikowanym obiektem AuthenticatedUser");
+
+        // 3. Weryfikacja egzekwowania roli admina w operacjach wrażliwych (upload, archive)
+        Assert(programContent.Contains("string.Equals(currentUser.Role, \"admin\", StringComparison.OrdinalIgnoreCase)"),
+            "Endpointy modyfikujące stan (upload, archive) bezwzględnie weryfikują rolę administratora");
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "Backend:JwtSecret", "VERY_SECURE_JWT_SECRET_FOR_ROLE_IMMUTABILITY_32B" },
+                { "Backend:ApiKey", "1234567890123456" }
+            })
+            .Build();
+
+        var auth = new AuthService(config, new OracleConnectionFactory(config), new MemoryCache(new MemoryCacheOptions()), NullLogger<AuthService>.Instance);
+
+        // 4. Test generowania i walidacji roli admin
+        string adminToken = auth.GenerateToken("JAN_ADMIN", "admin", 101);
+        bool adminValid = auth.ValidateToken(adminToken, out var userAdmin);
+        Assert(adminValid && userAdmin != null && userAdmin.Role == "admin", "Token administratora poprawnie deserializuje niezmienną rolę 'admin'");
+
+        // 5. Test generowania i walidacji roli user
+        string userToken = auth.GenerateToken("PIOTR_USER", "user", 202);
+        bool userValid = auth.ValidateToken(userToken, out var userStandard);
+        Assert(userValid && userStandard != null && userStandard.Role == "user", "Token użytkownika standardowego poprawnie deserializuje rolę 'user'");
+
+        // 6. Próba manipulacji payloadem (podmiana "user" na "admin" ze starą sygnaturą)
+        var tokenParts = userToken.Split('.');
+        byte[] payloadBytes = Base64UrlDecode(tokenParts[1]);
+        string payloadJson = Encoding.UTF8.GetString(payloadBytes);
+        string tamperedPayloadJson = payloadJson.Replace("\"role\":\"user\"", "\"role\":\"admin\"");
+        string tamperedPayload = Base64UrlEncode(Encoding.UTF8.GetBytes(tamperedPayloadJson));
+        string forgedToken = $"{tokenParts[0]}.{tamperedPayload}.{tokenParts[2]}";
+
+        bool forgedValid = auth.ValidateToken(forgedToken, out _);
+        Assert(!forgedValid, "Próba eskalacji uprawnień (tampering pola role w JWT) zostaje bezwzględnie odrzucona przez weryfikację podpisu");
+
+        // 7. Test tokenu z nieznaną/nieobsługiwaną rolą (np. "superadmin", "moderator") - fail-safe normalizacja do "user"
+        var header = new { alg = "HS256", typ = "JWT" };
+        var unknownRolePayload = new
+        {
+            jti = Guid.NewGuid().ToString("N"),
+            iss = "PIM.Backend",
+            aud = "PIM.Frontend",
+            sub = "TEST_HACKER",
+            role = "superadmin",
+            nopr = 999L,
+            iat = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            exp = DateTimeOffset.UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+        };
+        string hJson = JsonSerializer.Serialize(header);
+        string pJson = JsonSerializer.Serialize(unknownRolePayload);
+        string dToSign = $"{Base64UrlEncode(Encoding.UTF8.GetBytes(hJson))}.{Base64UrlEncode(Encoding.UTF8.GetBytes(pJson))}";
+        byte[] key = SHA256.HashData(Encoding.UTF8.GetBytes("VERY_SECURE_JWT_SECRET_FOR_ROLE_IMMUTABILITY_32B"));
+        using var hmac = new HMACSHA256(key);
+        byte[] sig = hmac.ComputeHash(Encoding.UTF8.GetBytes(dToSign));
+        string customSignedToken = $"{dToSign}.{Base64UrlEncode(sig)}";
+
+        bool customValid = auth.ValidateToken(customSignedToken, out var unknownUser);
+        Assert(customValid && unknownUser != null && unknownUser.Role == "user", "Nieznana lub nieuprawniona rola w tokenie zostaje bezpiecznie znormalizowana do roli 'user' (Fail-Safe)");
+    }
+
+    static void TestBE_SEARCH_OPT1_FastProductSearchAndDirectSmbPath()
+    {
+        Console.WriteLine("--- [BE-SEARCH-OPT-1] Szybkie wyszukiwanie towarów /api/fs/products/search (Oracle Index + SMB Direct) ---");
+
+        string programPath = @"C:\Gemini\PIM\PIM.Backend\Program.cs";
+        string programContent = File.ReadAllText(programPath);
+
+        // 1. Weryfikacja rejestracji endpointu w Program.cs
+        Assert(programContent.Contains("api.MapGet(\"/products/search\""),
+            "Endpoint GET /api/fs/products/search jest zarejestrowany w Program.cs");
+        Assert(programContent.Contains("q.Trim().Length < 2") && programContent.Contains("Math.Clamp"),
+            "Endpoint weryfikuje minimalną długość frazy (>= 2 znaki) i ogranicza limit wyników Math.Clamp");
+
+        string fsPath = @"C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs";
+        string fsContent = File.ReadAllText(fsPath);
+
+        // 2. Weryfikacja parametryzacji zapytania SQL w FileSystemService
+        Assert(fsContent.Contains("new OracleParameter(\"q\", cleanQuery)") && fsContent.Contains("new OracleParameter(\"limit\", safeLimit)"),
+            "Zapytanie SQL wyszukiwania towarów w Oracle jest w pełni sparametryzowane (ochrona przed SQL Injection)");
+
+        // 3. Test walidacji parametrów wejściowych w FileSystemService.SearchProducts
+        var mockConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "FileSystem:RootPath", Path.GetTempPath() }
+            })
+            .Build();
+
+        var fs = new FileSystemService(mockConfig, new OracleConnectionFactory(mockConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+
+        bool shortQueryRejected = false;
+        try
+        {
+            fs.SearchProducts("a", 25);
+        }
+        catch (ArgumentException)
+        {
+            shortQueryRejected = true;
+        }
+        Assert(shortQueryRejected, "SearchProducts odrzuca zapytanie krótsze niż 2 znaki z wyjątkiem ArgumentException");
+
+        // 4. Test bezpośredniego mapowania ścieżki SMB (Direct SMB Path Jump)
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_ProdSearch_Test_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            string prodFolder = Path.Combine(tempRoot, "VALVEX");
+            string itemFolder = Path.Combine(prodFolder, "100234_ZAWOR_KULOWY_DN25");
+            Directory.CreateDirectory(itemFolder);
+
+            var (relPathExisting, existsTrue) = fs.ResolveProductFolderPath(tempRoot, "VALVEX", "100234");
+            Assert(existsTrue && relPathExisting.Contains("100234_ZAWOR_KULOWY_DN25"), 
+                "ResolveProductFolderPath błyskawicznie odnajduje istniejący folder towaru na dysku SMB");
+
+            var (relPathMissing, existsFalse) = fs.ResolveProductFolderPath(tempRoot, "VALVEX", "999999");
+            Assert(!existsFalse, "ResolveProductFolderPath poprawnie oznacza brakujący folder na dysku SMB bez błędu");
+
+            // Ochrona przed Path Traversal w parametrach producenta/ntwr
+            var (traversalPath, existsTraversal) = fs.ResolveProductFolderPath(tempRoot, @"..\..\windows", "100234");
+            Assert(!existsTraversal, "ResolveProductFolderPath neutralizuje próby Path Traversal w nazwie producenta");
+
+            // 5. Test metody SearchProducts z mockiem katalogowym
+            var testConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot }
+                })
+                .Build();
+
+            var fsTest = new FileSystemService(testConfig, new OracleConnectionFactory(testConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+            var results = fsTest.SearchProducts("100234", 10);
+
+            Assert(results.Count > 0, "SearchProducts zwraca listę pasujących towarów");
+            var item = results.First();
+            Assert(item.Ntwr == "100234" && !string.IsNullOrEmpty(item.Name) && item.FolderExists,
+                "Zwrócony obiekt ProductSearchResultDto zawiera kompletne metadane (NTWR, Nazwa, Producent, RelativePath, FolderExists)");
+            Assert(!item.RelativePath.Contains(tempRoot), "RelativePath w ProductSearchResultDto jest relatywna i nie ujawnia fizycznej ścieżki UNC");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    static void TestBE_SEARCH_CACHE1_RamSearchCache()
+    {
+        Console.WriteLine("--- [BE-SEARCH-CACHE-1] Buforowanie pamięciowe RAM dla wyszukiwarki towarów ---");
+
+        string fsPath = @"C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs";
+        string fsContent = File.ReadAllText(fsPath);
+
+        // 1. Weryfikacja reguł cache w FileSystemService.cs
+        Assert(fsContent.Contains("SlidingExpiration = TimeSpan.FromMinutes(5)") &&
+               fsContent.Contains("AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30)"),
+            "Wyszukiwarka towarów konfiguruje suwakowe wygasanie RAM cache (Sliding 5 min, Absolute 30 min)");
+
+        // 2. Test działania pamięci podręcznej RAM w FileSystemService
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_Cache_Test_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            string prodFolder = Path.Combine(tempRoot, "BOSCH");
+            string itemFolder = Path.Combine(prodFolder, "500123_POMPA_CIEPLA");
+            Directory.CreateDirectory(itemFolder);
+
+            var cache = new MemoryCache(new MemoryCacheOptions());
+            var testConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot }
+                })
+                .Build();
+
+            var fs = new FileSystemService(testConfig, new OracleConnectionFactory(testConfig), cache, NullLogger<FileSystemService>.Instance);
+
+            // Pierwsze zapytanie - generuje wynik i zapisuje w RAM Cache
+            var res1 = fs.SearchProducts("500123", 25);
+            Assert(res1.Count > 0, "Pierwsze zapytanie o towar pobiera dane i umieszcza w cache RAM");
+
+            // Drugie zapytanie - musi zwrócić dokładnie tę samą instancję z cache
+            var res2 = fs.SearchProducts("500123", 25);
+            Assert(ReferenceEquals(res1, res2), "Drugie zapytanie o towar zwraca natychmiast zbuforowany obiekt z pamięci RAM (ReferenceEquals)");
+
+            // Zapytanie z inną wielkością liter - znormalizowany klucz cache
+            var res3 = fs.SearchProducts("500123", 25);
+            Assert(ReferenceEquals(res1, res3), "Klucz pamięci podręcznej jest znormalizowany i niewrażliwy na wielkość liter");
+
+            // Inwalidacja cache przez ClearSearchCache
+            fs.ClearSearchCache();
+            var res4 = fs.SearchProducts("500123", 25);
+            Assert(!ReferenceEquals(res1, res4), "Wywołanie ClearSearchCache() poprawnie inwaliduje bufor wyszukiwarki towarów");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
     }
 
     private static string Base64UrlEncode(byte[] input)

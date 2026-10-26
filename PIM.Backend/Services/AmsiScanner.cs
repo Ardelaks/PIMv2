@@ -38,7 +38,7 @@ public class AmsiScanner
         _logger = logger;
     }
 
-    public bool IsThreatDetected(byte[] data, string contentName)
+    public virtual bool IsThreatDetected(byte[] data, string contentName)
     {
         if (!OperatingSystem.IsWindows())
         {

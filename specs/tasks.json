@@ -184,7 +184,7 @@
     {
       "id": "BE-ROLE-1",
       "priority": "High",
-      "status": "Ready for Implementation",
+      "status": "Completed",
       "title": "Gwarancja serwerowa niezmienności tożsamości i ról w sesji",
       "description": "Weryfikacja potoku autoryzacji w PIM.Backend/Program.cs oraz AuthService.cs pod kątem absolutnej niezmienności roli użytkownika. Żaden parametr zapytania, nagłówek klienta ani body nie może nadpisać ani wpłynąć na rolę zapisaną w kryptograficznie zweryfikowanym tokenie JWT (context.Items['User']). Potwierdzenie braku endpointów do eskalacji lub zmiany roli w locie.",
       "files": [
@@ -200,7 +200,7 @@
     {
       "id": "BE-SEARCH-OPT-1",
       "priority": "High",
-      "status": "Ready for Implementation",
+      "status": "Completed",
       "title": "Implementacja szybkiego wyszukiwania towarów w Oracle z bezpośrednim mapowaniem ścieżek SMB (/api/fs/products/search)",
       "description": "Stworzenie dedykowanego endpointu GET /api/fs/products/search opartego na zoptymalizowanym zapytaniu SQL do tabel TWR i PRD w bazie Oracle (wyszukiwanie po NTWR, NAZW, NU01, PRD.NAZW z ograniczeniem FETCH FIRST :limit ROWS ONLY) oraz błyskawicznym mapowaniu znalezionego indeksu na folder towarowy SMB bez rekurencyjnego skanowania całego udziału dyskowego.",
       "files": [
@@ -217,7 +217,7 @@
     {
       "id": "BE-SEARCH-CACHE-1",
       "priority": "Medium",
-      "status": "Ready for Implementation",
+      "status": "Completed",
       "title": "Buforowanie pamięciowe RAM dla wyników wyszukiwania towarów",
       "description": "Wdrożenie bufora pamięci podręcznej IMemoryCache w FileSystemService dla wyników wyszukiwania towarów z przesuwnym czasem wygaśnięcia (Sliding Expiration: 5 min, Absolute: 30 min) i kluczem znormalizowanym po frazie zapytania, redukując obciążenie bazy Oracle.",
       "files": [
