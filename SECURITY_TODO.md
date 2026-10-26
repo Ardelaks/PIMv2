@@ -451,15 +451,13 @@ Cały perymetr backendu to porównanie `X-API-Key` — zaimplementowane poprawni
 **Zadania:**
 
 - [x] Po wykonaniu F-05 (lokalny hosting bibliotek) usunąć `'unsafe-eval'` — skompilowano lokalny build Tailwind CSS, usunięto `'unsafe-eval'` oraz zewnętrzne CDN-y z CSP
-- [ ] Wynieść inline `<script>` z `index.html` do osobnego pliku lub zastosować nonce:
+- [x] Wynieść inline `<script>` z `index.html` do osobnego pliku (`wwwroot/js/app.js`), usunąć `'unsafe-inline'` z dyrektywy `script-src`:
       ```csharp
-      var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
-      context.Items["csp-nonce"] = nonce;
       context.Response.Headers.Append("Content-Security-Policy",
-          $"default-src 'self'; script-src 'self' 'nonce-{nonce}'; " +
+          "default-src 'self'; script-src 'self'; " +
           "style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; " +
           "media-src 'self' blob:; connect-src 'self'; " +
-          "frame-ancestors 'self'; object-src 'none'; base-uri 'none'");
+          "frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'self';");
       ```
 - [x] Dodać brakujące dyrektywy `base-uri 'none'` oraz `form-action 'self'`
 
@@ -506,20 +504,16 @@ Akceptowane są `.doc`, `.xls` i `.docx` — usunięto `.xlsm` z `AllowedExtensi
 
 ---
 
-### ⬜ F-19 — Token sesji w `sessionStorage` (CWE-922)
+### ✅ F-19 — Token sesji w `sessionStorage` (CWE-922)
 
-**Lokalizacja:** `PIM.Frontend/wwwroot/index.html:615`
+**Lokalizacja:** `PIM.Frontend/wwwroot/js/app.js`, `PIM.Frontend/Program.cs`
 
-```javascript
-sessionStorage.setItem('pim_user', JSON.stringify(currentUser));   // zawiera token
-```
-
-`sessionStorage` jest odczytywalny przez dowolny skrypt w origin, więc F-07 eskaluje wprost do kradzieży sesji.
+> ✅ Usunięto wrażliwy token sesyjny JWT z zasięgu JavaScript i `sessionStorage`. Wdrożono ciasteczko `__Host-pim` (`HttpOnly; Secure; SameSite=Strict; Path=/`) oraz nagłówek antyspoofingowy CSRF `X-Requested-With: pim`.
 
 **Zadania:**
 
-- [ ] Przenieść token do ciasteczka `HttpOnly; Secure; SameSite=Strict` wystawianego przez bramę — usuwa go całkowicie z zasięgu JS; ponieważ brama już pośredniczy w każdym wywołaniu API, SPA nie potrzebuje dostępu do tokenu
-- [ ] Po przejściu na ciasteczka dodać token anty-CSRF (dziś niepotrzebny — nagłówki `Bearer` nie są dołączane automatycznie)
+- [x] Przenieść token do ciasteczka `HttpOnly; Secure; SameSite=Strict` wystawianego przez bramę — usuwa go całkowicie z zasięgu JS; ponieważ brama już pośredniczy w każdym wywołaniu API, SPA nie potrzebuje dostępu do tokenu
+- [x] Po przejściu na ciasteczka dodać token/nagłówek anty-CSRF (`X-Requested-With: pim` sprawdzany na bramce dla metod POST/mutujących)
 
 ---
 

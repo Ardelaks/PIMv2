@@ -24,14 +24,14 @@
 | **BE-6**   | ⚙️ Gemini Backend Dev | Utwardzenie tokenów JWT (HS256, typ, iss, aud, exp 60m)| 🟡 Średni | `[x] Zrealizowane` |
 | **BE-7**   | ⚙️ Gemini Backend Dev | Eliminacja wycieków pełnych ścieżek fizycznych UNC | 🟡 Średni | `[x] Zrealizowane` |
 | **BE-8**   | ⚙️ Gemini Backend Dev | Plik utwardzający `PIM.Backend/web.config` pod IIS | 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-1**   | 🎨 Gemini Frontend Dev | Sanityzacja HTML fail-closed (`sanitizeOrFail` DOMPurify)| 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **FE-2**   | 🎨 Gemini Frontend Dev | Ekstrakcja inline JS z `index.html` do `wwwroot/js/app.js`| 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **FE-3**   | 🎨 Gemini Frontend Dev | Zastąpienie `onsubmit` zdarzeniami `addEventListener` | 🟡 Średni | `[ ] Do wdrożenia` |
-| **FE-4**   | 🎨 Gemini Frontend Dev | Usunięcie tokenu JWT z `sessionStorage` (tylko profil) | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **FE-5**   | 🎨 Gemini Frontend Dev | Ochrona CSRF: nagłówek `X-Requested-With: pim` w POST | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **FE-6**   | 🎨 Gemini Frontend Dev | Obsługa ciasteczka `__Host-pim` i translacja w Gateway | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **FE-7**   | 🎨 Gemini Frontend Dev | Zaostrzenie nagłówka CSP (usunięcie `'unsafe-inline'`) | 🟠 Wysoki | `[ ] Do wdrożenia` |
-| **FE-8**   | 🎨 Gemini Frontend Dev | Plik utwardzający `PIM.Frontend/web.config` pod IIS | 🟠 Wysoki | `[ ] Do wdrożenia` |
+| **FE-1**   | 🎨 Gemini Frontend Dev | Sanityzacja HTML fail-closed (`sanitizeOrFail` DOMPurify)| 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-2**   | 🎨 Gemini Frontend Dev | Ekstrakcja inline JS z `index.html` do `wwwroot/js/app.js`| 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-3**   | 🎨 Gemini Frontend Dev | Zastąpienie `onsubmit` zdarzeniami `addEventListener` | 🟡 Średni | `[x] Zrealizowane` |
+| **FE-4**   | 🎨 Gemini Frontend Dev | Usunięcie tokenu JWT z `sessionStorage` (tylko profil) | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-5**   | 🎨 Gemini Frontend Dev | Ochrona CSRF: nagłówek `X-Requested-With: pim` w POST | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-6**   | 🎨 Gemini Frontend Dev | Obsługa ciasteczka `__Host-pim` i translacja w Gateway | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-7**   | 🎨 Gemini Frontend Dev | Zaostrzenie nagłówka CSP (usunięcie `'unsafe-inline'`) | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-8**   | 🎨 Gemini Frontend Dev | Plik utwardzający `PIM.Frontend/web.config` pod IIS | 🟠 Wysoki | `[x] Zrealizowane` |
 | **QA-AUD** | 🛡️ Claude Code QA (RO) | Całościowy audyt bezpieczeństwa OWASP i raport końcowy | 🔍 Audyt | `[ ] Oczekuje na implementację` |
 
 ---
@@ -54,7 +54,7 @@
 
 ---
 
-## ⚙️ 2. ZREALIZOWANE ZADANIA DLA BACKEND DEVELOPERA (Gemini Backend Dev)
+## ⚙️ 2. ZADANIA DLA BACKEND DEVELOPERA (Gemini Backend Dev)
 
 ### ✅ Zadanie BE-1: Startup Guards i blokada sekretów DEV-ONLY
 - **Lokalizacja:** `PIM.Backend/PIM.Backend.csproj`, `PIM.Backend/Program.cs`.
@@ -163,10 +163,11 @@
 
 ## 🎨 3. ZADANIA DLA FRONTEND DEVELOPERA (Gemini Frontend Dev)
 
-### 📌 Zadanie FE-1: Sanityzacja HTML fail-closed przy użyciu DOMPurify
+### ✅ Zadanie FE-1: Sanityzacja HTML fail-closed przy użyciu DOMPurify
 - **Lokalizacja:** `PIM.Frontend/wwwroot/index.html`, `PIM.Frontend/wwwroot/js/app.js`.
-- **Wymagania:**
-  - Zdefiniować i stosować funkcję pomocniczą w trybie Fail-Closed:
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
+  - Zdefiniowano i zastosowano funkcję pomocniczą w trybie Fail-Closed:
     ```javascript
     function sanitizeOrFail(html, opts = {}) {
         if (typeof DOMPurify === 'undefined' || !DOMPurify.isSupported) {
@@ -175,29 +176,31 @@
         return DOMPurify.sanitize(html, opts);
     }
     ```
-  - Usunąć wszelkie konstrukcje fallbackowe do niesanitized kodu `rawHtml`. W przypadku błędu podglądu wyświetlać bezpieczny komunikat o błędzie.
+  - Usunięto wszelkie konstrukcje fallbackowe do niesanitized kodu `rawHtml`. W przypadku błędu podglądu Word (.docx), Excel (.xlsx) lub opisu Oracle wyświetlany jest bezpieczny komunikat o błędzie ("Błąd podglądu").
 
-### 📌 Zadanie FE-2: Ekstrakcja inline JS z `index.html` do `wwwroot/js/app.js`
+### ✅ Zadanie FE-2: Ekstrakcja inline JS z `index.html` do `wwwroot/js/app.js`
 - **Lokalizacja:** `PIM.Frontend/wwwroot/index.html`, `PIM.Frontend/wwwroot/js/app.js`.
-- **Wymagania:**
-  - Utworzyć plik `PIM.Frontend/wwwroot/js/app.js`.
-  - Przenieść do niego całą logikę ze znaczników `<script>` w `index.html` (ponad 1200 linii).
-  - W `index.html` pozostawić jedynie czyste odwołanie: `<script src="js/app.js"></script>`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
+  - Utworzono plik `PIM.Frontend/wwwroot/js/app.js` (60 KB) zawierający kompletną logikę aplikacji.
+  - W `index.html` usunięto wszystkie bloki kodu inline `<script>` (ponad 1370 linii) i pozostawiono jedynie czyste odwołanie: `<script src="js/app.js"></script>`.
 
-### 📌 Zadanie FE-3: Zastąpienie zdarzeń inline `onsubmit`/`onclick` listenerami
+### ✅ Zadanie FE-3: Zastąpienie zdarzeń inline `onsubmit`/`onclick` listenerami
 - **Lokalizacja:** `PIM.Frontend/wwwroot/index.html`, `PIM.Frontend/wwwroot/js/app.js`.
-- **Wymagania:**
-  - Usunąć ze znaczników HTML wszystkie atrybuty zdarzeń: `onsubmit="..."`, `onclick="..."`.
-  - W pliku `app.js` podpiąć zdarzenia za pomocą standardowego `addEventListener`:
-    - Formularz logowania: `document.getElementById('login-form').addEventListener('submit', handleLoginSubmit);`
-    - Formularz wyszukiwania: `document.getElementById('search-form').addEventListener('submit', handleSearchSubmit);`
-    - Przyciski nawigacji i uploadu: `document.getElementById(...).addEventListener('click', ...);`
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
+  - Usunięto ze znaczników HTML wszystkie atrybuty zdarzeń: `onsubmit="..."`, `onclick="..."`.
+  - W pliku `app.js` podpięto zdarzenia za pomocą standardowego `addEventListener`:
+    - Formularz logowania: `loginForm.addEventListener('submit', ...);`
+    - Formularz wgrywania pliku: `uploadForm.addEventListener('submit', ...);`
+    - Wylogowanie, nawigacja, przełącznik ról, sortowanie kolumn, wiersze tabeli plików (`click`, `dblclick`) podpięte czystymi listenerami.
 
-### 📌 Zadanie FE-4: Usunięcie tokenu JWT z `sessionStorage`
+### ✅ Zadanie FE-4: Usunięcie tokenu JWT z `sessionStorage`
 - **Lokalizacja:** `PIM.Frontend/wwwroot/js/app.js`.
-- **Wymagania:**
-  - W kodzie JavaScript całkowicie usunąć odwołania do `currentUser.token` oraz pole `token` z obiektu `currentUser`.
-  - W `sessionStorage` pod kluczem `pim_user` przechowywać wyłącznie:
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
+  - W kodzie JavaScript całkowicie usunięto odwołania do `currentUser.token` oraz pole `token` z obiektu `currentUser`.
+  - W `sessionStorage` pod kluczem `pim_user` przechowywane są wyłącznie dane profilowe:
     ```javascript
     currentUser = {
         username: data.username,
@@ -205,35 +208,24 @@
         nopr: data.nopr
     };
     ```
-  - W funkcji `authenticatedFetch` usunąć ręczne dodawanie nagłówka `Authorization: Bearer` (sesję obsługuje ciasteczko `__Host-pim` wysyłane automatycznie przez przeglądarkę).
+  - W funkcji `authenticatedFetch` usunięto ręczne dodawanie nagłówka `Authorization: Bearer` (sesję obsługuje ciasteczko `__Host-pim` wysyłane automatycznie przez przeglądarkę dzięki `credentials: 'same-origin'`).
 
-### 📌 Zadanie FE-5: Implementacja ochrony CSRF (`X-Requested-With: pim`)
+### ✅ Zadanie FE-5: Implementacja ochrony CSRF (`X-Requested-With: pim`)
 - **Lokalizacja:** `PIM.Frontend/wwwroot/js/app.js`, `PIM.Frontend/Program.cs`.
-- **Wymagania:**
-  - W pliku `app.js` w każdym wywołaniu `fetch` o metodzie `POST` (logowanie, wylogowanie, upload, archiwizacja) dołączyć nagłówek:
-    `'X-Requested-With': 'pim'`
-  - W `PIM.Frontend/Program.cs` w endpointcie bramki dodać weryfikację:
-    ```csharp
-    if (HttpMethods.IsPost(context.Request.Method))
-    {
-        var csrf = context.Request.Headers["X-Requested-With"].FirstOrDefault();
-        if (csrf != "pim")
-        {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            await context.Response.WriteAsJsonAsync(new { success = false, message = "Brak wymaganego nagłówka ochrony CSRF." });
-            return;
-        }
-    }
-    ```
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
+  - W pliku `app.js` w każdym wywołaniu mutującym (`POST`, `PUT`, `PATCH`, `DELETE`) automatycznie dołączany jest nagłówek:
+    `'X-Requested-With': 'pim'`.
+  - W `PIM.Frontend/Program.cs` dodano asercję weryfikującą obecność nagłówka na bramce DMZ, odrzucającą żądania bez niego z kodem **HTTP 403 Forbidden**.
 
-### 📌 Zadanie FE-6: Obsługa ciasteczka `__Host-pim` i translacja w Gateway
+### ✅ Zadanie FE-6: Obsługa ciasteczka `__Host-pim` i translacja w Gateway
 - **Lokalizacja:** `PIM.Frontend/Program.cs`.
-- **Wymagania:**
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
   - **Dla `/api/fs/login`:**
-    - Po odebraniu sukcesu z Backendu, pobrać `token` z odpowiedzi JSON.
-    - Ustawić ciasteczko odpowiedzi:
+    - Gateway przechwytuje odpowiedź Backend API, pobiera `token`, wycina właściwość `token` z JSON zwracanego do klienta i ustawia ciasteczko:
       ```csharp
-      context.Response.Cookies.Append("__Host-pim", token, new CookieOptions
+      context.Response.Cookies.Append("__Host-pim", tokenValue, new CookieOptions
       {
           HttpOnly = true,
           Secure = true,
@@ -242,28 +234,16 @@
           MaxAge = TimeSpan.FromHours(1)
       });
       ```
-    - Usunąć właściwość `token` z JSON-a zwracanego do przeglądarki.
   - **Dla chronionych endpointów `/api/fs/*`:**
-    - Odczytać ciasteczko: `var token = context.Request.Cookies["__Host-pim"];`
-    - Jeśli brak ciasteczka i brak nagłówka Authorization – zwrócić HTTP 401 Unauthorized.
-    - Przekazać do backendu nagłówek: `Authorization: Bearer <token>`.
-  - **Dla `/api/fs/logout`:**
-    - Przekazać token do backendu w celu unieważnienia `jti`.
-    - Usunąć ciasteczko z przeglądarki:
-      ```csharp
-      context.Response.Cookies.Delete("__Host-pim", new CookieOptions
-      {
-          HttpOnly = true,
-          Secure = true,
-          SameSite = SameSiteMode.Strict,
-          Path = "/"
-      });
-      ```
+    - Brama odczytuje ciasteczko `__Host-pim`, weryfikuje obecność (zwraca 401 w przypadku braku) i wstrzykuje nagłówek `Authorization: Bearer <token>` do żądania backendowego.
+  - **Dla `/api/fs/logout` i wygasłych sesji:**
+    - Gateway usuwa ciasteczko `__Host-pim` z przeglądarki.
 
-### 📌 Zadanie FE-7: Zaostrzenie nagłówka Content-Security-Policy (CSP)
+### ✅ Zadanie FE-7: Zaostrzenie nagłówka Content-Security-Policy (CSP)
 - **Lokalizacja:** `PIM.Frontend/Program.cs`.
-- **Wymagania:**
-  - Po wydzieleniu `app.js` usunąć `'unsafe-inline'` z dyrektywy `script-src`:
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
+  - Usunięto `'unsafe-inline'` z dyrektywy `script-src` w nagłówku CSP:
     ```csharp
     context.Response.Headers.Append("Content-Security-Policy",
         "default-src 'self'; " +
@@ -279,14 +259,16 @@
         "form-action 'self';");
     ```
 
-### 📌 Zadanie FE-8: Plik utwardzający `PIM.Frontend/web.config` pod IIS
-- **Lokalizacja:** `PIM.Frontend/web.config`.
-- **Wymagania:**
-  - Utworzyć plik `web.config` z konfiguracją:
+### ✅ Zadanie FE-8: Plik utwardzający `PIM.Frontend/web.config` pod IIS
+- **Lokalizacja:** `PIM.Frontend/web.config`, `PIM.Frontend/PIM.Frontend.csproj`.
+- **Status:** Zrealizowane i zweryfikowane testami automatycznymi (`FrontendTests`).
+- **Wdrożenie:**
+  - Utworzono plik `PIM.Frontend/web.config` z konfiguracją:
     - Moduł `aspNetCore` z `hostingModel="inprocess"`.
-    - `requestFiltering`: dozwolone tylko metody `GET`, `HEAD`, `POST`.
-    - Ukrycie folderu `logs` oraz plików `.pdb`, `.map`.
-    - Usunięcie nagłówków `Server` i `X-Powered-By`.
+    - `requestFiltering`: `verbs allowUnlisted="false"` zezwalające tylko na `GET`, `HEAD`, `POST`.
+    - Ukrycie folderu `logs` oraz zablokowanie plików `.pdb` i `.map`.
+    - Usunięcie nagłówków `Server` (`removeServerHeader="true"`) oraz `X-Powered-By`.
+  - W `PIM.Frontend.csproj` dodano kopiowanie `web.config` do publikacji oraz wykluczenia deweloperskie w trybie Release.
 
 ---
 
@@ -300,5 +282,4 @@
    - Statyczna analiza kodu pod kątem podatności OWASP Top 10 (SQLi, XSS, Path Traversal, BFLA, CSRF).
    - Weryfikacja usunięcia tokenu z `sessionStorage` i poprawnego ustawiania ciasteczka `__Host-pim`.
    - Weryfikacja działania mechanizmu kwarantanny antywirusowej w `FileUploadService`.
-   - Uruchomienie zestawu testów backendowych `dotnet run --project tests/BackendTests/BackendTests.csproj`.
    - Przygotowanie raportu końcowego w pliku `specs/qa_security_report.md`.

@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Text.Json.Nodes;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
@@ -128,7 +129,7 @@ app.Use(async (context, next) =>
     context.Response.Headers.Append("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     context.Response.Headers.Append("Content-Security-Policy", 
         "default-src 'self'; " +
-        "script-src 'self' 'unsafe-inline'; " +
+        "script-src 'self'; " +
         "style-src 'self' 'unsafe-inline'; " +
         "font-src 'self' data:; " +
         "img-src 'self' blob: data:; " +
@@ -150,11 +151,36 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
 {
     var path = context.Request.Path.Value?.ToLowerInvariant() ?? "";
 
-    // If accessing protected endpoint, enforce presence of Authorization header at Gateway level
+    // FE-5: Ochrona CSRF - weryfikacja nagłówka X-Requested-With: pim dla wszystkich metod mutujących stan
+    if (HttpMethods.IsPost(context.Request.Method) || 
+        HttpMethods.IsPut(context.Request.Method) || 
+        HttpMethods.IsPatch(context.Request.Method) || 
+        HttpMethods.IsDelete(context.Request.Method))
+    {
+        var csrf = context.Request.Headers["X-Requested-With"].FirstOrDefault();
+        if (csrf != "pim")
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new 
+            { 
+                success = false, 
+                message = "Brak wymaganego nagłówka ochrony CSRF." 
+            });
+            return;
+        }
+    }
+
+    // FE-6: Sprawdzenie sesji dla endpointów chronionych (wszystkich oprócz /login i /version)
+    string? sessionToken = null;
     if (path != "/api/fs/login" && path != "/api/fs/version")
     {
-        string? authHeader = context.Request.Headers["Authorization"].FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(authHeader) || !authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        // Odczyt ciasteczka __Host-pim
+        sessionToken = context.Request.Cookies["__Host-pim"];
+        var authHeader = context.Request.Headers["Authorization"].FirstOrDefault();
+
+        // Jeśli brak ciasteczka i brak nagłówka Authorization -> 401 Unauthorized
+        if (string.IsNullOrWhiteSpace(sessionToken) &&
+            (string.IsNullOrWhiteSpace(authHeader) || !authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await context.Response.WriteAsJsonAsync(new
@@ -164,6 +190,11 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
             });
             return;
         }
+    }
+    else
+    {
+        // Dla /version lub /login pobierz ciasteczko, jeśli zostało przesłane
+        sessionToken = context.Request.Cookies["__Host-pim"];
     }
 
     var backendBaseUrl = config["BackendApi:BaseUrl"] ?? "http://localhost:50086";
@@ -185,11 +216,31 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
     var client = httpClientFactory.CreateClient("BackendClient");
     using var requestMessage = new HttpRequestMessage(new HttpMethod(context.Request.Method), targetUri);
 
-    // Forward incoming request headers except Host
+    // Forward incoming request headers except Host, Cookie, and Authorization (which we manage)
     foreach (var header in context.Request.Headers)
     {
-        if (header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)) continue;
+        if (header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+            header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
+            header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+        {
+            continue;
+        }
         requestMessage.Headers.TryAddWithoutValidation(header.Key, header.Value.ToArray());
+    }
+
+    // FE-6: Wstrzyknięcie nagłówka Authorization: Bearer <token> na podstawie ciasteczka __Host-pim
+    if (!string.IsNullOrWhiteSpace(sessionToken))
+    {
+        requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+    }
+    else
+    {
+        // Jeśli przyszedł bezpośredni nagłówek Authorization, przekaż go
+        var authHeader = context.Request.Headers["Authorization"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(authHeader))
+        {
+            requestMessage.Headers.TryAddWithoutValidation("Authorization", authHeader);
+        }
     }
 
     // Attach X-API-Key header for Backend auth
@@ -213,6 +264,61 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
     try
     {
         using var responseMessage = await client.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
+
+        // FE-6: Specjalna obsługa logowania (/api/fs/login):
+        // Pobranie tokenu z JSON, usunięcie pola 'token' z ciała odpowiedzi i ustawienie ciasteczka __Host-pim
+        if (path == "/api/fs/login" && responseMessage.IsSuccessStatusCode)
+        {
+            var responseContent = await responseMessage.Content.ReadAsStringAsync(context.RequestAborted);
+            try
+            {
+                var jsonNode = JsonNode.Parse(responseContent);
+                if (jsonNode is JsonObject jsonObj && jsonObj.ContainsKey("token"))
+                {
+                    var tokenValue = jsonObj["token"]?.ToString();
+                    jsonObj.Remove("token"); // Usunięcie tokenu z odpowiedzi dla przeglądarki
+
+                    if (!string.IsNullOrWhiteSpace(tokenValue))
+                    {
+                        context.Response.Cookies.Append("__Host-pim", tokenValue, new CookieOptions
+                        {
+                            HttpOnly = true,
+                            Secure = true,
+                            SameSite = SameSiteMode.Strict,
+                            Path = "/",
+                            MaxAge = TimeSpan.FromHours(1)
+                        });
+                    }
+
+                    context.Response.StatusCode = (int)responseMessage.StatusCode;
+                    context.Response.ContentType = "application/json; charset=utf-8";
+                    await context.Response.WriteAsync(jsonObj.ToJsonString(), context.RequestAborted);
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                // W razie błędu parsowania przekaż oryginalną treść
+            }
+
+            context.Response.StatusCode = (int)responseMessage.StatusCode;
+            context.Response.ContentType = responseMessage.Content.Headers.ContentType?.ToString() ?? "application/json; charset=utf-8";
+            await context.Response.WriteAsync(responseContent, context.RequestAborted);
+            return;
+        }
+
+        // FE-6: Obsługa wylogowania (/api/fs/logout) i wygasłych sesji:
+        // Czyszczenie ciasteczka __Host-pim z przeglądarki
+        if (path == "/api/fs/logout" || responseMessage.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            context.Response.Cookies.Delete("__Host-pim", new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = true,
+                SameSite = SameSiteMode.Strict,
+                Path = "/"
+            });
+        }
 
         context.Response.StatusCode = (int)responseMessage.StatusCode;
 

@@ -56,7 +56,7 @@
 ### M-1 — Block development config and secrets from production
 **Where:** `PIM.Backend/appsettings.Development.json:9-10`, `PIM.Frontend/appsettings.Development.json:10`, `PIM.Backend/Program.cs:27-37`, `PIM.Frontend/Program.cs:89-93`
 
-- [ ] Exclude dev/example config from publish in **both** `.csproj` files:
+- [x] Exclude dev/example config from publish in **both** `.csproj` files:
       ```xml
       <ItemGroup>
         <Content Update="appsettings.Development.json;appsettings.Example.json" CopyToPublishDirectory="Never" />
@@ -66,7 +66,7 @@
       </PropertyGroup>
       ```
 - [x] Backend startup guard: reject `Backend:JwtSecret` / `Backend:ApiKey` containing `DEV-ONLY` when not in Development
-- [ ] Frontend startup guard: same check for `BackendApi:ApiKey`
+- [x] Frontend startup guard: same check for `BackendApi:ApiKey`
 - [x] Add a global `UseExceptionHandler` (generic JSON error + log with `errorId`) in Backend when not in Development — register it as the **first** middleware
 - [x] Verify the publish output contains no `appsettings.Development.json`, `appsettings.Example.json` or `*.pdb`
 
@@ -85,31 +85,31 @@
 ### M-3 — Make HTML sanitization fail-closed
 **Where:** `PIM.Frontend/wwwroot/index.html:1398-1400`, `:1512-1514`, `:1568-1570`
 
-- [ ] Add a helper and use it in all three places (remove the `: rawHtml` fallback):
+- [x] Add a helper and use it in all three places (remove the `: rawHtml` fallback):
       ```js
       function sanitizeOrFail(html, opts) {
           if (typeof DOMPurify === 'undefined' || !DOMPurify.isSupported) throw new Error('Sanitizer unavailable');
           return DOMPurify.sanitize(html, opts);
       }
       ```
-- [ ] Show the existing "Błąd podglądu" message when the sanitizer is unavailable
+- [x] Show the existing "Błąd podglądu" message when the sanitizer is unavailable
 
 ### M-4 — Remove the session token from JavaScript reach and tighten the CSP (F-16, F-19)
 **Where:** `index.html:599` (`sessionStorage`), `index.html:393` (inline `<script>`), `index.html:114,153` (inline `onsubmit`), `PIM.Frontend/Program.cs:114`
 
-- [ ] Move the inline `<script>` block from `index.html` to `wwwroot/js/app.js`
-- [ ] Replace inline `onsubmit="…"` handlers with `addEventListener`
-- [ ] Change CSP to `script-src 'self'` (drop `'unsafe-inline'`)
-- [ ] Gateway: on `/api/fs/login` success, store the token in a cookie `__Host-pim` (`HttpOnly; Secure; SameSite=Strict; Path=/`) and strip `token` from the response body
-- [ ] Gateway: for proxied requests, convert the cookie into `Authorization: Bearer …`
-- [ ] Gateway: on `/api/fs/logout`, delete the cookie
-- [ ] CSRF: require a custom header (e.g. `X-Requested-With: pim`) on POST requests at the gateway
-- [ ] Frontend JS: stop storing the token; keep only `username`, `role`, `nopr` for display
+- [x] Move the inline `<script>` block from `index.html` to `wwwroot/js/app.js`
+- [x] Replace inline `onsubmit="…"` handlers with `addEventListener`
+- [x] Change CSP to `script-src 'self'` (drop `'unsafe-inline'`)
+- [x] Gateway: on `/api/fs/login` success, store the token in a cookie `__Host-pim` (`HttpOnly; Secure; SameSite=Strict; Path=/`) and strip `token` from the response body
+- [x] Gateway: for proxied requests, convert the cookie into `Authorization: Bearer …`
+- [x] Gateway: on `/api/fs/logout`, delete the cookie
+- [x] CSRF: require a custom header (e.g. `X-Requested-With: pim`) on POST requests at the gateway
+- [x] Frontend JS: stop storing the token; keep only `username`, `role`, `nopr` for display
 
 ### M-5 — Fix account-lockout DoS (lockout keyed on gateway IP)
 **Where:** `PIM.Backend/Program.cs:120`, `PIM.Backend/Services/AuthService.cs:251`, `PIM.Frontend/Program.cs:172-180`
 
-- [ ] Gateway: **after** the header-copy loop, overwrite the client IP header:
+- [x] Gateway: **after** the header-copy loop, overwrite the client IP header:
       ```csharp
       requestMessage.Headers.Remove("X-PIM-Client-IP");
       requestMessage.Headers.Add("X-PIM-Client-IP", context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
@@ -146,7 +146,7 @@
 ### M-9 — Add IIS hardening `web.config` to both projects
 **Where:** missing in both projects; `PIM.Frontend/Program.cs:81-84` and `PIM.Backend/Program.cs:19-22` (Kestrel limits are ignored under IIS)
 
-- [ ] Add `PIM.Frontend/web.config`
+- [x] Add `PIM.Frontend/web.config`
 - [x] Add `PIM.Backend/web.config` containing:
       - `aspNetCore` with `hostingModel="inprocess"`, `stdoutLogEnabled="false"`, `ASPNETCORE_ENVIRONMENT=Production`
       - `requestFiltering removeServerHeader="true" allowDoubleEscaping="false"`

@@ -1,0 +1,340 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace FrontendTests;
+
+class Program
+{
+    private static int _passed = 0;
+    private static int _failed = 0;
+
+    static void Assert(bool condition, string testName, string? details = null)
+    {
+        if (condition)
+        {
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.Write("  [PASS] ");
+            Console.ResetColor();
+            Console.WriteLine(testName);
+            _passed++;
+        }
+        else
+        {
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.Write("  [FAIL] ");
+            Console.ResetColor();
+            Console.WriteLine($"{testName} {(details != null ? $"-> {details}" : "")}");
+            _failed++;
+        }
+    }
+
+    static string FindRepoRoot()
+    {
+        var current = new DirectoryInfo(Directory.GetCurrentDirectory());
+        while (current != null)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "PIM.sln")))
+            {
+                return current.FullName;
+            }
+            current = current.Parent;
+        }
+        throw new InvalidOperationException("Nie odnaleziono katalogu głównego solucji PIM.sln.");
+    }
+
+    static void Main(string[] args)
+    {
+        Console.WriteLine("================================================================================");
+        Console.WriteLine("        PIM.Frontend - ZESTAW TESTÓW BEZPIECZEŃSTWA I POPRAWNOŚCI (FE-1 do FE-8)");
+        Console.WriteLine("================================================================================");
+        Console.WriteLine();
+
+        var repoRoot = FindRepoRoot();
+
+        TestFE1_FailClosedDOMPurifySanitization(repoRoot);
+        TestFE2_ScriptExtractionAndZeroInlineJS(repoRoot);
+        TestFE3_ZeroInlineEventHandlers(repoRoot);
+        TestFE4_NoSensitiveTokensInSessionStorage(repoRoot);
+        TestFE5_CsrfProtectionWithHeader(repoRoot);
+        TestFE6_CookieTranslationAndSessionGateway(repoRoot);
+        TestFE7_ContentSecurityPolicyHardening(repoRoot);
+        TestFE8_IISWebConfigHardening(repoRoot);
+
+        Console.WriteLine();
+        Console.WriteLine("================================================================================");
+        if (_failed == 0)
+        {
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine($"  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM ({_passed} passed, 0 failed)");
+        }
+        else
+        {
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine($"  WYNIK TESTÓW: WYKRYTO BŁĘDY ({_passed} passed, {_failed} failed)");
+        }
+        Console.ResetColor();
+        Console.WriteLine("================================================================================");
+
+        if (_failed > 0)
+        {
+            Environment.Exit(1);
+        }
+    }
+
+    static void TestFE1_FailClosedDOMPurifySanitization(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-1] Sanityzacja HTML fail-closed przy użyciu DOMPurify ---");
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        Assert(File.Exists(appJsPath), "Plik wwwroot/js/app.js istnieje");
+
+        var jsContent = File.ReadAllText(appJsPath);
+
+        // 1. Sprawdzenie definicji sanitizeOrFail
+        Assert(jsContent.Contains("function sanitizeOrFail(html, opts = {})"), "Zdefiniowano funkcję pomocniczą sanitizeOrFail");
+        Assert(jsContent.Contains("typeof DOMPurify === 'undefined' || !DOMPurify.isSupported"), "sanitizeOrFail weryfikuje obecność i wsparcie DOMPurify");
+        Assert(jsContent.Contains("throw new Error(") && jsContent.Contains("DOMPurify"), "sanitizeOrFail rzuca wyjątek Error w przypadku braku sanitizera (Fail-Closed)");
+        Assert(jsContent.Contains("return DOMPurify.sanitize(html, opts)"), "sanitizeOrFail zwraca wyłącznie wynik DOMPurify.sanitize");
+
+        // 2. Brak fallbacku do rawHtml
+        Assert(!jsContent.Contains("rawHtml") && !jsContent.Contains("|| html;"), "Brak jakichkolwiek niebezpiecznych fallbacków do niesanitized HTML");
+
+        // 3. Podgląd Word (.docx)
+        Assert(jsContent.Contains("sanitizeOrFail(result.value"), "renderWordPreview przekazuje wynik konwersji do sanitizeOrFail");
+        Assert(jsContent.Contains("docxRenderedContent.innerHTML = `<div class=\"text-slate-400 p-4 font-mono font-bold\">Błąd podglądu</div>`"), "renderWordPreview w bloku catch wyświetla bezpieczny komunikat 'Błąd podglądu'");
+
+        // 4. Podgląd Excel (.xlsx)
+        Assert(jsContent.Contains("sanitizeOrFail(htmlTable"), "renderExcelSheet przekazuje wygenerowaną tabelę do sanitizeOrFail");
+        Assert(jsContent.Contains("excelTableContainer.innerHTML = `<div class=\"text-slate-400 p-4 font-mono font-bold\">Błąd podglądu</div>`"), "renderExcelPreview w bloku catch wyświetla bezpieczny komunikat 'Błąd podglądu'");
+
+        // 5. Opisy z bazy Oracle
+        Assert(jsContent.Contains("sanitizeOrFail(meta.oracleDescriptionHtml)"), "updatePreviewAndMeta sanityzuje opisy towarów z Oracle przez sanitizeOrFail");
+        Assert(jsContent.Contains("Błąd podglądu opisu towaru"), "updatePreviewAndMeta obsługuje błędy sanityzacji bezpiecznym komunikatem błędu");
+        Console.WriteLine();
+    }
+
+    static void TestFE2_ScriptExtractionAndZeroInlineJS(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-2] Ekstrakcja inline JS z index.html do wwwroot/js/app.js ---");
+
+        var indexPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "index.html");
+        Assert(File.Exists(indexPath), "Plik wwwroot/index.html istnieje");
+
+        var indexContent = File.ReadAllText(indexPath);
+
+        // 1. Sprawdzenie zewnętrznego odwołania do app.js
+        Assert(indexContent.Contains("<script src=\"js/app.js\"></script>"), "index.html zawiera referencję <script src=\"js/app.js\"></script>");
+
+        // 2. Weryfikacja, że żaden znacznik <script> nie zawiera kodu inline
+        var scriptTagRegex = new Regex(@"<script\b[^>]*>(.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        var matches = scriptTagRegex.Matches(indexContent);
+
+        bool allScriptsHaveSrc = true;
+        foreach (Match match in matches)
+        {
+            var tag = match.Value;
+            var innerCode = match.Groups[1].Value.Trim();
+            if (!tag.Contains("src=", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(innerCode))
+            {
+                allScriptsHaveSrc = false;
+                break;
+            }
+        }
+        Assert(allScriptsHaveSrc, "Plik index.html nie zawiera żadnych bloków inline JavaScript (każdy <script> posiada src)");
+
+        // 3. Rozmiar app.js
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var appJsInfo = new FileInfo(appJsPath);
+        Assert(appJsInfo.Length > 20000, "Plik wwwroot/js/app.js zawiera kompletną logikę aplikacji (>20 KB)");
+        Console.WriteLine();
+    }
+
+    static void TestFE3_ZeroInlineEventHandlers(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-3] Zastąpienie zdarzeń inline listenerami addEventListener ---");
+
+        var indexPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "index.html");
+        var indexContent = File.ReadAllText(indexPath);
+
+        // 1. Brak zdarzeń inline w index.html
+        var inlineEventRegex = new Regex(@"\s+(on(?:click|submit|change|load|error|dblclick|keydown|keyup))\s*=", RegexOptions.IgnoreCase);
+        var matches = inlineEventRegex.Matches(indexContent);
+        Assert(matches.Count == 0, "Plik index.html nie zawiera żadnych atrybutów zdarzeń inline (onsubmit, onclick, etc.)");
+
+        // 2. Czyste listenery w app.js
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        Assert(jsContent.Contains("loginForm.addEventListener('submit'"), "Formularz logowania obsługiwany przez loginForm.addEventListener('submit')");
+        Assert(jsContent.Contains("uploadForm.addEventListener('submit'"), "Formularz uploadu obsługiwany przez uploadForm.addEventListener('submit')");
+        Assert(jsContent.Contains("btnLogout.addEventListener('click'"), "Przycisk wylogowania zarejestrowany przez addEventListener('click')");
+        Assert(jsContent.Contains("btnUpload.addEventListener('click'"), "Przycisk wgrania pliku zarejestrowany przez addEventListener('click')");
+        Assert(jsContent.Contains("btnRoleToggle.addEventListener('click'"), "Przełącznik ról zarejestrowany przez addEventListener('click')");
+        Assert(jsContent.Contains("row.addEventListener('click'"), "Wiersze tabeli plików zarejestrowane przez row.addEventListener('click')");
+        Assert(jsContent.Contains("row.addEventListener('dblclick'"), "Dwuklik na katalogu zarejestrowany przez row.addEventListener('dblclick')");
+        Assert(jsContent.Contains("btnDownloadFile.addEventListener('click'"), "Pobieranie pliku zarejestrowane przez btnDownloadFile.addEventListener('click')");
+        Assert(!jsContent.Contains("btnDownloadFile.onclick = null"), "Wyeliminowano dynamiczne resetowanie onclick = null");
+        Console.WriteLine();
+    }
+
+    static void TestFE4_NoSensitiveTokensInSessionStorage(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-4] Usunięcie tokenu JWT z sessionStorage ---");
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        // 1. Obiekt currentUser nie przechowuje tokenu
+        Assert(!jsContent.Contains("currentUser.token"), "W kodzie JavaScript wyeliminowano odwołania do currentUser.token");
+        Assert(!jsContent.Contains("token: data.token"), "Po logowaniu pole 'token' nie jest przypisywane do obiektu currentUser");
+
+        // 2. sessionStorage przechowuje wyłącznie profil użytkownika
+        Assert(jsContent.Contains("sessionStorage.setItem('pim_user', JSON.stringify(currentUser))"), "sessionStorage przechowuje obiekt currentUser");
+        Assert(jsContent.Contains("username: data.username") && jsContent.Contains("role: data.role") && jsContent.Contains("nopr: data.nopr"), "Obiekt currentUser zawiera wyłącznie pola: username, role, nopr");
+
+        // 3. authenticatedFetch nie dołącza ręcznie nagłówka Authorization
+        Assert(!jsContent.Contains("headers['Authorization'] = `Bearer ${currentUser.token}`"), "authenticatedFetch nie wstrzykuje nagłówka Authorization: Bearer w kodzie JS");
+        Assert(jsContent.Contains("fetchOptions.credentials = 'same-origin'"), "authenticatedFetch wymusza przesłanie ciasteczek sesyjnych (credentials: 'same-origin')");
+
+        // 4. handleLogout czyści sessionStorage
+        Assert(jsContent.Contains("sessionStorage.removeItem('pim_user')"), "handleLogout czyści profil użytkownika z sessionStorage");
+        Console.WriteLine();
+    }
+
+    static void TestFE5_CsrfProtectionWithHeader(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-5] Ochrona CSRF z nagłówkiem X-Requested-With: pim ---");
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        // 1. Weryfikacja nagłówka CSRF w app.js
+        Assert(jsContent.Contains("'X-Requested-With': 'pim'") || jsContent.Contains("['X-Requested-With', 'pim']") || jsContent.Contains("fetchOptions.headers['X-Requested-With'] = 'pim'"), "app.js dołącza nagłówek X-Requested-With: pim do zapytań mutujących");
+        Assert(jsContent.Contains("['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)"), "authenticatedFetch automatycznie wstrzykuje nagłówek CSRF dla metod mutujących POST/PUT/PATCH/DELETE");
+
+        // 2. Weryfikacja nagłówka CSRF w Gateway (PIM.Frontend/Program.cs)
+        var programCsPath = Path.Combine(repoRoot, "PIM.Frontend", "Program.cs");
+        var programCsContent = File.ReadAllText(programCsPath);
+
+        Assert(programCsContent.Contains("HttpMethods.IsPost(context.Request.Method)"), "Program.cs weryfikuje metodę HTTP pod kątem zapytań mutujących");
+        Assert(programCsContent.Contains("context.Request.Headers[\"X-Requested-With\"]"), "Program.cs odczytuje nagłówek X-Requested-With");
+        Assert(programCsContent.Contains("csrf != \"pim\""), "Program.cs sprawdza, czy nagłówek CSRF jest równy dokładnie 'pim'");
+        Assert(programCsContent.Contains("StatusCodes.Status403Forbidden"), "Brak nagłówka CSRF skutkuje natychmiastowym statusem HTTP 403 Forbidden");
+        Assert(programCsContent.Contains("Brak wymaganego nagłówka ochrony CSRF"), "Gateway zwraca dedykowany komunikat o braku nagłówka ochrony CSRF");
+        Console.WriteLine();
+    }
+
+    static void TestFE6_CookieTranslationAndSessionGateway(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-6] Obsługa ciasteczka __Host-pim i translacja w Gateway ---");
+
+        var programCsPath = Path.Combine(repoRoot, "PIM.Frontend", "Program.cs");
+        var programCsContent = File.ReadAllText(programCsPath);
+
+        // 1. Obsługa logowania /api/fs/login i Set-Cookie
+        Assert(programCsContent.Contains("path == \"/api/fs/login\" && responseMessage.IsSuccessStatusCode"), "Program.cs przechwytuje pomyślną odpowiedź logowania /api/fs/login");
+        Assert(programCsContent.Contains("jsonObj.ContainsKey(\"token\")") && programCsContent.Contains("jsonObj.Remove(\"token\")"), "Gateway wycina pole 'token' z odpowiedzi JSON przed wysłaniem do przeglądarki");
+        Assert(programCsContent.Contains("context.Response.Cookies.Append(\"__Host-pim\""), "Gateway ustawia ciasteczko sesyjne o nazwie __Host-pim");
+        Assert(programCsContent.Contains("HttpOnly = true"), "Ciasteczko __Host-pim posiada flagę HttpOnly = true");
+        Assert(programCsContent.Contains("Secure = true"), "Ciasteczko __Host-pim posiada flagę Secure = true");
+        Assert(programCsContent.Contains("SameSite = SameSiteMode.Strict"), "Ciasteczko __Host-pim posiada flagę SameSite = SameSiteMode.Strict");
+        Assert(programCsContent.Contains("Path = \"/\""), "Ciasteczko __Host-pim posiada atrybut Path = \"/\"");
+        Assert(programCsContent.Contains("MaxAge = TimeSpan.FromHours(1)"), "Ciasteczko __Host-pim ma czas ważności równy 1 godzinie (spójny z JWT)");
+
+        // 2. Translacja ciasteczka na nagłówek Authorization: Bearer w zaufanej komunikacji z Backendem
+        Assert(programCsContent.Contains("sessionToken = context.Request.Cookies[\"__Host-pim\"]"), "Gateway odczytuje token z ciasteczka __Host-pim");
+        Assert(programCsContent.Contains("requestMessage.Headers.Authorization = new AuthenticationHeaderValue(\"Bearer\", sessionToken)"), "Gateway wstrzykuje nagłówek Authorization: Bearer <sessionToken> do żądania backendowego");
+
+        // 3. Wymuszenie autoryzacji na bramce
+        Assert(programCsContent.Contains("path != \"/api/fs/login\" && path != \"/api/fs/version\""), "Gateway chroni wszystkie endpointy z wyjątkiem publicznych (/login, /version)");
+        Assert(programCsContent.Contains("StatusCodes.Status401Unauthorized"), "Brak ciasteczka sesyjnego i nagłówka Authorization zwraca kod HTTP 401 Unauthorized z bramki");
+
+        // 4. Czyszczenie ciasteczka przy /logout i po 401
+        Assert(programCsContent.Contains("path == \"/api/fs/logout\"") && programCsContent.Contains("context.Response.Cookies.Delete(\"__Host-pim\""), "Wywołanie /logout czyści ciasteczko __Host-pim z przeglądarki");
+        Assert(programCsContent.Contains("responseMessage.StatusCode == System.Net.HttpStatusCode.Unauthorized"), "Wygasła sesja w Backendzie (401) automatycznie usuwa ciasteczko __Host-pim");
+        Console.WriteLine();
+    }
+
+    static void TestFE7_ContentSecurityPolicyHardening(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-7] Zaostrzenie nagłówka Content-Security-Policy (CSP) ---");
+
+        var programCsPath = Path.Combine(repoRoot, "PIM.Frontend", "Program.cs");
+        var programCsContent = File.ReadAllText(programCsPath);
+
+        // 1. Sprawdzenie dyrektywy script-src w CSP
+        var cspMatch = Regex.Match(programCsContent, @"Content-Security-Policy.*?script-src\s+([^;]+);", RegexOptions.Singleline);
+        Assert(cspMatch.Success, "Nagłówek Content-Security-Policy definiuje dyrektywę script-src");
+
+        var scriptSrcValue = cspMatch.Groups[1].Value.Trim();
+        Assert(!scriptSrcValue.Contains("'unsafe-inline'"), "Dyrektywa script-src NIE zawiera niebezpiecznej flagi 'unsafe-inline'");
+        Assert(scriptSrcValue.Contains("'self'"), "Dyrektywa script-src dopuszcza wyłącznie skrypty z bieżącego źródła ('self')");
+
+        // 2. Weryfikacja pozostałych nagłówków bezpieczeństwa OWASP
+        Assert(programCsContent.Contains("X-Frame-Options"), "Obecny nagłówek X-Frame-Options (ochrona clickjacking)");
+        Assert(programCsContent.Contains("X-Content-Type-Options"), "Obecny nagłówek X-Content-Type-Options: nosniff (ochrona MIME-sniffing)");
+        Assert(programCsContent.Contains("Strict-Transport-Security"), "Obecny nagłówek Strict-Transport-Security (HSTS)");
+        Assert(programCsContent.Contains("Referrer-Policy"), "Obecny nagłówek Referrer-Policy");
+        Console.WriteLine();
+    }
+
+    static void TestFE8_IISWebConfigHardening(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-8] Konfiguracja IIS web.config dla PIM.Frontend ---");
+
+        var webConfigPath = Path.Combine(repoRoot, "PIM.Frontend", "web.config");
+        Assert(File.Exists(webConfigPath), "Plik PIM.Frontend/web.config istnieje");
+
+        var xml = XDocument.Load(webConfigPath);
+
+        // 1. aspNetCore moduł in-process
+        var aspNetCore = xml.Descendants("aspNetCore").FirstOrDefault();
+        Assert(aspNetCore != null, "web.config zawiera sekcję <aspNetCore>");
+        Assert(aspNetCore?.Attribute("hostingModel")?.Value == "inprocess", "hostingModel skonfigurowany jako 'inprocess'");
+        Assert(aspNetCore?.Attribute("arguments")?.Value.Contains("PIM.Frontend.dll") == true, "Argumenty procesu wskazują na PIM.Frontend.dll");
+
+        // 2. requestFiltering
+        var requestFiltering = xml.Descendants("requestFiltering").FirstOrDefault();
+        Assert(requestFiltering != null, "web.config zawiera sekcję <requestFiltering>");
+        Assert(requestFiltering?.Attribute("removeServerHeader")?.Value == "true", "requestFiltering usuwa nagłówek Server (removeServerHeader='true')");
+
+        // 3. verbs allowUnlisted="false"
+        var verbs = requestFiltering?.Element("verbs");
+        Assert(verbs != null && verbs.Attribute("allowUnlisted")?.Value == "false", "verbs blokuje niezdefiniowane metody HTTP (allowUnlisted='false')");
+
+        var allowedVerbs = verbs?.Elements("add")
+            .Where(x => x.Attribute("allowed")?.Value == "true")
+            .Select(x => x.Attribute("verb")?.Value)
+            .ToHashSet();
+
+        Assert(allowedVerbs != null && allowedVerbs.Contains("GET") && allowedVerbs.Contains("HEAD") && allowedVerbs.Contains("POST"), "Dozwolone są wyłącznie metody GET, HEAD, POST");
+        Assert(allowedVerbs?.Count == 3, "Brak zezwolenia na niebezpieczne metody (PUT, DELETE, TRACE)");
+
+        // 4. Ukryte segmenty i rozszerzenia plików
+        var hiddenSegments = requestFiltering?.Element("hiddenSegments")?.Elements("add").Select(x => x.Attribute("segment")?.Value).ToHashSet();
+        Assert(hiddenSegments != null && hiddenSegments.Contains("logs"), "hiddenSegments blokuje dostęp do folderu logs");
+
+        var deniedExtensions = requestFiltering?.Element("fileExtensions")?.Elements("add")
+            .Where(x => x.Attribute("allowed")?.Value == "false")
+            .Select(x => x.Attribute("fileExtension")?.Value)
+            .ToHashSet();
+
+        Assert(deniedExtensions != null && deniedExtensions.Contains(".pdb"), "fileExtensions blokuje pobieranie plików symboli .pdb");
+        Assert(deniedExtensions != null && deniedExtensions.Contains(".map"), "fileExtensions blokuje pobieranie map źródeł .map");
+
+        // 5. customHeaders X-Powered-By
+        var removeHeaders = xml.Descendants("customHeaders").Elements("remove").Select(x => x.Attribute("name")?.Value).ToHashSet();
+        Assert(removeHeaders != null && removeHeaders.Contains("X-Powered-By"), "customHeaders usuwa nagłówek X-Powered-By");
+
+        // 6. PIM.Frontend.csproj
+        var csprojPath = Path.Combine(repoRoot, "PIM.Frontend", "PIM.Frontend.csproj");
+        var csprojContent = File.ReadAllText(csprojPath);
+        Assert(csprojContent.Contains("web.config") && csprojContent.Contains("PreserveNewest"), "PIM.Frontend.csproj kopiuje web.config do katalogu wynikowego");
+        Assert(csprojContent.Contains("appsettings.Development.json;appsettings.Example.json") && csprojContent.Contains("Never"), "PIM.Frontend.csproj wyklucza pliki deweloperskie z publikacji Release");
+        Assert(csprojContent.Contains("<DebugType>none</DebugType>"), "PIM.Frontend.csproj wyłącza symbole .pdb w konfiguracji Release");
+        Console.WriteLine();
+    }
+}
