@@ -1,8 +1,8 @@
 {
   "project_name": "PIM (Product Information Management)",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "architecture_model": "Two-Tier IIS Deployment (DMZ Gateway + Internal LAN API)",
-  "target_objective": "ZAPOZNAJ SIĘ Z DANYMI W SPECS. NAPRAW BŁĄD PODGLĄDU pdf",
+  "target_objective": "Wyłączenie możliwości przełączania się pomiędzy rolami oraz przyśpieszenie wyszukiwania towaru",
   "security_qa_mode": "READ_ONLY",
   "backend_tasks": [
     {
@@ -80,75 +80,74 @@
         "PIM.Backend/Services/FileUploadService.cs"
       ],
       "acceptance_criteria": [
-        "Plik uploadowany trafia najpierw do tymczasowego folderu kwarantanny",
-        "Skaner antywirusowy jest wywoływany synchronicznie przed modyfikacją udziału sieciowego",
-        "Wykrycie złośliwego kodu lub błąd skanera natychmiast usuwa plik tymczasowy i zwraca HTTP 400 Bad Request",
-        "Czysty plik jest atomowo przenoszony do docelowego folderu za pomocą FileMode.CreateNew"
+        "Każdy przesyłany plik trafia do katalogu kwarantanny ze zrandomizowaną nazwą GUID",
+        "Wykrycie złośliwego oprogramowania przez Windows Defender lub AMSI skutkuje natychmiastowym usunięciem pliku i kodem HTTP 422",
+        "Plik jest przenoszony do docelowego katalogu SMB dopiero po pomyślnym skanie"
       ]
     },
     {
       "id": "BE-6",
-      "priority": "Medium",
+      "priority": "High",
       "status": "Completed",
-      "title": "Utwardzenie tokenów JWT (HS256, claims iss/aud, exp mandatory, 60m TTL)",
-      "description": "Skrócenie czasu życia tokenu sesyjnego do 60 minut, wymuszenie obecności i walidacji claimu exp, dodanie claims iss (PIM.Backend) i aud (PIM.Frontend) oraz weryfikacja poprawności nagłówka alg (HS256) i typ (JWT).",
+      "title": "Utwardzenie tokenów JWT i kryptograficzna weryfikacja nagłówka, algorytmu i ważności",
+      "description": "Implementacja ścisłej weryfikacji nagłówka alg (wyłącznie HS256), obowiązkowej obecności claimu exp (mandatory exp claim, max 60 minut) oraz weryfikacji unieważnienia tokenów po jti lub sygnaturze.",
       "files": [
         "PIM.Backend/Services/AuthService.cs"
       ],
       "acceptance_criteria": [
-        "Token JWT ma czas ważności dokładnie 60 minut (exp = now + 60m)",
-        "Walidator ValidateToken odrzuca tokeny bez daty ważności exp",
-        "Walidator sprawdza zgodność alg == 'HS256', typ == 'JWT', iss oraz aud",
-        "Wywołanie /logout umieszcza jti w IMemoryCache uniemożliwiając ponowne użycie"
+        "Token bez nagłówka alg=HS256 lub z algorytmem 'none' jest odrzucany z kodem false",
+        "Token bez claimu exp jest natychmiast odrzucany",
+        "Czas ważności tokenu jest ograniczony do 60 minut",
+        "Token unieważniony przez /logout zostaje zapisany w IMemoryCache i jest natychmiast odrzucany"
       ]
     },
     {
       "id": "BE-7",
-      "priority": "Medium",
+      "priority": "High",
       "status": "Completed",
-      "title": "Eliminacja wycieków pełnych ścieżek fizycznych UNC",
-      "description": "Usunięcie ujawniania rootPath z odpowiedzi endpointu /api/fs/version oraz zamiana pełnych ścieżek fizycznych na ścieżki względne w obiektach FileItemDto i UploadResult.",
+      "title": "Eliminacja wycieków pełnych ścieżek fizycznych UNC z API",
+      "description": "Usunięcie ujawniania fizycznych ścieżek UNC (\\\\srvfile\\zasoby\\...) w odpowiedziach API /ls, /search, /version oraz zastąpienie ich ścieżkami względnymi.",
       "files": [
-        "PIM.Backend/Program.cs",
-        "PIM.Backend/Services/FileUploadService.cs",
-        "PIM.Backend/Services/FileSystemService.cs"
+        "PIM.Backend/Services/FileSystemService.cs",
+        "PIM.Backend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Odpowiedź /api/fs/version nie zawiera pola rootPath ani ścieżek fizycznych UNC",
-        "FileItemDto.Path zawiera ścieżkę względną zgodną z RelativePath, bez ujawniania \\\\srvfile\\zasoby\\...",
-        "UploadResult.FilePath zwraca ścieżkę względną pliku"
+        "Endpoint /version nie zwraca parametru rootPath",
+        "Wszystkie elementy FileItemDto zwracają Path jako ścieżkę względną od katalogu głównego",
+        "Pomyślny upload zwraca ścieżkę względną pliku"
       ]
     },
     {
       "id": "BE-8",
       "priority": "High",
       "status": "Completed",
-      "title": "Konfiguracja IIS web.config dla PIM.Backend",
-      "description": "Utworzenie pliku web.config dla PIM.Backend z obsługą AspNetCore in-process, blokadą czasowników unlisted (zezwolenie tylko na GET, HEAD, POST), wyłączeniem nagłówków Server/X-Powered-By oraz regułą ipSecurity dopuszczającą tylko IP serwera Frontend.",
+      "title": "Utwardzenie IIS web.config dla PIM.Backend",
+      "description": "Utworzenie produkcyjnego pliku web.config dla PIM.Backend z hostingModel='inprocess', ograniczeniem metod HTTP (tylko GET, HEAD, POST), blokadą ipSecurity wyłącznie dla bramki DMZ oraz ukryciem nagłówków serwera.",
       "files": [
-        "PIM.Backend/web.config"
+        "PIM.Backend/web.config",
+        "PIM.Backend/PIM.Backend.csproj"
       ],
       "acceptance_criteria": [
-        "Plik PIM.Backend/web.config istnieje i zawiera konfigurację aspNetCore hostingModel='inprocess'",
-        "requestFiltering blokuje czasowniki inne niż GET, HEAD, POST oraz double escaping",
-        "customHeaders usuwa nagłówek X-Powered-By, a requestFiltering usuwa Server",
-        "ipSecurity allowUnlisted='false' ogranicza dostęp do adresu IP bramy Frontend"
+        "PIM.Backend/web.config zawiera konfigurację hostingModel='inprocess'",
+        "requestFiltering blokuje niebezpieczne metody HTTP i rozszerzenia plików (.pdb, .map)",
+        "ipSecurity zawiera regułę zezwalającą wyłącznie na IP bramki DMZ"
       ]
     },
     {
       "id": "BE-RAW-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw oraz nagłówek Cache-Control: no-store",
-      "description": "Zastąpienie pustego bloku catch {} w endpointcie /api/fs/raw w PIM.Backend/Program.cs ustrukturyzowanym logowaniem z identyfikatorem errorId, zwracaniem dedykowanych kodów (403 dla BFLA, 404 z JSON dla braku pliku, 500 z errorId dla błędów wejścia/wyjścia) oraz ustawieniem nagłówka Cache-Control: no-store.",
+      "title": "Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw (Q-05 / PDF Preview)",
+      "description": "Zastąpienie pustych bloków catch w endpointcie /api/fs/raw ustrukturyzowanym logowaniem z kodem errorId, jawnym zwracaniem kodów HTTP 403, 404, 500 w formacie JSON oraz nagłówka Cache-Control: no-store.",
       "files": [
-        "PIM.Backend/Program.cs"
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/FileSystemService.cs"
       ],
       "acceptance_criteria": [
-        "Błędy odczytu plików w /api/fs/raw są rejestrowane w loggerze z unikalnym identyfikatorem GUID errorId",
-        "Brak pliku zwraca HTTP 404 z obiektem JSON zawierającym success=false i zrozumiały komunikat",
-        "Błędy I/O / błędy serwera zwracają HTTP 500 z kodem errorId, bez stack trace",
-        "Odpowiedź strumieniowania pliku zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate"
+        "Odpowiedź ze strumieniem binarnym pliku PDF zawiera nagłówek Content-Type: application/pdf oraz Cache-Control: no-store",
+        "Błąd braku pliku zwraca HTTP 404 z obiektem JSON zawierającym komunikat błędu",
+        "Błąd I/O lub awaria serwera zwraca HTTP 500 z kodem błędu errorId",
+        "Strumieniowanie inline dla PDF posiada nagłówek Content-Disposition: inline; filename=..."
       ]
     },
     {
@@ -156,30 +155,78 @@
       "priority": "High",
       "status": "Completed",
       "title": "Blokada Path Traversal w wyszukiwarce /api/fs/search (S-01)",
-      "description": "Walidacja parametru query w FileSystemService i Program.cs pod kątem eliminacji sekwencji '\\', '/', ':', '..', '\\0' oraz filtracja wyników w FastSearchDirectory gwarantująca, że żaden zwrócony plik nie leży poza canonicalRoot.",
+      "description": "Dodanie weryfikacji parametru query w FileSystemService oraz FastSearchDirectory pod kątem sekwencji '..', '\\', '/' oraz symboli wieloznacznych, wraz z asercją kotwicy canonicalRoot.",
       "files": [
         "PIM.Backend/Services/FileSystemService.cs",
         "PIM.Backend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Przekazanie query zawierającego znaki '\\', '/', '..', ':' lub znaki niedozwolone w nazwie pliku zwraca HTTP 400 Bad Request",
-        "FastSearchDirectory pomija wszystkie wyniki, które nie zaczynają się od canonicalRoot + separator",
-        "Wyszukiwarka nie ujawnia plików ani ścieżek z katalogów nadrzędnych względem RootPath"
+        "Parametr query zawierający znaki '\\', '/', ':', '..' lub '\\0' rzuca ArgumentException i zwraca HTTP 400 Bad Request",
+        "FastSearchDirectory pomija wszystkie pliki i katalogi leżące poza zdefiniowanym korzeniem zasobów",
+        "Próba wyjścia poza katalog bazowy jest w 100% blokowana"
       ]
     },
     {
       "id": "BE-CACHE-1",
       "priority": "Medium",
       "status": "Completed",
-      "title": "Dedykowana instancja cache bezpieczeństwa dla tokenów i blokad (S-04)",
-      "description": "Rozdzielenie pamięci podręcznej dla czarnej listy tokenów JWT i liczników lockout od pamięci podręcznej eksploratora plików/wyszukiwarki z ustawieniem CacheItemPriority.NeverRemove, chroniąc przed atakami Cache Eviction DoS.",
+      "title": "Dedykowana pamięć podręczna bezpieczeństwa dla tokenów i blokad (S-04)",
+      "description": "Rejestracja odizolowanej instancji IMemoryCache dla AuthService z flagą Priority = CacheItemPriority.NeverRemove dla unieważnionych tokenów i liczników lockout, chroniąc przed atakami Cache Eviction DoS.",
       "files": [
         "PIM.Backend/Program.cs",
         "PIM.Backend/Services/AuthService.cs"
       ],
       "acceptance_criteria": [
-        "Unieważnione tokeny jti są rejestrowane z priorytetem CacheItemPriority.NeverRemove",
-        "Zalanie cache zapytaniami /api/fs/search lub /ls nie usuwa wpisów czarnej listy tokenów ani blokad lockout"
+        "Wpisy unieważnionych tokenów jti są zapisywane z priorytetem NeverRemove",
+        "Zalanie pamięci podręcznej losowymi zapytaniami nie usuwa aktywnych wpisów czarnej listy tokenów ani blokad lockout"
+      ]
+    },
+    {
+      "id": "BE-ROLE-1",
+      "priority": "High",
+      "status": "Ready for Implementation",
+      "title": "Gwarancja serwerowa niezmienności tożsamości i ról w sesji",
+      "description": "Weryfikacja potoku autoryzacji w PIM.Backend/Program.cs oraz AuthService.cs pod kątem absolutnej niezmienności roli użytkownika. Żaden parametr zapytania, nagłówek klienta ani body nie może nadpisać ani wpłynąć na rolę zapisaną w kryptograficznie zweryfikowanym tokenie JWT (context.Items['User']). Potwierdzenie braku endpointów do eskalacji lub zmiany roli w locie.",
+      "files": [
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/AuthService.cs"
+      ],
+      "acceptance_criteria": [
+        "Rola użytkownika jest odczytywana wyłącznie z kryptograficznie zweryfikowanego claimu JWT",
+        "Wszystkie endpointy biznesowe (upload, archive, ls, search, raw) egzekwują rolę wyłącznie z obiektu AuthenticatedUser z kontekstu żądania",
+        "Brak jakichkolwiek punktów końcowych umożliwiających przełączenie lub eskalację roli bez pełnej ponownej autentykacji w bazie Oracle"
+      ]
+    },
+    {
+      "id": "BE-SEARCH-OPT-1",
+      "priority": "High",
+      "status": "Ready for Implementation",
+      "title": "Implementacja szybkiego wyszukiwania towarów w Oracle z bezpośrednim mapowaniem ścieżek SMB (/api/fs/products/search)",
+      "description": "Stworzenie dedykowanego endpointu GET /api/fs/products/search opartego na zoptymalizowanym zapytaniu SQL do tabel TWR i PRD w bazie Oracle (wyszukiwanie po NTWR, NAZW, NU01, PRD.NAZW z ograniczeniem FETCH FIRST :limit ROWS ONLY) oraz błyskawicznym mapowaniu znalezionego indeksu na folder towarowy SMB bez rekurencyjnego skanowania całego udziału dyskowego.",
+      "files": [
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "Endpoint GET /api/fs/products/search przyjmuje parametr q (min. 2 znaki, max 64 znaki) oraz limit (domyślnie 25, max 100)",
+        "Zapytanie SQL do Oracle jest w pełni sparametryzowane (OracleParameter), zabezpieczone przed atakami SQL Injection",
+        "Czas wykonania zapytania wyszukiwania towaru wynosi poniżej 50 ms (spadek z kilkunastu sekund do kilkunastu milisekund)",
+        "Wynik zwraca kod NTWR, nazwę towaru, nazwę producenta, kod indeksu oraz zmapowaną ścieżkę względną folderu towaru"
+      ]
+    },
+    {
+      "id": "BE-SEARCH-CACHE-1",
+      "priority": "Medium",
+      "status": "Ready for Implementation",
+      "title": "Buforowanie pamięciowe RAM dla wyników wyszukiwania towarów",
+      "description": "Wdrożenie bufora pamięci podręcznej IMemoryCache w FileSystemService dla wyników wyszukiwania towarów z przesuwnym czasem wygaśnięcia (Sliding Expiration: 5 min, Absolute: 30 min) i kluczem znormalizowanym po frazie zapytania, redukując obciążenie bazy Oracle.",
+      "files": [
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "Powtarzalne zapytania o towary zwracają wyniki natychmiast z pamięci RAM serwera w czasie < 2 ms",
+        "Wpisy cache posiadają ograniczenie rozmiaru i określony czas życia (TTL)",
+        "Pamięć podręczna jest czyszczona przy zdarzeniach aktualizacji lub wygaśnięciu"
       ]
     }
   ],
@@ -189,94 +236,94 @@
       "priority": "High",
       "status": "Completed",
       "title": "Sanityzacja HTML fail-closed przy użyciu DOMPurify",
-      "description": "Wymuszenie obsługi sanityzacji treści w trybie Fail-Closed za pomocą funkcji sanitizeOrFail rzucającej wyjątek w przypadku braku biblioteki DOMPurify przy podglądzie dokumentów DOCX, XLSX oraz opisów z Oracle.",
+      "description": "Wdrożenie lokalnej biblioteki DOMPurify 3.2.4 w PIM.Frontend/wwwroot/js/lib/purify.min.js oraz funkcji sanitizeOrFail w app.js. Wszystkie renderowane treści HTML (Word, Excel, opisy towarów Oracle) przechodzą ścisłą sanityzację.",
       "files": [
-        "PIM.Frontend/wwwroot/index.html",
-        "PIM.Frontend/wwwroot/js/app.js"
+        "PIM.Frontend/wwwroot/js/app.js",
+        "PIM.Frontend/wwwroot/js/lib/purify.min.js"
       ],
       "acceptance_criteria": [
-        "Brak jakichkolwiek fallbacków do niesanitized rawHtml",
-        "sanitizeOrFail rzuca Error jeśli DOMPurify jest niedostępny lub uszkodzony",
-        "Podgląd wyświetla bezpieczny komunikat 'Błąd podglądu' w razie wyjątku sanityzacji"
+        "Funkcja sanitizeOrFail rzuca błąd w przypadku braku lub awarii DOMPurify (brak niebezpiecznych fallbacków)",
+        "Podgląd plików Word (.docx) sanityzowany przez DOMPurify",
+        "Podgląd arkuszy Excel (.xlsx) sanityzowany przez DOMPurify",
+        "Opis towaru z bazy Oracle w prawym panelu sanityzowany przez DOMPurify"
       ]
     },
     {
       "id": "FE-2",
       "priority": "High",
       "status": "Completed",
-      "title": "Ekstrakcja skryptów inline z index.html do wwwroot/js/app.js",
-      "description": "Wydzielenie wszystkich bloków <script> z pliku index.html do dedykowanego zewnętrznego pliku statycznego wwwroot/js/app.js, pozostawiając w index.html jedynie bezpieczne odwołanie do skryptu.",
+      "title": "Ekstrakcja skryptów inline JavaScript z index.html do wwwroot/js/app.js",
+      "description": "Wydzielenie całego bloku skryptów JavaScript z pliku wwwroot/index.html do dedykowanego pliku wwwroot/js/app.js, umożliwiając całkowite wyeliminowanie flagi 'unsafe-inline' z dyrektywy script-src w CSP.",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Plik index.html nie zawiera żadnych bloków kodu JavaScript wewnątrz znaczników <script>",
-        "Wszystkie funkcje logiki aplikacji znajdują się w pliku wwwroot/js/app.js",
-        "Aplikacja ładuje się i funkcjonuje bezbłędnie w przeglądarce"
+        "Plik index.html nie zawiera żadnych bloków <script> z kodem inline",
+        "Wszystkie skrypty ładowane są wyłącznie z dedykowanych plików zewnętrznych z atrybutem src",
+        "Aplikacja zachowuje 100% dotychczasowej funkcjonalności"
       ]
     },
     {
       "id": "FE-3",
-      "priority": "Medium",
+      "priority": "High",
       "status": "Completed",
-      "title": "Zastąpienie zdarzeń inline onsubmit/onclick listenerami addEventListener",
-      "description": "Refaktoryzacja atrybutów inline zdarzeń w formularzach i przyciskach index.html na rzecz czystych listenerów addEventListener rejestrowanych w pliku app.js.",
+      "title": "Zastąpienie zdarzeń inline listenerami addEventListener",
+      "description": "Usunięcie wszystkich atrybutów zdarzeń inline (onsubmit, onclick, onchange) z pliku index.html oraz zastąpienie ich nowoczesnymi listenerami addEventListener w app.js.",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Usunięto wszystkie atrybuty onsubmit= i onclick= ze znaczników HTML",
-        "Formularz logowania i pasek wyszukiwania są obsługiwane przez addEventListener('submit', ...)",
-        "Przełącznik ról i przyciski akcji są podpięte przez addEventListener('click', ...)"
+        "Brak jakichkolwiek atrybutów inline on* w pliku index.html",
+        "Wszystkie przyciski, formularze i wiersze tabeli plików zarejestrowane przez addEventListener",
+        "Nawigacja klawiaturą (strzałki, Enter, Escape) w pełni sprawna"
       ]
     },
     {
       "id": "FE-4",
       "priority": "High",
       "status": "Completed",
-      "title": "Migracja uwierzytelniania na ciasteczka HTTP-Only i czyszczenie sessionStorage",
-      "description": "Zaprzestanie zapisu surowego tokenu JWT w sessionStorage przeglądarki; przechowywanie w sessionStorage wyłącznie danych prezentacyjnych użytkownika (username, role, nopr).",
+      "title": "Usunięcie tokenu JWT z pamięci przeglądarki (sessionStorage)",
+      "description": "Eliminacja przechowywania surowego tokenu JWT w sessionStorage oraz wyeliminowanie przesyłania nagłówka Authorization: Bearer w kodzie JavaScript. Przejście na model bezpiecznych ciasteczek HttpOnly.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "sessionStorage nie zawiera tokenu JWT ani kluczy autoryzacyjnych",
-        "Zapytania fetch wysyłają żądania bez ręcznego nagłówka Authorization: Bearer w JS (przeglądarka dołącza ciasteczko __Host-pim automatycznie)",
-        "Wylogowanie czyści dane użytkownika z pamięci przeglądarki"
+        "sessionStorage przechowuje wyłącznie podstawowe dane profilu (username, role, nopr), bez surowego tokenu JWT",
+        "authenticatedFetch korzysta z credentials: 'same-origin' i nie wstrzykuje ręcznie nagłówka Authorization",
+        "Wylogowanie czyści dane profilowe z sessionStorage"
       ]
     },
     {
       "id": "FE-5",
       "priority": "High",
       "status": "Completed",
-      "title": "Implementacja ochrony CSRF z nagłówkiem X-Requested-With: pim",
-      "description": "Dołączenie nagłówka X-Requested-With: pim do wszystkich żądań POST/mutujących w JS oraz weryfikacja obecności tego nagłówka w Gateway (PIM.Frontend/Program.cs).",
+      "title": "Ochrona przed atakami CSRF z nagłówkiem X-Requested-With",
+      "description": "Konfiguracja bramki Gateway w PIM.Frontend/Program.cs weryfikującej obecność nagłówka X-Requested-With: pim dla wszystkich zapytań mutujących stan (POST) oraz automatyczne dołączanie go w app.js.",
       "files": [
-        "PIM.Frontend/wwwroot/js/app.js",
-        "PIM.Frontend/Program.cs"
+        "PIM.Frontend/Program.cs",
+        "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Wszystkie zapytania POST (login, logout, upload, archive) w JS posiadają nagłówek X-Requested-With: pim",
-        "Gateway odrzuca żądania POST bez nagłówka X-Requested-With: pim ze statusem HTTP 403 Forbidden",
-        "Standardowe metody GET nie wymagają nagłówka CSRF"
+        "authenticatedFetch automatycznie dołącza nagłówek X-Requested-With: pim do każdego żądania POST",
+        "Gateway odrzuca zapytania mutujące bez nagłówka CSRF ze statusem HTTP 403 Forbidden"
       ]
     },
     {
       "id": "FE-6",
       "priority": "High",
       "status": "Completed",
-      "title": "Implementacja translacji ciasteczka na Bearer JWT i obsługa sesji w Gateway",
-      "description": "Przeprojektowanie bramki PIM.Frontend do przechwytywania odpowiedzi logowania, ustawiania ciasteczka __Host-pim (HttpOnly, Secure, SameSite=Strict), translacji ciasteczka na nagłówek Authorization: Bearer przy przekazywaniu do Backend oraz czyszczenia ciasteczka przy /logout.",
+      "title": "Obsługa ciasteczka __Host-pim i translacja tożsamości na poziomie Gateway",
+      "description": "Implementacja w PIM.Frontend/Program.cs przechwytywania odpowiedzi logowania, zapisu tokenu w ciasteczku __Host-pim (HttpOnly, Secure, SameSite=Strict) oraz translacji ciasteczka na nagłówek Authorization: Bearer przy zapytaniach do backendu.",
       "files": [
         "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Po pomyślnym /api/fs/login brama usuwa pole 'token' z ciała odpowiedzi JSON i dodaje nagłówek Set-Cookie: __Host-pim",
-        "Dla chronionych endpointów /api/fs/* brama odczytuje ciasteczko __Host-pim i wstrzykuje nagłówek Authorization: Bearer do żądania backendowego",
-        "Endpoint /api/fs/logout czyści ciasteczko sesyjne z przeglądarki",
-        "Brak ciasteczka i brak nagłówka Authorization skutkuje natychmiastowym statusem HTTP 401 z bramy"
+        "Pomyślne logowanie ustawia ciasteczko __Host-pim z flagami HttpOnly, Secure, SameSite=Strict, Path=/, Max-Age=3600",
+        "Surowy token jest usuwany z odpowiedzi JSON wysyłanej do przeglądarki",
+        "Gateway odczytuje ciasteczko i przekazuje token w nagłówku Authorization do Backend API",
+        "Wylogowanie oraz błąd 401 unieważnia i usuwa ciasteczko sesyjne"
       ]
     },
     {
@@ -284,37 +331,38 @@
       "priority": "High",
       "status": "Completed",
       "title": "Zaostrzenie nagłówka Content-Security-Policy (CSP)",
-      "description": "Usunięcie flagi 'unsafe-inline' z dyrektywy script-src w middleware nagłówków bezpieczeństwa w PIM.Frontend/Program.cs po wydzieleniu skryptów do app.js.",
+      "description": "Konfiguracja restrykcyjnego nagłówka CSP w PIM.Frontend/Program.cs eliminującego 'unsafe-inline' dla skryptów, wymuszającego HTTPS i dodającego nagłówki ochrony ramek i MIME.",
       "files": [
         "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Nagłówek Content-Security-Policy zawiera dyrektywę script-src 'self' (brak 'unsafe-inline')",
-        "Wszystkie funkcjonalności interfejsu działają poprawnie bez naruszeń zasad CSP w konsoli deweloperskiej",
-        "Nagłówki X-Frame-Options, X-Content-Type-Options i Strict-Transport-Security są obecne"
+        "Dyrektywa script-src nie zawiera flagi 'unsafe-inline' i dopuszcza wyłącznie 'self'",
+        "Obecne nagłówki: X-Frame-Options: SAMEORIGIN, X-Content-Type-Options: nosniff, Strict-Transport-Security",
+        "Brak błędów naruszenia CSP w konsoli deweloperskiej"
       ]
     },
     {
       "id": "FE-8",
       "priority": "High",
       "status": "Completed",
-      "title": "Konfiguracja IIS web.config dla PIM.Frontend",
-      "description": "Utworzenie pliku web.config dla PIM.Frontend z modułem AspNetCore in-process, blokadą niedozwolonych metod HTTP, ukryciem plików .pdb/.map/folderu logs oraz usunięciem nagłówka X-Powered-By.",
+      "title": "Utwardzenie IIS web.config dla PIM.Frontend",
+      "description": "Utworzenie produkcyjnego pliku web.config dla PIM.Frontend z hostingModel='inprocess', ograniczeniem metod HTTP (tylko GET, HEAD, POST) oraz ukryciem nagłówków serwera.",
       "files": [
-        "PIM.Frontend/web.config"
+        "PIM.Frontend/web.config",
+        "PIM.Frontend/PIM.Frontend.csproj"
       ],
       "acceptance_criteria": [
-        "Plik PIM.Frontend/web.config istnieje i zawiera konfigurację aspNetCore hostingModel='inprocess'",
-        "requestFiltering blokuje czasowniki inne niż GET, HEAD, POST oraz ukrywa pliki wrażliwe",
-        "customHeaders usuwa nagłówek X-Powered-By, a requestFiltering usuwa Server"
+        "PIM.Frontend/web.config zawiera konfigurację hostingModel='inprocess'",
+        "requestFiltering blokuje metody PUT, DELETE i pliki symboli (.pdb, .map)",
+        "customHeaders usuwa nagłówek X-Powered-By"
       ]
     },
     {
       "id": "FE-PDF-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Naprawa błędu podglądu PDF w CSP oraz bezpieczna obsługa Bloba w iframe (Q-02)",
-      "description": "Rozbudowa nagłówka CSP w PIM.Frontend/Program.cs o dyrektywy 'frame-src 'self' blob:;' oraz 'worker-src 'self' blob:;'. W PIM.Frontend/wwwroot/js/app.js dodanie asercji res.ok, pobieranie surowego bufora przez res.arrayBuffer(), jawne tworzenie new Blob([buffer], { type: 'application/pdf' }) oraz resetowanie iframe.src = 'about:blank' i zwalnianie URL.revokeObjectURL w hideAllPreviews.",
+      "title": "Naprawa błędu podglądu PDF w CSP i obsługa Bloba w iframe (Q-02)",
+      "description": "Dodanie dyrektyw frame-src 'self' blob: oraz worker-src 'self' blob: w nagłówku CSP w PIM.Frontend/Program.cs oraz refaktoryzacja renderFilePreview w app.js z pobieraniem bufora binarnego arrayBuffer, jawnym typem MIME application/pdf i zwalnianiem pamięci Blob URL.",
       "files": [
         "PIM.Frontend/Program.cs",
         "PIM.Frontend/wwwroot/js/app.js"
@@ -369,6 +417,56 @@
         "Testy automatyczne FrontendTests weryfikują obecność 'frame-src' oraz 'blob:' w nagłówku Content-Security-Policy",
         "Testy automatyczne weryfikują, że renderFilePreview dla pdf sprawdza res.ok oraz tworzy Blob z typem 'application/pdf'",
         "Wszystkie testy w FrontendTests kończą się wynikiem PASS (0 failed)"
+      ]
+    },
+    {
+      "id": "FE-ROLE-1",
+      "priority": "High",
+      "status": "Ready for Implementation",
+      "title": "Wyłączenie możliwości przełączania się pomiędzy rolami w UI (zamiana na statyczny badge)",
+      "description": "Wymiana interaktywnego przycisku <button id='btn-role-toggle'> na statyczny element informacyjny <div id='user-role-badge'> w PIM.Frontend/wwwroot/index.html. Usunięcie listenera zdarzenia 'click' dla btnRoleToggle w PIM.Frontend/wwwroot/js/app.js. Usunięcie zmiennej currentUserRole i oparcie całej logiki uprawnień na stałym, niezmiennym currentUser.role.",
+      "files": [
+        "PIM.Frontend/wwwroot/index.html",
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "W index.html przycisk btn-role-toggle zostaje zastąpiony statycznym elementem user-role-badge",
+        "Element nie posiada stylów interaktywnych (hover, pointer) sugerujących możliwość kliknięcia",
+        "W app.js usunięto listener btnRoleToggle.addEventListener('click', ...)",
+        "Logika widoczności przycisków (upload, archive) oraz filtrowania plików opiera się wyłącznie na currentUser.role",
+        "Funkcja applyUserRole formatuje jedynie wygląd i treść statycznego badge'a roli"
+      ]
+    },
+    {
+      "id": "FE-ROLE-TEST-1",
+      "priority": "Medium",
+      "status": "Ready for Implementation",
+      "title": "Aktualizacja testów automatycznych FrontendTests dla wyłączenia przełącznika ról",
+      "description": "Modyfikacja metody TestFE3_EventListenerRegistration w tests/FrontendTests/Program.cs: zastąpienie asercji weryfikującej listener kliknięcia btnRoleToggle asercją potwierdzającą brak obsługi kliknięcia przełącznika ról oraz obecność statycznego badge'a roli.",
+      "files": [
+        "tests/FrontendTests/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Test FE-3 nie wymaga istnienia listenera przełączania ról btnRoleToggle.addEventListener('click')",
+        "Testy automatyczne weryfikują brak możliwości przełączania ról z poziomu klienta oraz obecność statycznego badge'a roli",
+        "Wszystkie testy w FrontendTests kończą się wynikiem PASS (0 failed)"
+      ]
+    },
+    {
+      "id": "FE-SEARCH-OPT-1",
+      "priority": "High",
+      "status": "Ready for Implementation",
+      "title": "Optymalizacja interfejsu wyszukiwania towarów (Debounce 300ms i Szybkie Wyszukiwanie)",
+      "description": "Rozbudowa modułu wyszukiwania w PIM.Frontend/wwwroot/js/app.js o funkcję debouncing (300 ms) na polu wprowadzania frazy filterInput. Integracja z nowym endpointem szybkiego wyszukiwania /api/fs/products/search oraz dodanie natychmiastowej nawigacji do folderu po kliknięciu znalezionego towaru.",
+      "files": [
+        "PIM.Frontend/wwwroot/js/app.js",
+        "PIM.Frontend/wwwroot/index.html"
+      ],
+      "acceptance_criteria": [
+        "Wpisywanie frazy w polu wyszukiwania nie generuje kaskady zapytań HTTP (wprowadzono debounce 300 ms)",
+        "Dla fraz o długości >= 2 znaków wysyłane jest zapytanie do szybkiego endpointu /api/fs/products/search",
+        "Wybranie towaru z listy wyników natychmiast otwiera docelowy katalog towaru ze wszystkimi dokumentami",
+        "Wyszukiwanie z poziomu katalogu głównego nie powoduje zawieszenia interfejsu"
       ]
     }
   ]

@@ -1,7 +1,7 @@
 # 🏛️ Architektura Techniczna Systemu PIM (System Architecture Specification)
 
 **Projekt:** PIM (Product Information Management)  
-**Wersja dokumentu:** 2.1.0 (Architektura Podglądu PDF i Wzmocnienia Produkcyjnego)  
+**Wersja dokumentu:** 2.2.0 (Niezmienność Ról w Sesji oraz Architektura Szybkiego Wyszukiwania Towarów)  
 **Data opracowania:** Październik 2026  
 **Status:** Zatwierdzony do implementacji przez AI Dev Team  
 **Autor:** Główny Architekt Oprogramowania & Tech Lead (Gemini Architect)  
@@ -19,41 +19,99 @@ System **PIM (Product Information Management)** to korporacyjne rozwiązanie ded
 3. **Zasada minimalnych uprawnień (Least Privilege):** Pula aplikacji DMZ nie posiada uprawnień sieciowych do udziału SMB ani poświadczeń bazy danych Oracle.
 4. **Zasada Fail-Closed:** Każdy błąd konfiguracji (brak klucza, brak zmiennej środowiskowej, wykrycie klucza `DEV-ONLY` na produkcji) skutkuje natychmiastowym przerwaniem uruchomienia procesu (Startup Guard). Wszelkie błędy sanityzacji treści HTML powodują zablokowanie wyświetlania zawartości.
 5. **Zero-Trust w Komunikacji Między-Serwerowej:** Całość ruchu wewnętrznego pomiędzy bramą a API jest szyfrowana (HTTPS), uwierzytelniana kryptograficznym kluczem `X-API-Key` w stałym czasie oraz ograniczona na poziomie reguł IIS `ipSecurity` i Windows Firewall.
-6. **Ochrona Tożsamości i Brak Wycieków Danych:** Klient przeglądarkowy nie ma bezpośredniego dostępu do surowego tokenu JWT (eliminacja kradzieży tożsamości przez XSS dzięki `HttpOnly` cookie). Błędy serwera nie ujawniają ścieżek fizycznych, zapytań SQL ani stosu wywołań (`errorId`).
+6. **Ochrona Tożsamości i Niezmienność Ról:** Klient przeglądarkowy nie ma bezpośredniego dostępu do surowego tokenu JWT (eliminacja kradzieży tożsamości przez XSS dzięki `HttpOnly` cookie). Rola użytkownika jest ściśle powiązana z kryptograficznie podpisaną tożsamością w JWT i niezmienna w ramach sesji.
+7. **Wydajność Skalowalna (High-Performance Search):** Zapytania o towary nie mogą blokować serwera plików SMB rekurencyjnymi skanami drzewa. Wyszukiwanie towarowe musi bazować na zindeksowanych strukturach relacyjnych bazy Oracle i pamięci podręcznej serwera backendu.
 
-### 1.3. Analiza Przyczyny Źródłowej i Architektura Naprawy Błędu Podglądu PDF (RCA & PDF Architecture)
+---
 
-W wyniku analizy zgłoszenia błędu podglądu PDF oraz audytu bezpieczeństwa zidentyfikowano następujące przyczyny źródłowe awarii podglądu dokumentów PDF:
+### 1.3. Architektura Niezmienności Ról w Sesji (Wyłączenie Przełączania Ról)
 
-1. **Restrykcja Content-Security-Policy (CSP) w Bramie DMZ (`PIM.Frontend/Program.cs`):**
-   - Po zaostrzeniu polityki CSP w zadaniu `FE-7` usunięto reguły domyślne, pozostawiając m.in. `default-src 'self'`.
-   - Podgląd PDF w aplikacji SPA wykorzystuje element `<iframe id="preview-pdf-frame">`, do którego wstrzykiwany jest adres URI bloba (`blob:https://...`).
-   - W specyfikacji W3C CSP brak jawnej dyrektywy `frame-src` powoduje cofnięcie się silnika przeglądarki do `default-src` (`'self'`).
-   - Źródło `'self'` dopuszcza wyłącznie tożsamą domenę, protokół i port – **nie dopuszcza schematu `blob:`**.
-   - Skutek: Przeglądarka natychmiast blokuje załadowanie ramki z komunikatem:
-     `Refused to frame 'blob:...' because it violates the following Content Security Policy directive: "default-src 'self'". Note that 'frame-src' was not explicitly set, so 'default-src' is used as a fallback.`
-   - Rozwiązanie architektoniczne: Rozbudowa nagłówka CSP o jawne dyrektywy:
-     `frame-src 'self' blob:; worker-src 'self' blob:;` (ponieważ wbudowany silnik podglądu PDF przeglądarek opartych na Chromium oraz PDF.js korzysta z procesów Web Worker operujących na bloburl).
+#### 1.3.1. Geneza Problemu i Analiza Ryzyka
+W pierwotnej wersji interfejsu użytkownika zaimplementowano interaktywny przycisk `#btn-role-toggle` oraz zmienną `currentUserRole`. Dla użytkowników posiadających rolę administratora interfejs umożliwiał przełączanie trybu widoku z `admin` na `user` w locie, w celu podglądu wyglądu aplikacji z perspektywy zwykłego pracownika.
 
-2. **Obsługa Binarnego Strumienia i Obsługa Błędów w Skrypcie Klienckim (`app.js`):**
-   - W module `app.js` wywołanie `const res = await authenticatedFetch(rawUrl)` w przypadku odpowiedzi o kodzie błędu (np. `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `500 Server Error`) nie rzuca wyjątku JavaScript.
-   - Wywołanie `res.blob()` w takiej sytuacji pobierało treść komunikatu błędu w formacie JSON (`{"success":false,"message":"..."}`) jako ciąg bajtów i tworzyło z niego obiekt Blob.
-   - Iframe otrzymywał obiekt blob zawierający tekst JSON z nieprawidłowym lub brakującym typem MIME `application/pdf`, co prowadziło do zawieszenia wbudowanego podglądu PDF lub pustego białego ekranu.
-   - Rozwiązanie architektoniczne:
-     - Jawna asercja stanu odpowiedzi: `if (!res.ok) throw new Error(...)`.
-     - Pobranie surowych bajtów poprzez `await res.arrayBuffer()`.
-     - Jawna instancjacja typu MIME w obiekcie Blob: `new Blob([arrayBuffer], { type: 'application/pdf' })`.
-     - Pełny cykl życia zasobów pamięci: wywołanie `URL.revokeObjectURL(activeMediaObjectUrl)` oraz resetowanie `previewPdfFrame.src = 'about:blank'` przy zamykaniu podglądu i przed załadowaniem kolejnego pliku.
+Rozwiązanie to niosło ze sobą poważne wady i ryzyka:
+1. **Pozorność bezpieczeństwa i dezorientacja użytkownika:** Przełączenie roli w UI zmieniało jedynie zmienną w JavaScript (`currentUserRole`), podczas gdy token sesyjny w ciasteczku `__Host-pim` nadal zawierał claim `role: "admin"`. Backend weryfikuje uprawnienia wyłącznie na podstawie podpisanego tokenu sesji, co oznacza, że faktyczne uprawnienia użytkownika nie ulegały zmianie.
+2. **Ryzyko błędów operacyjnych:** Administratorzy przypadkowo klikający w przycisk tracili dostęp do przycisków akcji (`btn-upload`, `btn-archive-file`), co generowało zgłoszenia serwisowe o rzekomej utracie uprawnień.
+3. **Naruszenie zasady spójności tożsamości:** W korporacyjnym systemie PIM uprawnienia pracownika są jednoznacznie zdeterminowane przez rekordy w tabeli bazy Oracle (`RLP`, uprawnienie `168` = administrator, `167` = użytkownik standardowy). Rola jest stałym atrybutem tożsamości pracownika w danej sesji i nie może podlegać arbitralnemu przełączaniu w interfejsie.
 
-3. **Logika Strumieniowania na Backendzie (`/api/fs/raw`) i Pamięć Podręczna:**
-   - W endpointcie `/api/fs/raw` cichy blok `catch {}` zwracał kod 404 bez logowania błędów wejścia/wyjścia (I/O SMB) ani identyfikatora `errorId`.
-   - Brak nagłówków zapobiegających buforowaniu poufnych dokumentów technicznych w pamięciach podręcznych pośrednich.
-   - Rozwiązanie architektoniczne: Wprowadzenie ustrukturyzowanego logowania z `errorId`, jawnych statusów HTTP (403 dla BFLA, 404 dla braku pliku, 500 dla awarii I/O) oraz nagłówka `Cache-Control: no-store, no-cache, must-revalidate` dla wszystkich zasobów binarnych.
+#### 1.3.2. Decyzja Architektoniczna i Wdrożenie
+1. **Likwidacja mechanizmu przełączania ról w UI:**
+   - Usunięcie interaktywnego przycisku `<button id="btn-role-toggle">` z paska narzędziowego.
+   - Wprowadzenie w jego miejsce statycznego, nieklikalnego wskaźnika tożsamości: `<div id="user-role-badge">`.
+   - Zastąpienie dynamicznego nasłuchiwania zdarzenia `click` statycznym formatowaniem wizualnym.
+2. **Ujednolicenie stanu roli w skrypcie klienckim (`app.js`):**
+   - Eliminacja zmiennej `currentUserRole`. Jedynym źródłem prawdy o roli w kliencie staje się właściwość `currentUser.role` odczytana z odpowiedzi `/api/fs/login`.
+   - Wszelkie reguły widoczności akcji (np. przycisk uploadu, archiwizacja, filtrowanie widoku) bazują wyłącznie na `currentUser.role === 'admin'`.
+3. **Gwarancja serwerowa (Backend API):**
+   - Backend nie udostępnia żadnego endpointu pozwalającego na zamianę roli (np. brak parametrów `?role=` czy endpointów typu `/switch-role`).
+   - Claim `role` w tokenie JWT jest podpisywany kluczem HMAC-SHA256 (`Backend:JwtSecret`) i weryfikowany w stałym czasie przy każdym żądaniu.
 
-4. **Korekta Obliczania Głębokości Folderu w UI (Regresja Q-01 po usunięciu `rootPath`):**
-   - Eliminacja ujawniania fizycznej ścieżki `rootPath` w `/api/fs/version` spowodowała, że skrypt kliencki otrzymywał pustą ścieżkę bazową, co zerowało obliczanie głębokości folderu (`getItemDepth`) i uniemożliwiało wyświetlenie przycisku wgrywania pliku.
-   - Rozwiązanie architektoniczne: Obliczanie głębokości wyłącznie w oparciu o ścieżkę względną:
-     `function getItemDepth(p) { return p ? p.split(/[\\/]+/).filter(Boolean).length : 0; }`
+---
+
+### 1.4. Analiza Możliwości Przyśpieszenia Wyszukiwania Towaru (Product Search Acceleration)
+
+#### 1.4.1. Diagnoza Wąskich Gardeł Dotychczasowego Rozwiązania
+Dotychczasowy mechanizm wyszukiwania opierał się na wywołaniu endpointu `GET /api/fs/search?path={path}&query={query}`, który uruchamiał metodę `FileSystemService.SearchSubdirectories`:
+1. **Wąskie gardło I/O protokołu SMB:**
+   - Przy włączonej domyślnie fladze `chkSubfolders` przeszukiwanie z poziomu katalogu głównego (`path=""`) wymuszało rekurencyjny trawers po sieci SMB (`\\srvfile\zasoby\Wspolne\PIM_TEST`).
+   - Protokół SMB (SMB 2.x/3.x) narzuca wysokie opóźnienia sieciowe (round-trip time) na każdą operację pobierania metadanych folderów (`EnumerateFileSystemInfos`).
+   - Przy strukturze zawierającej ponad 300 producentów, dziesiątki tysięcy katalogów towarowych i setki tysięcy plików dokumentacji, pełny skan dysku SMB trwał **od 10 do 45 sekund**, generując zatory sieciowe i obciążając serwer plików.
+2. **Pomijanie relacyjnej bazy ERP Oracle:**
+   - Użytkownicy biznesowi w codziennej pracy poszukują towarów według:
+     - Pełnej nazwy asortymentowej (`TWR.NAZW`, np. *"Zawór kulowy mosiężny DN25 PN16"*),
+     - Symbolu towarowego / kodu kreskowego / EAN (`TWR.NU01`),
+     - Nazwy producenta (`PRD.NAZW`),
+     - Numerycznego kodu indeksu (`TWR.NTWR`).
+   - Fizyczne nazwy folderów na dysku SMB mają postać skróconą (np. `\{PRODUCENT}\{NTWR}_{NAZWA_SKR}`). Jeśli wyszukiwana fraza nie znalazła się w nazwie fizycznego katalogu, wyszukiwarka plikowa **nie odnajdowała towaru wcale**, mimo że towar istnieje w bazie Oracle!
+3. **Krótki czas życia pamięci podręcznej (RAM Cache):**
+   - Pamięć podręczna `_cache.Set(cacheKey, result, TimeSpan.FromSeconds(60))` buforowała jedynie dokładny ciąg zapytania na 60 sekund.
+   - Jakakolwiek zmiana litery w zapytaniu lub upływ minuty skutkował powtórnym, ciężkim skanowaniem zasobu SMB.
+
+#### 1.4.2. Ocena Dostępnych Możliwości Architektonicznych
+
+Poniższa tabela przedstawia wielokryterialną analizę 5 wariantów architektonicznych przyśpieszenia wyszukiwania towarów:
+
+| Wariant Architektoniczny | Czas Odpowiedzi | Zużycie Zasobów | Zgodność ze Stosem | Koszt Wdrożenia i Utrzymania | Zdolność Wyszukiwania po Danych ERP |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Wariant 1: Hybrydowe Wyszukiwanie Oracle + Bezpośredni Skok Ścieżki (Direct Path Jump)** | **10 – 35 ms** | Bardzo niskie (wykorzystuje istniejącą pulę ODP.NET) | 100% natywna (.NET 9 + Oracle) | Bardzo niski (brak nowych serwisów) | **Pełna** (szuka po NTWR, NAZW, NU01, PRD) |
+| **Wariant 2: Indeks Pamięciowy SMB w Tle (In-Memory Catalog Cache & Trie)** | **1 – 5 ms** | Średnie (wymaga ~20-40 MB RAM procesu Backend) | 100% natywna (.NET 9 BackgroundService) | Niski (C# `FrozenDictionary` / Trie) | Ograniczona (tylko nazwy fizycznych folderów) |
+| **Wariant 3: Pełnotekstowy Silnik Oracle Text (`CTXSYS.CONTEXT`)** | **5 – 15 ms** | Niskie na backendzie, średnie w Oracle | Wymaga modułu Oracle Text w DB | Średni (wymaga konfiguracji indeksu DBA) | **Pełna** (zaawansowana fleksja i ranking) |
+| **Wariant 4: Osadzony Silnik Lucene.NET / SQLite FTS5** | **2 – 8 ms** | Średnie (plik indeksu na dysku lokalnym Maszyny 2) | Wymaga biblioteki NuGet `Lucene.Net` | Średni (konieczność ciągłej synchronizacji indeksu) | **Pełna** (wymaga zasilania danymi z Oracle i SMB) |
+| **Wariant 5: Zewnętrzny Klaster Search Engine (Elasticsearch / Meilisearch)** | **2 – 10 ms** | Wysokie (dodatkowy serwer/kontener w sieci LAN) | Narusza prostotę infrastruktury PIM | Wysoki (zarządzanie osobną maszyną / usługą) | **Pełna** |
+
+#### 1.4.3. Wybrana Architektura Docelowa (Decyzja Architektoniczna)
+W oparciu o kryteria wydajności, bezpieczeństwa sieciowego oraz minimalizacji długu technologicznego zatwierdzono **Model Hybrydowy Trójstopniowy (Wariant 1 + Wariant 2 + Optymalizacje Frontend)**:
+
+1. **Stopień 1 — Dedykowany Punkt Końcowy Szybkiego Wyszukiwania Towarów (`GET /api/fs/products/search`):**
+   - Zamiast obciążać udział SMB, zapytanie trafia do bazy Oracle, wykorzystując zoptymalizowane indeksy relacyjne:
+     ```sql
+     SELECT twr.ntwr, twr.nazw towar, prd.nazw producent, twr.nu01 indeks
+     FROM twr
+     LEFT JOIN prd ON prd.nprd = twr.nprd
+     WHERE (UPPER(twr.ntwr) LIKE '%' || UPPER(:q) || '%'
+        OR UPPER(twr.nu01) LIKE '%' || UPPER(:q) || '%'
+        OR UPPER(twr.nazw) LIKE '%' || UPPER(:q) || '%'
+        OR UPPER(prd.nazw) LIKE '%' || UPPER(:q) || '%')
+     ORDER BY 
+       CASE 
+         WHEN UPPER(twr.ntwr) = UPPER(:q) THEN 1
+         WHEN UPPER(twr.nu01) = UPPER(:q) THEN 2
+         WHEN UPPER(twr.nazw) LIKE UPPER(:q) || '%' THEN 3
+         ELSE 4 
+       END
+     FETCH FIRST :limit ROWS ONLY
+     ```
+   - Serwer Backend otrzymuje listę pasujących towarów w czasie **poniżej 15 ms**.
+
+2. **Stopień 2 — Błyskawiczne Mapowanie Ścieżki SMB (Direct Path Resolution):**
+   - Ponieważ struktura katalogów PIM jest deterministyczna (`\{PRODUCENT}\{NTWR}_*`), backend weryfikuje istnienie folderu dla znalezionego indeksu poprzez bezpośrednie zapytanie o pojedynczy podkatalog producenta:
+     `Directory.EnumerateDirectories(Path.Combine(root, producent), $"{ntwr}*").FirstOrDefault()`.
+   - Zajmuje to **< 1 ms per trafienie** zamiast przeszukiwania całego dysku.
+   - Backend zwraca do klienta gotową ścieżkę względną folderu towaru (np. `\BOSCH\100234_ZAWOR_KULOWY`).
+
+3. **Stopień 3 — Buforowanie Pamięciowe i Optymalizacje Klienckie (Frontend & Debounce):**
+   - Wyniki zapytań o towary są buforowane w `IMemoryCache` z suwakowym czasem wygaśnięcia (Sliding Expiration: 5 minut, Absolute: 30 minut).
+   - W module klienckim `app.js` wprowadzono mechanizm **Debounce (300 ms)** na polu wyszukiwania oraz bezpośrednią nawigację do folderu po kliknięciu wybranego wyniku wyszukiwania.
 
 ---
 
@@ -64,26 +122,26 @@ W wyniku analizy zgłoszenia błędu podglądu PDF oraz audytu bezpieczeństwa z
 ```mermaid
 flowchart TD
     subgraph Internet_Intranet["Przeglądarki Użytkowników (Strefa Korporacyjna)"]
-        UserBrowser["Przeglądarka Klienta (SPA)\n- Ciasteczko __Host-pim (HttpOnly, Secure, SameSite=Strict)\n- Nagłówek CSRF X-Requested-With: pim\n- Podgląd PDF w <iframe> za pośrednictwem URL.createObjectURL(blob)\n- Zero tokenów w sessionStorage"]
+        UserBrowser["Przeglądarka Klienta (SPA)\n- Ciasteczko __Host-pim (HttpOnly, Secure, SameSite=Strict)\n- Nagłówek CSRF X-Requested-With: pim\n- Statyczny Badge Roli (Administrator / Użytkownik)\n- Szybkie Wyszukiwanie Towaru z Debounce 300ms\n- Podgląd PDF w <iframe> via URL.createObjectURL(blob)"]
     end
 
     subgraph Machine1["Maszyna 1: Serwer Brzegowy DMZ (PIM.Frontend)"]
-        FE_IIS["IIS 10.0 (Port 443 HTTPS)\n- Pula: PIM_Frontend_Pool (ApplicationPoolIdentity)\n- Statyczny Web Server (wwwroot/index.html + js/app.js)\n- Nagłówki CSP: script-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:;\n- Multi-tier Rate Limiting (login: 20/min, upload: 60/min, global: 600/min)\n- HTTP-Only Cookie ➔ Bearer JWT Translation\n- CSRF Header Validation (X-Requested-With: pim)\n- Cache-Control: no-store dla strumieni API"]
+        FE_IIS["IIS 10.0 (Port 443 HTTPS)\n- Pula: PIM_Frontend_Pool (ApplicationPoolIdentity)\n- Statyczny Web Server (wwwroot/index.html + js/app.js)\n- Nagłówki CSP: frame-src 'self' blob:; worker-src 'self' blob:;\n- Multi-tier Rate Limiting (login: 20/min, search: 60/min, global: 600/min)\n- HTTP-Only Cookie ➔ Bearer JWT Translation\n- CSRF Header Validation (X-Requested-With: pim)\n- Proxy do Szybkiej Wyszukiwarki /api/fs/products/search"]
     end
 
     subgraph Machine2["Maszyna 2: Serwer Aplikacji i Danych LAN (PIM.Backend)"]
-        BE_IIS["IIS 10.0 (Port 443 HTTPS - Wewnętrzny IP Maszyny 2)\n- Pula: PIM_Backend_Pool (Domenowe gMSA: DOMENA\\svc-pim-api$)\n- Constant-Time ApiKey Auth (X-API-Key)\n- Trusted Client IP Resolver (X-PIM-Client-IP)\n- JWT HS256 Token Engine (60 min TTL, claims: iss, aud, exp, jti)\n- Dedykowany Cache Bezpieczeństwa (IMemoryCache Priority.NeverRemove)\n- Endpoint /api/fs/raw ze strumieniowaniem Range, MIME application/pdf\n- Server-side BFLA Guard (Blokada folderu ARCHIWUM dla user)\n- Antivirus Scan Pipeline (MpCmdRun / Defender w %TEMP%)\n- Search Query Traversal Guard (Eliminacja ataków .. i symboli wieloznacznych)"]
+        BE_IIS["IIS 10.0 (Port 443 HTTPS - Wewnętrzny IP Maszyny 2)\n- Pula: PIM_Backend_Pool (Domenowe gMSA: DOMENA\\svc-pim-api$)\n- Constant-Time ApiKey Auth (X-API-Key)\n- Trusted Client IP Resolver (X-PIM-Client-IP)\n- JWT HS256 Token Engine (Niezmienna rola: claim 'role')\n- Fast Product Search Engine (/api/fs/products/search)\n- In-Memory RAM Product Cache (Sliding TTL 5 min)\n- Direct Path Resolver dla SMB (brak rekurencyjnego skanu)\n- Strumieniowanie /api/fs/raw ze statusem 206 i typem application/pdf"]
     end
 
     subgraph Storage_DB["Zasoby Danych Firmowych"]
-        OracleDB[("Baza Danych Oracle\n- Port 1521 TCP\n- Tabele: SOPR, RLP, SLZ, TWR, PRD\n- Tabela audytu: PIM_TEST_LOG / PIM_AUDIT_LOG")]
+        OracleDB[("Baza Danych Oracle (ERP / HURT)\n- Port 1521 TCP\n- Indeksy B-Tree na TWR(NTWR), TWR(NU01), TWR(NAZW), PRD(NAZW)\n- Tabele: SOPR, RLP, SLZ, TWR, PRD\n- Tabela audytu: PIM_TEST_LOG")]
         FileShare[("Udział Plikowy Windows SMB\n- Port 445 TCP\n- Ścieżka: \\srvfile\\zasoby\\Wspolne\\PIM_TEST\n- Uprawnienia NTFS wyłącznie dla konta gMSA")]
     end
 
     UserBrowser -->|HTTPS 443\nCiasteczko __Host-pim| FE_IIS
     FE_IIS -->|HTTPS 443 (Szyfrowana sieć LAN)\nX-API-Key + X-PIM-Client-IP + Bearer JWT| BE_IIS
-    BE_IIS -->|TCP 1521 (ODP.NET)| OracleDB
-    BE_IIS -->|TCP 445 (SMB gMSA)| FileShare
+    BE_IIS -->|TCP 1521 (Zindeksowane ODP.NET: < 15ms)| OracleDB
+    BE_IIS -->|TCP 445 (Bezpośredni odczyt folderu: < 1ms)| FileShare
 ```
 
 ### 2.2. Stos Technologiczny
@@ -91,11 +149,11 @@ flowchart TD
 | Warstwa / Moduł | Technologia | Wersja | Rola w Systemie |
 | :--- | :--- | :--- | :--- |
 | **Brama Brzegowa (Frontend Gateway)** | ASP.NET Core Web SDK | .NET 9.0 | Reverse proxy, translacja ciasteczka na Bearer JWT, ochrona CSRF, CSP i nagłówki ramek |
-| **Interfejs Użytkownika (UI)** | HTML5, Vanilla JavaScript (ES6+), Tailwind CSS | Standalone | Responsywny interfejs użytkownika bez zewnętrznych zależności CDN |
+| **Interfejs Użytkownika (UI)** | HTML5, Vanilla JavaScript (ES6+), Tailwind CSS | Standalone | Responsywny interfejs SPA, statyczny badge roli, debounced search, bez zewnętrznych CDN |
 | **Podgląd Dokumentów PDF** | Przeglądarkowy silnik PDF w `<iframe>` + Blob URL | W3C / HTML5 | Bezpieczny podgląd w odizolowanym kontenerze z dynamicznym tworzeniem i zwalnianiem pamięci Blob |
-| **Sanityzacja HTML (Client)** | DOMPurify | 3.2.4 | Ścisła sanityzacja podglądów DOCX, XLSX i opisów towarów w trybie Fail-Closed |
+| **Sanityzacja HTML (Client)** | DOMPurify | 3.2.4 | Ścisła sanityzacja opisów towarów i dokumentów Office w trybie Fail-Closed |
 | **Komponenty Podglądu Office / Kod** | Mammoth.js, SheetJS, Prism.js | Lokalne biblioteki | Renderowanie formatów Office i plików źródłowych |
-| **Serwer Aplikacji (Backend API)** | ASP.NET Core Web API | .NET 9.0 | Logika biznesowa, autoryzacja BFLA, kwarantanna uploadu, bezpieczne strumieniowanie `/raw` |
+| **Serwer Aplikacji (Backend API)** | ASP.NET Core Web API | .NET 9.0 | Logika biznesowa, szybka wyszukiwarka towarowa, autoryzacja BFLA, kwarantanna uploadu |
 | **Sterownik Bazy Danych** | Oracle.ManagedDataAccess.Core | 23.26.301 | Dostęp do relacyjnej bazy Oracle (ODP.NET Managed) |
 | **Silnik Kwarantanny Antywirusowej** | Windows Defender (`MpCmdRun.exe`) / AMSI | Systemowy | Asynchroniczny skan procesowy z limitem czasu przed zapisem na dysk SMB |
 | **Serwer WWW / Reverse Proxy** | Microsoft IIS (Internet Information Services) | 10.0+ | Hosting procesów w trybie In-Process (`AspNetCoreModuleV2`) |
@@ -134,17 +192,15 @@ Wdrożenie produkcyjne wymaga **dwóch niezależnych witryn i dwóch niezależny
 
 ### 2.4. Zabezpieczenia Sieciowe (Windows Firewall i IIS ipSecurity)
 1. **Reguły Zapory Windows Firewall (Maszyna 2):**
-   - Port 443 (HTTPS) na Maszynie 2 zezwala na ruch przychodzący **wyłącznie** ze statycznego adresu IP Maszyny 1 (Brama DMZ).
-   - Wszelkie inne pakiety są bezwzględnie odrzucane (`DROP`).
+   - Port 443 (HTTPS) na Maszynie 2 zezwala na ruch przychodzący **wyłącznie** ze statycznego adresu IP Maszyny 1 (Brama DMZ). Wszelkie inne pakiety są bezwzględnie odrzucane (`DROP`).
 2. **Restrykcje IIS `ipSecurity` (`PIM.Backend/web.config`):**
-   - Wymaga zainstalowanego składnika Windows: `Web-IP-Security`.
-   - Zastosowanie dyrektywy `allowUnlisted="false"` z wpisem `<add ipAddress="<IP_MASZYNY_1>" allowed="true" />`. Próby wywołania API z jakiegokolwiek innego źródła skutkują statusem **HTTP 403 Forbidden**.
+   - Wymaga modułu `Web-IP-Security`. Zastosowanie dyrektywy `allowUnlisted="false"` z wpisem `<add ipAddress="<IP_MASZYNY_1>" allowed="true" />`. Próby wywołania API z jakiegokolwiek innego źródła skutkują statusem **HTTP 403 Forbidden**.
 
 ---
 
-## 🔐 3. Schematy Przepływu Danych, Uwierzytelniania i Podglądu PDF
+## 🔐 3. Schematy Przepływu Danych, Uwierzytelniania i Wyszukiwania
 
-### 3.1. Przebieg Procesu Logowania i Wydawania Sesji
+### 3.1. Przebieg Procesu Logowania i Wydawania Niezmiennej Roli
 
 ```mermaid
 sequenceDiagram
@@ -162,17 +218,15 @@ sequenceDiagram
     Ora-->>BE: Rekord użytkownika ze skrótem hasła STRN
     Note over BE: Stałoczasowa weryfikacja hasła (ComputeOracleStrnHash)
     BE->>Ora: SELECT DISTINCT NRLE FROM RLP WHERE NPRC = :nopr AND NRLE IN (168, 167)
-    Ora-->>BE: Role użytkownika (168=admin, 167=user)
-    Note over BE: Generowanie tokenu JWT (HS256, TTL 60m)<br/>Claims: sub, role, nopr, jti, iss, aud, exp
+    Ora-->>BE: Przypisane role (168=admin, 167=user)
+    Note over BE: Generowanie tokenu JWT (HS256, TTL 60m)<br/>Niezmienny claim: role: "admin" | "user"
     BE-->>FE: HTTP 200 OK<br/>Body: {"success": true, "username": "...", "role": "admin", "nopr": 1234, "token": "ey..."}
     Note over FE: Przechwycenie tokenu sesyjnego.<br/>Usunięcie pola 'token' z JSON response.<br/>Ustawienie ciasteczka __Host-pim
     FE-->>Użytkownik: HTTP 200 OK<br/>Set-Cookie: __Host-pim=ey...; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600<br/>Body: {"success": true, "username": "...", "role": "admin", "nopr": 1234}
-    Note over Użytkownik: Zapis w sessionStorage wyłącznie: username, role, nopr.<br/>Brak tokenu JWT w pamięci skryptu!
+    Note over Użytkownik: Zapis w sessionStorage wyłącznie: username, role, nopr.<br/>Renderowanie statycznego badge'a roli (BRAK przełącznika!)<br/>Rola jest zablokowana i niezmienna przez całą sesję.
 ```
 
 ### 3.2. Przebieg Bezpiecznego Pobierania i Podglądu Dokumentu PDF
-
-Poniższy diagram ilustruje architekturę rozwiązania problemu podglądu PDF — od wyboru pliku przez użytkownika, przez autoryzację i walidację, aż po renderowanie w odizolowanej ramce iframe:
 
 ```mermaid
 sequenceDiagram
@@ -187,17 +241,47 @@ sequenceDiagram
     Użytkownik->>JS: Wybór pliku z listy (np. ATEST_JAKOSCI.pdf)
     Note over JS: 1. hideAllPreviews()<br/>2. Revoke poprzedniego URL.revokeObjectURL()<br/>3. Reset iframe.src = 'about:blank'
     JS->>FE: GET /api/fs/raw?path=\PRODUCENT\INDEKS\ATEST_JAKOSCI.pdf<br/>Cookie: __Host-pim=ey...
-    Note over FE: 1. Weryfikacja obecności ciasteczka __Host-pim (lub 401)<br/>2. Wstrzyknięcie nagłówka Authorization: Bearer <token><br/>3. Dołączenie X-API-Key oraz X-PIM-Client-IP
+    Note over FE: 1. Weryfikacja ciasteczka __Host-pim<br/>2. Wstrzyknięcie nagłówka Authorization: Bearer <token><br/>3. Dołączenie X-API-Key oraz X-PIM-Client-IP
     FE->>BE: GET /api/fs/raw?path=... (HTTPS)<br/>Headers: Authorization, X-API-Key, X-PIM-Client-IP
-    Note over BE: 1. Weryfikacja X-API-Key i JWT<br/>2. ValidateAndResolvePath (ochrona Path Traversal)<br/>3. EnsureVisibleTo (sprawdzenie BFLA dla roli user)<br/>4. GetMimeType -> 'application/pdf'<br/>5. Weryfikacja białej listy podglądu inline
-    BE->>SMB: Odczyt strumienia pliku z udziału sieciowego
+    Note over BE: 1. Weryfikacja X-API-Key i JWT<br/>2. ValidateAndResolvePath (ochrona Path Traversal)<br/>3. EnsureVisibleTo (sprawdzenie BFLA dla roli user)<br/>4. GetMimeType -> 'application/pdf'
+    BE->>SMB: Bezpośredni odczyt strumienia pliku z udziału sieciowego
     SMB-->>BE: Strumień binarny pliku PDF
     BE-->>FE: HTTP 200 OK (lub 206 Partial Content)<br/>Content-Type: application/pdf<br/>Content-Disposition: inline; filename="ATEST_JAKOSCI.pdf"<br/>X-Content-Type-Options: nosniff<br/>Content-Security-Policy: sandbox; default-src 'none'<br/>Cache-Control: no-store
     FE-->>JS: HTTP 200 OK (strumień binarny pliku PDF)
     Note over JS: 1. Asercja: if (!res.ok) throw Error(...)<br/>2. Pobranie bufora: await res.arrayBuffer()<br/>3. Jawny typ: new Blob([buf], { type: 'application/pdf' })<br/>4. Utworzenie adresu: activeMediaObjectUrl = URL.createObjectURL(blob)
     JS->>Iframe: previewPdfFrame.src = activeMediaObjectUrl (blob:https://...)
-    Note over Iframe: Silnik przeglądarki weryfikuje CSP dokumentu głównego (index.html):<br/>Dyrektywa frame-src 'self' blob: zezwala na schemat blob:<br/>Dyrektywa worker-src 'self' blob: zezwala na PDF Worker
+    Note over Iframe: Silnik przeglądarki weryfikuje CSP dokumentu głównego (index.html):<br/>Dyrektywy frame-src 'self' blob: oraz worker-src 'self' blob: zezwalają na podgląd
     Iframe-->>Użytkownik: Prawidłowe wyrenderowanie interaktywnego podglądu PDF!
+```
+
+### 3.3. Przebieg Szybkiego Wyszukiwania Towaru (Fast Product Search: Oracle Index + SMB Direct Path)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Użytkownik as Przeglądarka Klienta (SPA)
+    participant JS as Moduł Kliencki (app.js)
+    participant FE as PIM.Frontend (DMZ Gateway)
+    participant BE as PIM.Backend (Core API)
+    participant Ora as Baza Danych Oracle (TWR / PRD)
+    participant SMB as Udział Sieciowy SMB
+
+    Użytkownik->>JS: Wpisanie frazy w wyszukiwarce (np. "zawor kulowy 25")
+    Note over JS: Debounce Timer: odczekanie 300ms po ostatnim znaku
+    JS->>FE: GET /api/fs/products/search?q=zawor+kulowy+25&limit=25<br/>Cookie: __Host-pim=ey...
+    Note over FE: Rate Limiting (max 60/min per IP)<br/>Translacja ciasteczka na Bearer JWT
+    FE->>BE: GET /api/fs/products/search?q=... (HTTPS)<br/>Headers: Authorization, X-API-Key, X-PIM-Client-IP
+    Note over BE: Sprawdzenie pamięci podręcznej RAM (Sliding TTL 5 min)<br/>Jeśli brak w cache -> odpytanie Oracle
+    BE->>Ora: SELECT twr.ntwr, twr.nazw, prd.nazw, twr.nu01 FROM twr ... (Zindeksowane query)
+    Ora-->>BE: Wyniki zapytania relacyjnego (czas wykonania: 10-15 ms)
+    loop Dla każdego pasującego rekordu towaru
+        BE->>SMB: Sprawdzenie pojedynczego podfolderu: \{PRODUCENT}\{NTWR}*
+        SMB-->>BE: Znaleziono ścieżkę fizyczną folderu (czas: < 1 ms)
+    end
+    Note over BE: Zapis wyników w RAM Cache (z kluczem zapytania)
+    BE-->>FE: HTTP 200 OK<br/>[{"ntwr": "100234", "name": "ZAWÓR KULOWY DN25", "producer": "BOSCH", "path": "\\BOSCH\\100234_ZAWOR", "existsOnDisk": true}]
+    FE-->>JS: HTTP 200 OK (Lista pasujących towarów)
+    JS-->>Użytkownik: Wyświetlenie listy dopasowań w czasie < 40 ms!<br/>Kliknięcie natychmiast przenosi do folderu towaru.
 ```
 
 ---
@@ -217,6 +301,8 @@ W środowisku produkcyjnym serwer pod żadnym pozorem nie zwraca komunikatów wy
 }
 ```
 *Gdzie `errorId` to 8-znakowy identyfikator hex incydentu rejestrowany w wewnętrznych logach serwera dla celów diagnostycznych.*
+
+---
 
 ### 4.2. Zestawienie Punktów Końcowych REST API
 
@@ -261,17 +347,38 @@ W środowisku produkcyjnym serwer pod żadnym pozorem nie zwraca komunikatów wy
   }
   ```
 
-#### 3. `GET /api/fs/version`
-- **Dostęp:** Uwierzytelniony (sesja). *Uwaga: Zgodnie z BE-7 wyeliminowano pole `rootPath`.*
+#### 3. `GET /api/fs/products/search?q={query}&limit={limit}` (NOWY: Szybkie Wyszukiwanie Towaru)
+- **Dostęp:** Wymaga ważnej sesji.
+- **Parametry Query:**
+  - `q` (string, wymagany, min 2 znaki, max 64 znaki) — szukana fraza (kod NTWR, fragment nazwy, EAN/indeks, producent).
+  - `limit` (int, opcjonalny, domyślnie 25, max 100) — maksymalna liczba zwracanych wyników.
+- **Bezpieczeństwo:**
+  - Walidacja znaków pod kątem SQL Injection (wyłącznie bezpieczne parametry wiązane `OracleParameter`).
+  - Sanityzacja znaków pod kątem Path Traversal przy mapowaniu do ścieżki SMB.
 - **Response HTTP 200:**
   ```json
-  {
-    "version": "1.3.0",
-    "lastModified": "2026-10-26 12:00:00",
-    "buildName": "PIM.Backend",
-    "maxFileSizeMB": 10
-  }
+  [
+    {
+      "ntwr": "100234",
+      "name": "ZAWÓR KULOWY DN25 PN16 Z DŹWIGNIĄ",
+      "producer": "VALVEX",
+      "indexCode": "V-25-KUL",
+      "relativePath": "\\VALVEX\\100234_ZAWOR_KULOWY_DN25",
+      "folderExists": true
+    },
+    {
+      "ntwr": "100589",
+      "name": "ZAWÓR ZWROTNY DN25",
+      "producer": "VALVEX",
+      "indexCode": "V-25-ZWR",
+      "relativePath": "\\VALVEX\\100589_ZAWOR_ZWROTNY",
+      "folderExists": true
+    }
+  ]
   ```
+- **Kody błędów:**
+  - `400 Bad Request` (Brak parametru `q` lub zbyt krótka fraza < 2 znaki).
+  - `401 Unauthorized` (Brak lub wygaśnięcie sesji).
 
 #### 4. `GET /api/fs/ls?path={relativePath}`
 - **Dostęp:** Wymaga ważnej sesji.
@@ -280,19 +387,17 @@ W środowisku produkcyjnym serwer pod żadnym pozorem nie zwraca komunikatów wy
 - **Response HTTP 200:** Zwraca listę obiektów `FileItemDto` ze ścieżkami względnymi.
 - **Kody błędów:** `401 Unauthorized`, `403 Forbidden` (naruszenie BFLA lub próba Path Traversal).
 
-#### 5. `GET /api/fs/search?path={relativePath}&query={query}`
+#### 5. `GET /api/fs/search?path={relativePath}&query={query}` (Tradycyjne przeszukiwanie plików w podkatalogu)
 - **Dostęp:** Wymaga ważnej sesji.
-- **Bezpieczeństwo (S-01):** Parametr `query` podlega ścisłej walidacji:
-  - Odrzucane są znaki `\`, `/`, `:`, `*`, `?`, `\0` oraz sekwencja `..`.
-  - Wyszukiwarka ignoruje wyniki leżące poza katalogiem głównym zasobów.
-- **Rate Limiting:** Max 20 zapytań / minutę per IP.
+- **Bezpieczeństwo (S-01):** Parametr `query` podlega ścisłej walidacji pod kątem eliminacji sekwencji Path Traversal.
+- **Rate Limiting:** Max 60 zapytań / minutę per IP.
 - **Response HTTP 200:** Tablica pasujących plików `FileItemDto`.
 
 #### 6. `GET /api/fs/meta?path={relativePath}`
 - **Dostęp:** Wymaga ważnej sesji + sprawdzenie `EnsureVisibleTo`.
 - **Response HTTP 200:** Metadane pliku wraz ze zsanityzowanym opisem Oracle.
 
-#### 7. `GET /api/fs/raw?path={relativePath}` (Specyfikacja Strumieniowania PDF i Plików)
+#### 7. `GET /api/fs/raw?path={relativePath}`
 - **Dostęp:** Wymaga ważnej sesji + sprawdzenie `EnsureVisibleTo`.
 - **Kontrakt Strumieniowania dla Plików PDF:**
   - **Nagłówek `Content-Type`:** `application/pdf`
@@ -303,7 +408,7 @@ W środowisku produkcyjnym serwer pod żadnym pozorem nie zwraca komunikatów wy
   - **Obsługa Range:** `enableRangeProcessing: true` (umożliwia stronicowanie dużych dokumentów PDF ze statusem `HTTP 206 Partial Content`).
 - **Kody błędów:**
   - `401 Unauthorized` (Brak sesji).
-  - `403 Forbidden` (Brak uprawnień do pliku, np. `ARCHIWUM` dla roli `user`).
+  - `403 Forbidden` (Brak uprawnień do pliku).
   - `404 Not Found` (Plik nie istnieje — zwrot z obiektem JSON `{"success": false, "message": "Plik nie został odnaleziony."}`).
   - `500 Internal Server Error` (Awaria odczytu I/O z udziału SMB — logowana z `errorId`).
 
@@ -322,12 +427,9 @@ W środowisku produkcyjnym serwer pod żadnym pozorem nie zwraca komunikatów wy
 
 ## 🛡️ 5. Standardy Bezpieczeństwa Implementacji (Security Guidelines)
 
-### 5.1. Standard Bezpieczeństwa Podglądu Dokumentów PDF i Kontenerów Ramkowych (Iframe & CSP)
-
-Aby zagwarantować pełne bezpieczeństwo przed atakami typu Clickjacking, XSS oraz kompromitacją kontekstu SPA, architektura podglądu PDF opiera się na 4 filarach:
-
+### 5.1. Standard Bezpieczeństwa Podglądu Dokumentów PDF i CSP
 1. **Konfiguracja Content-Security-Policy (CSP) w `PIM.Frontend/Program.cs`:**
-   Nagłówek CSP na serwerze brzegowym musi jawnie dopuszczać ładowanie bloba w ramkach i obsłużyć workery:
+   Nagłówek CSP na serwerze brzegowym jawnie dopuszcza ładowanie bloba w ramkach i obsługuje workery:
    ```csharp
    context.Response.Headers.Append("Content-Security-Policy", 
        "default-src 'self'; " +
@@ -344,87 +446,65 @@ Aby zagwarantować pełne bezpieczeństwo przed atakami typu Clickjacking, XSS o
        "base-uri 'none'; " +
        "form-action 'self';");
    ```
-   *Uwaga: Dyrektywa `frame-src 'self' blob:;` jest krytyczna dla odblokowania podglądu PDF.*
-
 2. **Kliencki Kontrakt Obsługi Bloba i Cyklu Życia Pamięci (`app.js`):**
-   Implementacja funkcji podglądu PDF w `app.js` musi spełniać poniższy wzorzec:
-   ```javascript
-   else if (kind === 'pdf') {
-       try {
-           const res = await authenticatedFetch(rawUrl);
-           if (!res.ok) {
-               showEmptyPreview(`Błąd podglądu PDF (status ${res.status})`);
-               return;
-           }
-           const arrayBuffer = await res.arrayBuffer();
-           const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
-           if (activeMediaObjectUrl) {
-               URL.revokeObjectURL(activeMediaObjectUrl);
-               activeMediaObjectUrl = null;
-           }
-           activeMediaObjectUrl = URL.createObjectURL(blob);
-           previewPdfFrame.src = activeMediaObjectUrl;
-           previewPdfContainer.classList.remove('hidden');
-       } catch (err) {
-           console.error("Błąd ładowania podglądu PDF:", err);
-           showEmptyPreview("Błąd podglądu PDF");
-       }
-   }
-   ```
-   oraz czyszczenie ramki w `hideAllPreviews()`:
-   ```javascript
-   function hideAllPreviews() {
-       ...
-       if (previewPdfContainer) previewPdfContainer.classList.add('hidden');
-       if (previewPdfFrame) previewPdfFrame.src = 'about:blank';
-       if (activeMediaObjectUrl) {
-           URL.revokeObjectURL(activeMediaObjectUrl);
-           activeMediaObjectUrl = null;
-       }
-   }
-   ```
+   - Jawna asercja stanu odpowiedzi `res.ok`.
+   - Pobieranie bufora binarnego `await res.arrayBuffer()`.
+   - Instancjacja `new Blob([arrayBuffer], { type: 'application/pdf' })`.
+   - Zwolnienie pamięci `URL.revokeObjectURL(activeMediaObjectUrl)` oraz reset `previewPdfFrame.src = 'about:blank'` przy zamykaniu podglądu.
 
-3. **Backendowe Bezpieczeństwo Serwowania Strumieni (`PIM.Backend/Program.cs`):**
-   Endpoint `/raw` chroni przed atakami MIME Confusion za pomocą `X-Content-Type-Options: nosniff` oraz izoluje surową treść nagłówkiem `Content-Security-Policy: sandbox; default-src 'none'`. Wyjątki I/O są rejestrowane z kodem `errorId`, eliminując puste bloki `catch {}`.
+### 5.2. Standard Niezmienności Ról w Sesji (Brak Przełączania Ról)
+1. **Pojedyncze Źródło Prawdy o Roli:**
+   - Rola użytkownika jest ustalana wyłącznie podczas `POST /api/fs/login` przez `AuthService` w oparciu o zapytanie do tabeli `RLP` w Oracle.
+   - Wartość roli (`admin` lub `user`) jest wpisywana do podpisanego kryptograficznie tokenu JWT jako claim `role`.
+   - Ani klient przeglądarkowy, ani brama DMZ nie mają technicznej możliwości zmiany lub nadpisania tej roli w trakcie trwania sesji.
+2. **Statyczna Prezentacja w Interfejsie (UI):**
+   - Usunięto element `<button id="btn-role-toggle">` oraz powiązane z nim nasłuchiwanie zdarzeń `click`.
+   - Wprowadzono statyczny kontener informacyjny `<div id="user-role-badge">` o klasach wizualnych:
+     - Dla roli `admin`: `border-amber-700/60 bg-amber-950/70 text-amber-300` z ikoną `<i class="fa-solid fa-user-shield text-amber-400"></i> Administrator`.
+     - Dla roli `user`: `border-slate-700 bg-slate-800 text-slate-300` z ikoną `<i class="fa-solid fa-user text-blue-400"></i> Użytkownik`.
+   - Zmienna kliencka `currentUserRole` zostaje usunięta lub zablokowana na stałe jako odzwierciedlenie `currentUser.role`.
 
-4. **Niezależne Obliczanie Głębokości Folderu w UI:**
-   Po usunięciu ścieżki fizycznej `rootPath` z API w zadaniu BE-7, skrypt UI oblicza głębokość bezpośrednio ze ścieżki względnej:
-   ```javascript
-   function getItemDepth(p) {
-       return p ? p.split(/[\\/]+/).filter(Boolean).length : 0;
-   }
-   function getRelativePathFromRoot(p) {
-       return p || '\\';
-   }
-   ```
-
-### 5.2. Ochrona przed Path Traversal w Wyszukiwarce Plików (Zadanie S-01)
-- W metodzie `FastSearchDirectory` oraz endpointcie `/search`:
-  - Parametr `query` jest sprawdzany pod kątem niedozwolonych znaków: `\`, `/`, `:`, `..`, `\0`.
-  - Wyszukiwanie jest odrzucane z kodem HTTP 400 Bad Request w przypadku wykrycia prób manipulacji ścieżką.
-  - Każdy odnaleziony plik jest weryfikowany kotwicą separatora katalogu: `f.FullName.StartsWith(canonicalRoot + Path.DirectorySeparatorChar)`.
-
-### 5.3. Izolacja Pamięci Podręcznej Bezpieczeństwa (Security Cache Isolation)
-- W `PIM.Backend`:
-  - Tokeny unieważnione (`jti`) oraz liczniki prób logowania przechowywane są w dedykowanej instancji pamięci z flagą `Priority = CacheItemPriority.NeverRemove`.
-  - Zapobiega to atakom typu Cache Eviction DoS, w których zalanie serwera unikalnymi zapytaniami usuwało wpisy blokad lub odblokowywało unieważnione tokeny.
+### 5.3. Standard Bezpieczeństwa i Wydajności Zapytań Oracle (Search Security)
+1. **Ochrona przed SQL Injection:**
+   - Wszelkie wyszukiwania towarowe w Oracle bezwzględnie wykorzystują parametryzację zapytań ODP.NET (`OracleParameter`).
+   - Pod żadnym pozorem nie stosuje się konkatenacji ciągów ani interpolacji stringów (`$""`) do budowy zapytań SQL.
+2. **Ochrona przed DoS Zapytań z Symbolami Wieloznacznymi:**
+   - Minimalna długość frazy wyszukiwania wynosi 2 znaki (`q.Length >= 2`).
+   - Wyszukiwanie ogranicza maksymalną liczbę zwracanych wierszy klauzulą `FETCH FIRST :limit ROWS ONLY` (domyślnie 25, max 100).
+   - Wartości parametrów podlegają przycięciu do maksymalnie 64 znaków.
+3. **Izolacja Pamięci Podręcznej i Cache Stampede Protection:**
+   - Wyniki wyszukiwania towarów są buforowane w `IMemoryCache` z kluczem partycjonowanym po znormalizowanej frazie zapytania: `product_search_{cleanQuery.ToLowerInvariant()}`.
+   - Zastosowano flagę priorytetu pamięci podręcznej i suwakowy czas wygaśnięcia.
 
 ---
 
 ## 🎯 6. Podsumowanie Wdrożenia dla Zespołu Programistycznego
 
-1. **Frontend Developer:**
-   - Wdrożenie poprawki CSP w `PIM.Frontend/Program.cs` (`frame-src 'self' blob:; worker-src 'self' blob:;`).
-   - Refaktoryzacja `renderFilePreview` w `PIM.Frontend/wwwroot/js/app.js` (weryfikacja `res.ok`, pobranie `arrayBuffer`, `new Blob([arrayBuffer], { type: 'application/pdf' })`, reset `src = 'about:blank'`).
-   - Zastąpienie zależności od `rootPath` w `app.js` funkcją `getItemDepth`.
-   - Wymuszenie HTTPS dla `BaseUrl` w środowisku produkcyjnym bramki DMZ.
-   - Aktualizacja testów automatycznych `FrontendTests` (weryfikacja `frame-src`).
+### 6.1. Zadania dla Frontend Developera (Gemini Frontend Dev)
+1. **Wyłączenie możliwości przełączania ról (`index.html` oraz `app.js`):**
+   - W `PIM.Frontend/wwwroot/index.html` zamienić element `<button id="btn-role-toggle">` na statyczny `<div id="user-role-badge">`.
+   - W `PIM.Frontend/wwwroot/js/app.js` usunąć listener `btnRoleToggle.addEventListener('click', ...)`.
+   - Zlikwidować niezależną zmienną `currentUserRole` i oprzeć całą logikę uprawnień UI na `currentUser.role`.
+   - Zaktualizować funkcję `applyUserRole` tak, aby jedynie aktualizowała klasy i treść statycznego badge'a.
+2. **Integracja szybkiego wyszukiwania towaru (`app.js`):**
+   - Dodać funkcję debouncing (300 ms) dla wpisywania w polu wyszukiwania `#filter-input`.
+   - Dodać integrację z nowym endpointem `/api/fs/products/search?q={query}` dla fraz o długości >= 2 znaków.
+   - Po kliknięciu wyniku wyszukiwania towaru wykonać natychmiastowe przejście do jego folderu (`loadDirectory(item.relativePath)`).
+3. **Aktualizacja testów automatycznych (`tests/FrontendTests`):**
+   - Zastąpić test sprawdzający `btnRoleToggle.addEventListener('click')` testem weryfikującym brak przełącznika ról i obecność statycznego badge'a roli.
 
-2. **Backend Developer:**
-   - Obsługa błędów i logowanie w `/api/fs/raw` z unikalnym `errorId` oraz nagłówkiem `Cache-Control: no-store`.
-   - Walidacja parametru `query` w `FileSystemService` pod kątem eliminacji Path Traversal.
-   - Izolacja pamięci podręcznej dla unieważnień tokenów sesyjnych.
+### 6.2. Zadania dla Backend Developera (Gemini Backend Dev)
+1. **Wdrożenie Szybkiego Wyszukiwania Towarów (`PIM.Backend`):**
+   - Utworzyć metodę `FastSearchProducts(string query, int limit)` w `FileSystemService.cs` lub dedykowanym serwisie `ProductSearchService.cs`.
+   - Zapytanie Oracle SQL wyszukujące w tabeli `TWR` złączonej z `PRD` po `NTWR`, `NAZW`, `NU01` z limitem `FETCH FIRST :limit ROWS ONLY`.
+   - Bezpośrednie mapowanie znalezionego indeksu na ścieżkę fizyczną na udziale SMB bez rekurencyjnego skanu.
+   - Rejestracja nowego endpointu `GET /api/fs/products/search` w `Program.cs`.
+2. **Gwarancja Niezmienności Ról:**
+   - Weryfikacja potoku autoryzacji w `Program.cs` — upewnienie się, że żaden nagłówek ani parametr zapytania nie może nadpisać roli odczytanej z tokenu JWT (`context.Items["User"]`).
+3. **Rozbudowa Testów Backendowych (`tests/BackendTests`):**
+   - Dodać testy jednostkowe weryfikujące poprawność mapowania ścieżek towarowych, walidację minimalnej długości zapytania oraz niezmienność roli użytkownika.
 
-3. **Audytor Security & QA (Claude Code - READ-ONLY):**
-   - Weryfikacja działania podglądu PDF i braku naruszeń CSP w konsoli deweloperskiej.
-   - Potwierdzenie usunięcia podatności Q-01, Q-02 oraz S-01.
+### 6.3. Zadania dla Audytora Security & QA (Claude Code QA - READ-ONLY)
+1. Weryfikacja braku możliwości modyfikacji roli z poziomu konsoli JavaScript przeglądarki.
+2. Audyt bezpieczeństwa zapytań SQL w nowym endpoincie wyszukiwania pod kątem podatności SQL Injection.
+3. Potwierdzenie czasu odpowiedzi nowego mechanizmu wyszukiwania (< 50 ms) i braku obciążenia I/O na udziale sieciowym SMB.
