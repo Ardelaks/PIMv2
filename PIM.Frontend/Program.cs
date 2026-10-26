@@ -48,6 +48,7 @@ builder.Services.AddRateLimiter(options =>
     int globalLimit = rateLimitConfig.GetValue<int>("GlobalLimitPerMinute", 600);
     int uploadLimit = rateLimitConfig.GetValue<int>("UploadLimitPerMinute", 60);
     int loginLimit = rateLimitConfig.GetValue<int>("LoginLimitPerMinute", 3);
+    int searchLimit = rateLimitConfig.GetValue<int>("SearchLimitPerMinute", 60);
 
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (context, token) =>
@@ -69,6 +70,7 @@ builder.Services.AddRateLimiter(options =>
         {
             "/api/fs/login" => ("login", loginLimit),
             "/api/fs/upload" => ("upload", uploadLimit),
+            var p when p.StartsWith("/api/fs/products/search") || p.StartsWith("/api/fs/search") => ("search", searchLimit),
             _ => ("global", globalLimit)
         };
 

@@ -422,7 +422,7 @@
     {
       "id": "FE-ROLE-1",
       "priority": "High",
-      "status": "Ready for Implementation",
+      "status": "Completed",
       "title": "Wyłączenie możliwości przełączania się pomiędzy rolami w UI (zamiana na statyczny badge)",
       "description": "Wymiana interaktywnego przycisku <button id='btn-role-toggle'> na statyczny element informacyjny <div id='user-role-badge'> w PIM.Frontend/wwwroot/index.html. Usunięcie listenera zdarzenia 'click' dla btnRoleToggle w PIM.Frontend/wwwroot/js/app.js. Usunięcie zmiennej currentUserRole i oparcie całej logiki uprawnień na stałym, niezmiennym currentUser.role.",
       "files": [
@@ -440,7 +440,7 @@
     {
       "id": "FE-ROLE-TEST-1",
       "priority": "Medium",
-      "status": "Ready for Implementation",
+      "status": "Completed",
       "title": "Aktualizacja testów automatycznych FrontendTests dla wyłączenia przełącznika ról",
       "description": "Modyfikacja metody TestFE3_EventListenerRegistration w tests/FrontendTests/Program.cs: zastąpienie asercji weryfikującej listener kliknięcia btnRoleToggle asercją potwierdzającą brak obsługi kliknięcia przełącznika ról oraz obecność statycznego badge'a roli.",
       "files": [
@@ -455,7 +455,7 @@
     {
       "id": "FE-SEARCH-OPT-1",
       "priority": "High",
-      "status": "Ready for Implementation",
+      "status": "Completed",
       "title": "Optymalizacja interfejsu wyszukiwania towarów (Debounce 300ms i Szybkie Wyszukiwanie)",
       "description": "Rozbudowa modułu wyszukiwania w PIM.Frontend/wwwroot/js/app.js o funkcję debouncing (300 ms) na polu wprowadzania frazy filterInput. Integracja z nowym endpointem szybkiego wyszukiwania /api/fs/products/search oraz dodanie natychmiastowej nawigacji do folderu po kliknięciu znalezionego towaru.",
       "files": [

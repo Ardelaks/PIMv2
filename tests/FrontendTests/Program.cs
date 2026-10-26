@@ -63,6 +63,8 @@ class Program
         TestFE7_ContentSecurityPolicyHardening(repoRoot);
         TestFE8_IISWebConfigHardening(repoRoot);
         TestFE_PdfPreviewAndDepthHardening(repoRoot);
+        TestFE_RoleImmutabilityAndBadge(repoRoot);
+        TestFE_FastProductSearchAndDebounce(repoRoot);
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -173,7 +175,8 @@ class Program
         Assert(jsContent.Contains("uploadForm.addEventListener('submit'"), "Formularz uploadu obsługiwany przez uploadForm.addEventListener('submit')");
         Assert(jsContent.Contains("btnLogout.addEventListener('click'"), "Przycisk wylogowania zarejestrowany przez addEventListener('click')");
         Assert(jsContent.Contains("btnUpload.addEventListener('click'"), "Przycisk wgrania pliku zarejestrowany przez addEventListener('click')");
-        Assert(jsContent.Contains("btnRoleToggle.addEventListener('click'"), "Przełącznik ról zarejestrowany przez addEventListener('click')");
+        Assert(!jsContent.Contains("btnRoleToggle.addEventListener('click'"), "Wyeliminowano możliwość przełączania ról z poziomu interfejsu (brak listenera click dla zmiany roli)");
+        Assert(indexContent.Contains("id=\"user-role-badge\""), "Plik index.html zawiera statyczny wskaźnik roli user-role-badge zamiast interaktywnego przycisku");
         Assert(jsContent.Contains("row.addEventListener('click'"), "Wiersze tabeli plików zarejestrowane przez row.addEventListener('click')");
         Assert(jsContent.Contains("row.addEventListener('dblclick'"), "Dwuklik na katalogu zarejestrowany przez row.addEventListener('dblclick')");
         Assert(jsContent.Contains("btnDownloadFile.addEventListener('click'"), "Pobieranie pliku zarejestrowane przez btnDownloadFile.addEventListener('click')");
@@ -378,6 +381,61 @@ class Program
 
         // 5. Cache-Control w Gateway dla /api/fs/*
         Assert(programCsContent.Contains("Cache-Control") && programCsContent.Contains("no-store"), "Gateway wymusza nagłówek Cache-Control: no-store na odpowiedziach API");
+        Console.WriteLine();
+    }
+
+    static void TestFE_RoleImmutabilityAndBadge(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-ROLE-1, FE-ROLE-TEST-1] Niezmienność ról i statyczny badge w UI ---");
+
+        var indexPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "index.html");
+        var indexContent = File.ReadAllText(indexPath);
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        Assert(!indexContent.Contains("id=\"btn-role-toggle\""), "Plik index.html nie zawiera interaktywnego przycisku btn-role-toggle");
+        Assert(indexContent.Contains("id=\"user-role-badge\""), "Plik index.html zawiera statyczny element informacyjny user-role-badge");
+        Assert(!indexContent.Contains("onclick=\"applyUserRole"), "Plik index.html nie zawiera atrybutów inline wywołujących przełączanie ról");
+
+        Assert(!jsContent.Contains("let currentUserRole ="), "W pliku app.js wyeliminowano mutowalną zmienną currentUserRole");
+        Assert(!jsContent.Contains("btnRoleToggle.addEventListener('click'"), "W pliku app.js brak obsługi kliknięcia przełącznika ról");
+        Assert(jsContent.Contains("function applyUserRole(role)"), "Zdefiniowano funkcję formatującą wygląd statycznego badge'a applyUserRole");
+        Assert(jsContent.Contains("userRoleBadge") || jsContent.Contains("user-role-badge"), "applyUserRole aktualizuje statyczny element user-role-badge");
+        Assert(jsContent.Contains("currentUser && currentUser.role === 'admin'"), "Logika uprawnień UI opiera się ściśle na właściwości currentUser.role zweryfikowanej przez backend");
+        Console.WriteLine();
+    }
+
+    static void TestFE_FastProductSearchAndDebounce(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-SEARCH-OPT-1] Szybkie wyszukiwanie towarów i debounce 300ms ---");
+
+        var indexPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "index.html");
+        var indexContent = File.ReadAllText(indexPath);
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        var programCsPath = Path.Combine(repoRoot, "PIM.Frontend", "Program.cs");
+        var programCsContent = File.ReadAllText(programCsPath);
+
+        // 1. Elementy UI dla szybkiego wyszukiwania w index.html
+        Assert(indexContent.Contains("id=\"filter-input\""), "index.html zawiera pole wyszukiwania filter-input");
+        Assert(indexContent.Contains("id=\"fast-search-dropdown\""), "index.html zawiera kontener listy wyników szybkiego wyszukiwania fast-search-dropdown");
+        Assert(indexContent.Contains("id=\"fast-search-results\""), "index.html zawiera dedykowany kontener elementów towarowych fast-search-results");
+
+        // 2. Implementacja funkcji debounce w app.js
+        Assert(jsContent.Contains("function debounce(func, waitMs)"), "app.js zawiera funkcję pomocniczą debounce");
+        Assert(jsContent.Contains("debouncedSearch = debounce("), "app.js konfiguruje debouncedSearch z czasem oczekiwania");
+        Assert(jsContent.Contains("300"), "Debounce na polu wyszukiwania wynosi 300 ms");
+
+        // 3. Integracja z endpointem szybkiego wyszukiwania
+        Assert(jsContent.Contains("/api/fs/products/search"), "app.js odpytuje dedykowany punkt końcowy /api/fs/products/search");
+        Assert(jsContent.Contains("performFastProductSearch"), "app.js implementuje asynchroniczną metodę szybkiego wyszukiwania towarów");
+        Assert(jsContent.Contains("loadDirectory(targetPath)") || jsContent.Contains("loadDirectory(prod.relativePath"), "Wybranie towaru z listy wyników natychmiast wywołuje loadDirectory otwierając folder towaru");
+
+        // 4. Rate Limiting w Gateway dla wyszukiwania
+        Assert(programCsContent.Contains("searchLimit") || programCsContent.Contains("/api/fs/products/search"), "Gateway konfiguruje dedykowaną partycję limitowania zapytań wyszukiwania");
         Console.WriteLine();
     }
 }

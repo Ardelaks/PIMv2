@@ -11,7 +11,6 @@ let filteredItems = [];
 let currentSelectedPath = null;
 let targetSelectPath = null;
 let currentWorkbook = null;
-let currentUserRole = 'user'; // 'user' (Standard) or 'admin' (Admin)
 let rootPath = '';
 
 // Sorting State
@@ -25,7 +24,7 @@ let addressInput = null;
 let filterInput = null;
 let chkSubfolders = null;
 let btnUp = null;
-let btnRoleToggle = null;
+let userRoleBadge = null; // FE-ROLE-1: Statyczny wskaźnik roli użytkownika
 let roleLabel = null;
 let listStatus = null;
 let currentDirDisplay = null;
@@ -33,6 +32,12 @@ let previewFilename = null;
 let btnDownloadFile = null;
 let metaContainer = null;
 let oracleDescContainer = null;
+
+// Fast Product Search DOM Elements (FE-SEARCH-OPT-1)
+let fastSearchDropdown = null;
+let fastSearchResults = null;
+let fastSearchCount = null;
+let searchSpinner = null;
 
 // Column Sort Elements
 let colSortName = null;
@@ -114,15 +119,30 @@ async function authenticatedFetch(url, options = {}) {
     return res;
 }
 
+/**
+ * FE-SEARCH-OPT-1: Utility debounce function
+ * Delays invoking func until after waitMs milliseconds have elapsed since the last call.
+ */
+function debounce(func, waitMs) {
+    let timeout;
+    return function executedFunction(...args) {
+        const later = () => {
+            clearTimeout(timeout);
+            func(...args);
+        };
+        clearTimeout(timeout);
+        timeout = setTimeout(later, waitMs);
+    };
+}
+
 function updateTopBarButtons() {
     const btnUpload = document.getElementById('btn-upload');
     const isUserAdmin = currentUser && currentUser.role === 'admin';
-    const isRoleAdmin = currentUserRole === 'admin';
     const currentPath = currentDirectoryData ? currentDirectoryData.currentPath : '';
     const depth = getItemDepth(currentPath);
 
     if (btnUpload) {
-        if (isUserAdmin && isRoleAdmin && depth >= 1) {
+        if (isUserAdmin && depth >= 1) {
             btnUpload.classList.remove('hidden');
         } else {
             btnUpload.classList.add('hidden');
@@ -130,30 +150,125 @@ function updateTopBarButtons() {
     }
 }
 
+/**
+ * FE-ROLE-1: Apply user role presentation (Static role badge, no role switching)
+ * Single source of truth is currentUser.role returned by the server /login endpoint.
+ */
 function applyUserRole(role) {
-    currentUserRole = role || 'user';
+    const badge = userRoleBadge || document.getElementById('user-role-badge');
+    const label = roleLabel || document.getElementById('role-label');
     const isUserAdmin = currentUser && currentUser.role === 'admin';
 
-    if (currentUserRole === 'admin') {
-        btnRoleToggle.className = "px-2.5 py-1.5 bg-amber-950/90 hover:bg-amber-900 text-amber-300 rounded border border-amber-700/60 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap";
-        roleLabel.innerHTML = '<i class="fa-solid fa-user-shield text-amber-400"></i> Rola: Admin';
-    } else {
-        currentUserRole = 'user';
-        btnRoleToggle.className = "px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap";
-        roleLabel.innerHTML = '<i class="fa-solid fa-user text-blue-400"></i> Rola: Użytkownik';
+    if (badge && label) {
+        if (isUserAdmin) {
+            badge.className = "px-2.5 py-1.5 bg-amber-950/70 text-amber-300 rounded border border-amber-700/60 text-xs font-semibold flex items-center gap-1.5 select-none whitespace-nowrap";
+            label.innerHTML = '<i class="fa-solid fa-user-shield text-amber-400"></i> Rola: Administrator';
+        } else {
+            badge.className = "px-2.5 py-1.5 bg-slate-800 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 select-none whitespace-nowrap";
+            label.innerHTML = '<i class="fa-solid fa-user text-blue-400"></i> Rola: Użytkownik';
+        }
     }
-
-    if (!isUserAdmin) {
-        btnRoleToggle.disabled = true;
-        btnRoleToggle.classList.add('opacity-60', 'cursor-not-allowed');
-        btnRoleToggle.title = "Brak uprawnień do zmiany roli";
-    } else {
-        btnRoleToggle.disabled = false;
-        btnRoleToggle.classList.remove('opacity-60', 'cursor-not-allowed');
-        btnRoleToggle.title = "Kliknij, aby przełączyć tryb widoku (Użytkownik / Admin)";
-    }
-
     updateTopBarButtons();
+}
+
+/**
+ * FE-SEARCH-OPT-1: Szybkie wyszukiwanie towarów przez Oracle Index & SMB Direct Path
+ */
+async function performFastProductSearch(query) {
+    const dropdown = fastSearchDropdown || document.getElementById('fast-search-dropdown');
+    const resultsContainer = fastSearchResults || document.getElementById('fast-search-results');
+    const countLabel = fastSearchCount || document.getElementById('fast-search-count');
+    const spinner = searchSpinner || document.getElementById('search-spinner');
+
+    if (!dropdown || !resultsContainer) return;
+
+    const trimmed = (query || '').trim();
+    if (trimmed.length < 2) {
+        dropdown.classList.add('hidden');
+        if (spinner) spinner.classList.add('hidden');
+        return;
+    }
+
+    try {
+        if (spinner) spinner.classList.remove('hidden');
+        const res = await authenticatedFetch(`/api/fs/products/search?q=${encodeURIComponent(trimmed)}&limit=25`);
+        if (!res.ok) {
+            dropdown.classList.add('hidden');
+            return;
+        }
+
+        const products = await res.json();
+        if (!Array.isArray(products) || products.length === 0) {
+            resultsContainer.innerHTML = `<div class="p-3 text-center text-xs text-slate-400 font-sans">Brak pasujących towarów w bazie Oracle dla "${escapeHtml(trimmed)}"</div>`;
+            if (countLabel) countLabel.textContent = '0 wyników';
+            dropdown.classList.remove('hidden');
+            return;
+        }
+
+        if (countLabel) countLabel.textContent = `${products.length} znalezionych`;
+        resultsContainer.innerHTML = '';
+
+        products.forEach((prod) => {
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'p-2.5 hover:bg-blue-600/20 cursor-pointer transition flex items-center justify-between gap-2 border-b border-slate-800/40 select-none';
+            itemDiv.setAttribute('role', 'button');
+            itemDiv.setAttribute('tabindex', '0');
+
+            const ntwrBadge = prod.ntwr 
+                ? `<span class="bg-amber-950/80 text-amber-300 border border-amber-700/60 px-1.5 py-0.5 rounded text-[11px] font-bold font-mono shrink-0">${escapeHtml(prod.ntwr)}</span>`
+                : '';
+            const indexBadge = prod.indexCode
+                ? `<span class="text-slate-400 font-mono text-[10px] bg-slate-800 px-1 py-0.5 rounded border border-slate-700 shrink-0">${escapeHtml(prod.indexCode)}</span>`
+                : '';
+            const producerBadge = prod.producer
+                ? `<span class="text-blue-300 font-sans text-[10px] bg-blue-950/60 border border-blue-800/50 px-1.5 py-0.5 rounded shrink-0 flex items-center gap-1"><i class="fa-solid fa-industry text-[9px]"></i> ${escapeHtml(prod.producer)}</span>`
+                : '';
+            const statusBadge = prod.folderExists
+                ? `<span class="text-emerald-400 text-[10px] font-sans flex items-center gap-1 shrink-0"><i class="fa-solid fa-folder-check"></i> Na dysku</span>`
+                : `<span class="text-slate-500 text-[10px] font-sans shrink-0">Brak folderu</span>`;
+
+            itemDiv.innerHTML = `
+                <div class="flex items-center gap-2 min-w-0 flex-1">
+                    ${ntwrBadge}
+                    <div class="min-w-0 flex-1">
+                        <div class="text-slate-200 font-sans text-xs font-semibold truncate" title="${escapeHtml(prod.name)}">${escapeHtml(prod.name)}</div>
+                        <div class="flex items-center gap-2 mt-0.5">
+                            ${producerBadge}
+                            ${indexBadge}
+                        </div>
+                    </div>
+                </div>
+                ${statusBadge}
+            `;
+
+            const handleSelect = () => {
+                dropdown.classList.add('hidden');
+                if (filterInput) filterInput.value = '';
+                const targetPath = prod.relativePath || prod.path;
+                if (targetPath) {
+                    loadDirectory(targetPath);
+                }
+                if (fileListContainer) fileListContainer.focus();
+            };
+
+            itemDiv.addEventListener('click', handleSelect);
+            itemDiv.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSelect();
+                }
+            });
+
+            resultsContainer.appendChild(itemDiv);
+        });
+
+        dropdown.classList.remove('hidden');
+    } catch (err) {
+        console.error("Błąd szybkiego wyszukiwania towarów:", err);
+        dropdown.classList.add('hidden');
+    } finally {
+        if (spinner) spinner.classList.add('hidden');
+    }
 }
 
 function updateUserBadge() {
@@ -765,9 +880,9 @@ function applyFilter() {
         );
     }
 
-    // Role filtering (BFLA client-side presentation filter)
+    // Role filtering (BFLA client-side presentation filter - FE-ROLE-1)
     let roleFiltered = [];
-    if (currentUserRole === 'user') {
+    if (!currentUser || currentUser.role !== 'admin') {
         const currentDirDepth = getItemDepth(currentDirectoryData.currentPath);
 
         roleFiltered = baseList.filter(item => {
@@ -838,7 +953,7 @@ function renderFileList() {
             : getFileIcon(item.extension);
 
         let badgeHtml = '';
-        if (currentUserRole === 'admin') {
+        if (currentUser && currentUser.role === 'admin') {
             if (item.isDirectory && item.name.toLowerCase() === 'archiwum') {
                 badgeHtml = '<span class="ml-2 text-[10px] bg-amber-950 text-amber-400 border border-amber-800/60 px-1.5 py-0.5 rounded font-sans font-bold">Archiwum</span>';
             } else if (!item.isDirectory) {
@@ -956,7 +1071,6 @@ function setSelectedIndex(index) {
 
     const btnArchiveFile = document.getElementById('btn-archive-file');
     const isUserAdmin = currentUser && currentUser.role === 'admin';
-    const isRoleAdmin = currentUserRole === 'admin';
 
     // Update Download & Archive Button Link/Visibility
     if (btnDownloadFile) {
@@ -964,7 +1078,7 @@ function setSelectedIndex(index) {
             btnDownloadFile.classList.remove('pointer-events-none', 'opacity-40');
             const isInsideArchive = isFileInArchiveFolder(item.path);
 
-            if (isUserAdmin && isRoleAdmin && !isInsideArchive && btnArchiveFile) {
+            if (isUserAdmin && !isInsideArchive && btnArchiveFile) {
                 btnArchiveFile.classList.remove('hidden');
             } else if (btnArchiveFile) {
                 btnArchiveFile.classList.add('hidden');
@@ -1316,6 +1430,8 @@ function setupKeyboardNavigation() {
         if (isInputFocused) {
             if (document.activeElement === filterInput) {
                 if (e.key === 'Escape') {
+                    const dropdown = document.getElementById('fast-search-dropdown');
+                    if (dropdown) dropdown.classList.add('hidden');
                     filterInput.value = '';
                     loadDirectory(addressInput.value);
                     if (fileListContainer) fileListContainer.focus();
@@ -1323,12 +1439,28 @@ function setupKeyboardNavigation() {
                 }
                 if (e.key === 'Enter') {
                     e.preventDefault();
+                    const dropdown = document.getElementById('fast-search-dropdown');
+                    if (dropdown && !dropdown.classList.contains('hidden')) {
+                        const firstItem = dropdown.querySelector('[role="button"]');
+                        if (firstItem) {
+                            firstItem.click();
+                            return;
+                        }
+                    }
                     loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value);
                     if (fileListContainer) fileListContainer.focus();
                     return;
                 }
                 if (e.key === 'ArrowDown') {
                     e.preventDefault();
+                    const dropdown = document.getElementById('fast-search-dropdown');
+                    if (dropdown && !dropdown.classList.contains('hidden')) {
+                        const firstItem = dropdown.querySelector('[role="button"]');
+                        if (firstItem) {
+                            firstItem.focus();
+                            return;
+                        }
+                    }
                     if (fileListContainer) {
                         fileListContainer.focus();
                         if (filteredItems.length > 0) {
@@ -1398,8 +1530,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     filterInput = document.getElementById('filter-input');
     chkSubfolders = document.getElementById('chk-subfolders');
     btnUp = document.getElementById('btn-up');
-    btnRoleToggle = document.getElementById('btn-role-toggle');
+    userRoleBadge = document.getElementById('user-role-badge');
     roleLabel = document.getElementById('role-label');
+    fastSearchDropdown = document.getElementById('fast-search-dropdown');
+    fastSearchResults = document.getElementById('fast-search-results');
+    fastSearchCount = document.getElementById('fast-search-count');
+    searchSpinner = document.getElementById('search-spinner');
     listStatus = document.getElementById('list-status');
     currentDirDisplay = document.getElementById('current-dir-display');
     previewFilename = document.getElementById('preview-filename');
@@ -1484,19 +1620,33 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    if (btnRoleToggle) {
-        btnRoleToggle.addEventListener('click', () => {
-            if (!currentUser || currentUser.role !== 'admin') {
-                return;
-            }
-            if (currentUserRole === 'user') {
-                applyUserRole('admin');
-            } else {
-                applyUserRole('user');
-            }
-            applyFilter();
+    // FE-SEARCH-OPT-1: Debounced input handler (300 ms) for fast product search & filtering
+    const debouncedSearch = debounce(async (queryText) => {
+        const trimmed = (queryText || '').trim();
+        if (trimmed.length >= 2) {
+            await performFastProductSearch(trimmed);
+        } else {
+            const dropdown = document.getElementById('fast-search-dropdown');
+            if (dropdown) dropdown.classList.add('hidden');
+        }
+        applyFilter();
+    }, 300);
+
+    if (filterInput) {
+        filterInput.addEventListener('input', (e) => {
+            debouncedSearch(e.target.value);
         });
     }
+
+    // Close fast search dropdown when clicking outside
+    document.addEventListener('click', (e) => {
+        const dropdown = document.getElementById('fast-search-dropdown');
+        if (dropdown && !dropdown.classList.contains('hidden')) {
+            if (!dropdown.contains(e.target) && e.target !== filterInput && e.target !== btnSearchIcon) {
+                dropdown.classList.add('hidden');
+            }
+        }
+    });
 
     if (btnUp) {
         btnUp.addEventListener('click', () => navigateUp());

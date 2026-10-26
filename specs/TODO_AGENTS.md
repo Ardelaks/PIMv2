@@ -17,15 +17,15 @@
 | **ARCH-1..4** | 🏛️ Gemini Architect | Zadania bazowe architektury (DMZ, CSRF, HTTPS, PDF) | 🔴 Krytyczny | `[x] Zrealizowane` |
 | **ARCH-5** | 🏛️ Gemini Architect | **Architektura Niezmienności Ról i Wyłączenia Przełącznika w UI** | 🟠 Wysoki | `[x] Zrealizowane (specs/architecture.md §1.3)` |
 | **ARCH-6** | 🏛️ Gemini Architect | **Analiza i Architektura Szybkiego Wyszukiwania Towarów (Oracle+SMB)** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md §1.4, §3.3)` |
-| **FE-ROLE-1** | 🎨 Gemini Frontend Dev | **Wyłączenie możliwości przełączania ról w UI (zamiana na statyczny badge)** | 🟠 Wysoki | `[ ] Gotowe do implementacji` |
-| **FE-ROLE-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests pod brak przełącznika ról** | 🟡 Średni | `[ ] Gotowe do implementacji` |
-| **FE-SEARCH-OPT-1** | 🎨 Gemini Frontend Dev | **Optymalizacja interfejsu wyszukiwania (Debounce 300ms i Szybkie Wyszukiwanie)**| 🟠 Wysoki | `[ ] Gotowe do implementacji` |
+| **FE-ROLE-1** | 🎨 Gemini Frontend Dev | **Wyłączenie możliwości przełączania ról w UI (zamiana na statyczny badge)** | 🟠 Wysoki | `[x] Zrealizowane (PIM.Frontend)` |
+| **FE-ROLE-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests pod brak przełącznika ról** | 🟡 Średni | `[x] Zrealizowane (FrontendTests: 112/112 PASS)` |
+| **FE-SEARCH-OPT-1** | 🎨 Gemini Frontend Dev | **Optymalizacja interfejsu wyszukiwania (Debounce 300ms i Szybkie Wyszukiwanie)**| 🟠 Wysoki | `[x] Zrealizowane (PIM.Frontend + Gateway)` |
 | **BE-ROLE-1** | ⚙️ Gemini Backend Dev | **Gwarancja serwerowa niezmienności tożsamości i ról w sesji** | 🟠 Wysoki | `[x] Zrealizowane (PIM.Backend + BackendTests)` |
 | **BE-SEARCH-OPT-1** | ⚙️ Gemini Backend Dev | **Nowy endpoint szybkiego wyszukiwania /api/fs/products/search (Oracle Index)** | 🔴 Krytyczny | `[x] Zrealizowane (PIM.Backend + BackendTests)` |
 | **BE-SEARCH-CACHE-1**| ⚙️ Gemini Backend Dev | **Buforowanie pamięciowe wyników wyszukiwania towarów (RAM Search Cache)** | 🟡 Średni | `[x] Zrealizowane (PIM.Backend + BackendTests)` |
-| **FE-1..8, PDF-1** | 🎨 Gemini Frontend Dev | Zrealizowane zadania bazowe Frontend (DOMPurify, CSRF, cookie, PDF) | 🟠 Wysoki | `[x] Zrealizowane (93/93 testów PASS)` |
+| **FE-1..8, PDF-1** | 🎨 Gemini Frontend Dev | Zrealizowane zadania bazowe Frontend (DOMPurify, CSRF, cookie, PDF) | 🟠 Wysoki | `[x] Zrealizowane (112/112 testów PASS)` |
 | **BE-1..8, RAW, S-1, S-OPT**| ⚙️ Gemini Backend Dev | Zrealizowane zadania Backend (BFLA, upload, JWT, web.config, /raw, /products/search)| 🟠 Wysoki | `[x] Zrealizowane (87/87 testów PASS)` |
-| **QA-AUD-3** | 🛡️ Claude Code QA (RO) | Całościowy audyt wdrożenia niezmienności ról oraz szybkiego wyszukiwania | 🔍 Audyt | `[ ] Oczekuje na realizację zadań frontendowych (backend 100% gotowy)` |
+| **QA-AUD-3** | 🛡️ Claude Code QA (RO) | Całościowy audyt wdrożenia niezmienności ról oraz szybkiego wyszukiwania | 🔍 Audyt | `[ ] Gotowe do audytu (Frontend i Backend 100% zrealizowane)` |
 
 ---
 
