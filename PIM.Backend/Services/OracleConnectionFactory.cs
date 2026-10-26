@@ -27,13 +27,14 @@ public class OracleConnectionFactory : IOracleConnectionFactory
             return explicitConnStr;
         }
 
-        var host = _configuration["OracleDb:Host"] ?? "192.168.100.4";
+        var host = _configuration["OracleDb:Host"];
         var port = _configuration["OracleDb:Port"] ?? "1521";
-        var serviceName = _configuration["OracleDb:ServiceName"] ?? "polmhurt";
-        var userId = _configuration["OracleDb:UserId"] ?? "HURT";
+        var serviceName = _configuration["OracleDb:ServiceName"];
+        var userId = _configuration["OracleDb:UserId"];
         var password = _configuration["OracleDb:Password"];
 
-        if (string.IsNullOrWhiteSpace(password))
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(serviceName) ||
+            string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(password))
         {
             return null;
         }

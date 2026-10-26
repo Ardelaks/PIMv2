@@ -473,6 +473,14 @@
             return res;
         }
 
+        // HTML Sanitization helper with Fail-Closed policy (M-3)
+        function sanitizeOrFail(html, opts = {}) {
+            if (typeof DOMPurify === 'undefined' || !DOMPurify.isSupported) {
+                throw new Error('Sanitizer unavailable: DOMPurify nie jest załadowany lub nie jest wspierany.');
+            }
+            return DOMPurify.sanitize(html, opts);
+        }
+
         function updateTopBarButtons() {
             const btnUpload = document.getElementById('btn-upload');
             const isUserAdmin = currentUser && currentUser.role === 'admin';
@@ -1396,9 +1404,7 @@
                 }
 
                 if (meta && meta.oracleDescriptionHtml) {
-                    oracleDescContainer.innerHTML = typeof DOMPurify !== 'undefined'
-                        ? DOMPurify.sanitize(meta.oracleDescriptionHtml)
-                        : meta.oracleDescriptionHtml;
+                    oracleDescContainer.innerHTML = sanitizeOrFail(meta.oracleDescriptionHtml);
                 } else {
                     oracleDescContainer.innerHTML = '<div class="text-slate-500 italic">Brak danych w bazie SQL.</div>';
                 }
@@ -1509,9 +1515,7 @@
 
                 const result = await mammoth.convertToHtml({ arrayBuffer: arrayBuffer });
                 if (result.value) {
-                    docxRenderedContent.innerHTML = typeof DOMPurify !== 'undefined'
-                        ? DOMPurify.sanitize(result.value, { ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i })
-                        : result.value;
+                    docxRenderedContent.innerHTML = sanitizeOrFail(result.value, { ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i });
                 } else {
                     docxRenderedContent.innerHTML = '<div class="text-slate-500 italic p-4 font-mono">Błąd podglądu</div>';
                 }
@@ -1565,9 +1569,7 @@
             if (!currentWorkbook || !currentWorkbook.Sheets[sheetName]) return;
             const sheet = currentWorkbook.Sheets[sheetName];
             const htmlTable = XLSX.utils.sheet_to_html(sheet, { header: '', footer: '' });
-            excelTableContainer.innerHTML = typeof DOMPurify !== 'undefined'
-                ? DOMPurify.sanitize(htmlTable, { ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i })
-                : htmlTable;
+            excelTableContainer.innerHTML = sanitizeOrFail(htmlTable, { ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i });
 
             const tableEl = excelTableContainer.querySelector('table');
             if (tableEl) {

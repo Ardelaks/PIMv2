@@ -92,6 +92,23 @@ if (string.IsNullOrWhiteSpace(configuredFrontendApiKey) || configuredFrontendApi
     throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'BackendApi:ApiKey' nie jest skonfigurowany lub jest krótszy niż 16 znaków. Skonfiguruj zmienną środowiskową 'BackendApi__ApiKey'.");
 }
 
+var configuredBackendBaseUrl = app.Configuration["BackendApi:BaseUrl"];
+if (string.IsNullOrWhiteSpace(configuredBackendBaseUrl))
+{
+    if (!app.Environment.IsDevelopment())
+    {
+        throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'BackendApi:BaseUrl' nie jest skonfigurowany. W środowisku produkcyjnym podaj adres HTTPS wewnętrznego API (np. https://backend-host).");
+    }
+}
+
+if (!app.Environment.IsDevelopment())
+{
+    if (configuredFrontendApiKey.Contains("DEV-ONLY", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Krytyczny błąd bezpieczeństwa: Wykryto deweloperski klucz (DEV-ONLY) 'BackendApi:ApiKey' w środowisku innym niż Development. Zdefiniuj bezpieczny klucz produkcyjny w zmiennej środowiskowej 'BackendApi__ApiKey'.");
+    }
+}
+
 // Forwarded Headers Middleware (must be first to ensure correct Client IP for Rate Limiting)
 app.UseForwardedHeaders();
 
@@ -178,6 +195,10 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
     // Attach X-API-Key header for Backend auth
     requestMessage.Headers.Remove("X-API-Key");
     requestMessage.Headers.Add("X-API-Key", apiKey);
+
+    // Attach trusted client IP header for Backend lockout/audit (M-5)
+    requestMessage.Headers.Remove("X-PIM-Client-IP");
+    requestMessage.Headers.Add("X-PIM-Client-IP", context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
 
     // Copy body for POST / PUT / PATCH
     if (HttpMethods.IsPost(context.Request.Method) || HttpMethods.IsPut(context.Request.Method) || HttpMethods.IsPatch(context.Request.Method))

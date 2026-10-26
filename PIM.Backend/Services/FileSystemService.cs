@@ -125,6 +125,40 @@ public class FileSystemService
         return resolved;
     }
 
+    /// <summary>
+    /// Enforces BFLA visibility rules on the server (M-2):
+    /// - Admin: full visibility
+    /// - User: cannot access any path containing an "ARCHIWUM" segment (or short-name ~ bypass)
+    /// - User: cannot access loose files located at Root (depth 0) or Producer level (depth 1)
+    /// </summary>
+    public void EnsureVisibleTo(string resolvedPath, AuthenticatedUser? user)
+    {
+        if (user != null && string.Equals(user.Role, "admin", StringComparison.OrdinalIgnoreCase))
+        {
+            return; // Admin has full visibility
+        }
+
+        var rootPath = GetHardcodedRootPath();
+        var rel = FormatRelativePath(resolvedPath, rootPath).Trim('\\', '/');
+        var segments = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+
+        // Segment inspection for ARCHIWUM or 8.3 short-name bypass (e.g. ARCHIW~1)
+        foreach (var seg in segments)
+        {
+            if (seg.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) || seg.Contains('~'))
+            {
+                throw new UnauthorizedAccessException("Odmowa dostępu: Katalog ARCHIWUM jest dostępny wyłącznie dla Administratora.");
+            }
+        }
+
+        // Loose files at root (depth 0, i.e. 1 segment) or producer level (depth 1, i.e. 2 segments)
+        bool isFile = File.Exists(resolvedPath);
+        if (isFile && segments.Length <= 2)
+        {
+            throw new UnauthorizedAccessException("Odmowa dostępu: Pliki luźne w katalogu głównym i folderach producentów są widoczne tylko dla Administratora.");
+        }
+    }
+
     public string FormatRelativePath(string fullPath, string rootPath)
     {
         if (string.IsNullOrWhiteSpace(fullPath) || string.IsNullOrWhiteSpace(rootPath))
@@ -149,9 +183,10 @@ public class FileSystemService
         return fullPath;
     }
 
-    public DirectoryListResult GetDirectoryContents(string? requestedPath)
+    public DirectoryListResult GetDirectoryContents(string? requestedPath, AuthenticatedUser? user = null)
     {
         var currentPath = ValidateAndResolvePath(requestedPath);
+        EnsureVisibleTo(currentPath, user);
         var rootPath = GetHardcodedRootPath();
 
         var cacheKey = $"v{_cacheVersion}_dir_{currentPath.ToLowerInvariant()}";
@@ -250,7 +285,22 @@ public class FileSystemService
         }
         catch (UnauthorizedAccessException) { }
 
-        var sortedItems = items
+        var filteredItems = items;
+        if (user == null || !string.Equals(user.Role, "admin", StringComparison.OrdinalIgnoreCase))
+        {
+            filteredItems = items.Where(i =>
+            {
+                var rel = i.RelativePath.Trim('\\', '/');
+                var segments = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+                if (segments.Any(s => s.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) || s.Contains('~')))
+                    return false;
+                if (!i.IsDirectory && segments.Length <= 2)
+                    return false;
+                return true;
+            }).ToList();
+        }
+
+        var sortedItems = filteredItems
             .OrderByDescending(i => i.IsDirectory)
             .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -261,9 +311,9 @@ public class FileSystemService
             ParentPath: parentPath,
             RelativeParentPath: relParent,
             Items: sortedItems,
-            TotalFiles: fileCount,
-            TotalDirectories: dirCount,
-            TotalSizeFormatted: FormatFileSize(totalSizeBytes)
+            TotalFiles: sortedItems.Count(i => !i.IsDirectory),
+            TotalDirectories: sortedItems.Count(i => i.IsDirectory),
+            TotalSizeFormatted: FormatFileSize(sortedItems.Where(i => !i.IsDirectory).Sum(i => i.SizeBytes ?? 0))
         );
 
         _cache.Set(cacheKey, result, new MemoryCacheEntryOptions
@@ -345,15 +395,16 @@ public class FileSystemService
         catch { }
     }
 
-    public DirectoryListResult SearchSubdirectories(string? startPath, string query, int maxResults = 500)
+    public DirectoryListResult SearchSubdirectories(string? startPath, string query, AuthenticatedUser? user = null, int maxResults = 500)
     {
         var currentPath = ValidateAndResolvePath(startPath);
+        EnsureVisibleTo(currentPath, user);
         var rootPath = GetHardcodedRootPath();
-        if (!Directory.Exists(currentPath)) return GetDirectoryContents(startPath);
+        if (!Directory.Exists(currentPath)) return GetDirectoryContents(startPath, user);
 
         if (string.IsNullOrWhiteSpace(query))
         {
-            return GetDirectoryContents(startPath);
+            return GetDirectoryContents(startPath, user);
         }
 
         var cleanQuery = query.Trim();
@@ -365,7 +416,7 @@ public class FileSystemService
         // Odrzucenie zapytań złożonych wyłącznie ze znaków wieloznacznych (F-11)
         if (cleanQuery.All(c => c == '*' || c == '?' || char.IsWhiteSpace(c)))
         {
-            return GetDirectoryContents(startPath);
+            return GetDirectoryContents(startPath, user);
         }
 
         var cacheKey = $"v{_cacheVersion}_search_{currentPath.ToLowerInvariant()}||{cleanQuery.ToLowerInvariant()}";
@@ -421,7 +472,22 @@ public class FileSystemService
         }
         catch { }
 
-        var sortedItems = items
+        var filteredItems = items.AsEnumerable();
+        if (user == null || !string.Equals(user.Role, "admin", StringComparison.OrdinalIgnoreCase))
+        {
+            filteredItems = filteredItems.Where(i =>
+            {
+                var rel = i.RelativePath.Trim('\\', '/');
+                var segments = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+                if (segments.Any(s => s.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) || s.Contains('~')))
+                    return false;
+                if (!i.IsDirectory && segments.Length <= 2)
+                    return false;
+                return true;
+            });
+        }
+
+        var sortedItems = filteredItems
             .Take(maxResults)
             .OrderByDescending(i => i.IsDirectory)
             .ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
@@ -565,7 +631,13 @@ public class FileSystemService
 
         if (string.IsNullOrWhiteSpace(connStr) || connStr.Contains("DB_USER"))
         {
-            return GetOracleDescriptionMock(ntwrCode);
+            var env = _configuration["ASPNETCORE_ENVIRONMENT"];
+            if (string.Equals(env, "Development", StringComparison.OrdinalIgnoreCase))
+            {
+                return GetOracleDescriptionMock(ntwrCode);
+            }
+
+            return "<div class='text-slate-500 italic p-3 bg-slate-950 rounded border border-slate-800 text-xs font-sans'>Brak aktywnego połączenia z bazą towarową Oracle.</div>";
         }
 
         string query = _configuration["OracleDb:ProductQuery"] ?? "SELECT ntwr, nazw, nprd, nu01 FROM twr WHERE ntwr = :ntwr";

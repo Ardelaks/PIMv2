@@ -368,3 +368,12 @@ appsettings.Production.json
 appsettings.*.local.json
 !appsettings.Example.json
 !appsettings.Development.json
+
+
+# Python / AI Dev Team
+__pycache__/
+*.pyc
+*.pyo
+logs/*.log
+venv/
+.venv/

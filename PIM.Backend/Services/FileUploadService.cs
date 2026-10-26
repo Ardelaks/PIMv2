@@ -74,7 +74,15 @@ public class FileUploadService
 
         if (result.Count == 0)
         {
-            result.AddRange(new[] { "SPECYFIKACJA SK", "Karta Gwarancyjna", "Instrukcja Obsługi", "Certyfikat", "Deklaracja CE" });
+            var env = _configuration["ASPNETCORE_ENVIRONMENT"];
+            if (string.Equals(env, "Development", StringComparison.OrdinalIgnoreCase))
+            {
+                result.AddRange(new[] { "SPECYFIKACJA SK", "Karta Gwarancyjna", "Instrukcja Obsługi", "Certyfikat", "Deklaracja CE" });
+            }
+            else
+            {
+                _logger.LogError("Nie udało się pobrać słownika dozwolonych typów plików (SLZ) z bazy Oracle w środowisku produkcyjnym.");
+            }
         }
 
         return result;
@@ -405,14 +413,21 @@ public class FileUploadService
             using var conn = new OracleConnection(connStr);
             conn.Open();
 
-            string query = "INSERT INTO PIM_TEST_LOG(DATA, PATH_C, PATH_A, NPRC) VALUES (SYSDATE, :path_c, :path_a, :nprc)";
+            var auditTable = _configuration["OracleDb:AuditTable"] ?? "PIM_TEST_LOG";
+            // Sanitize audit table name (alphanumeric and underscores only to prevent injection)
+            if (!System.Text.RegularExpressions.Regex.IsMatch(auditTable, @"^[A-Za-z0-9_]+$"))
+            {
+                auditTable = "PIM_TEST_LOG";
+            }
+
+            string query = $"INSERT INTO {auditTable}(DATA, PATH_C, PATH_A, NPRC) VALUES (SYSDATE, :path_c, :path_a, :nprc)";
             using var cmd = new OracleCommand(query, conn);
             cmd.Parameters.Add(new OracleParameter("path_c", pathC));
             cmd.Parameters.Add(new OracleParameter("path_a", pathA));
             cmd.Parameters.Add(new OracleParameter("nprc", nprc));
 
             cmd.ExecuteNonQuery();
-            _logger.LogInformation("Zapisano wpis audytowy w tabeli Oracle PIM_TEST_LOG: PATH_C={PathC}, PATH_A={PathA}, NPRC={Nprc}", pathC, pathA, nprc);
+            _logger.LogInformation("Zapisano wpis audytowy w tabeli Oracle {AuditTable}: PATH_C={PathC}, PATH_A={PathA}, NPRC={Nprc}", auditTable, pathC, pathA, nprc);
         }
         catch (Exception ex)
         {

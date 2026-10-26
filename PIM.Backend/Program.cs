@@ -36,6 +36,38 @@ if (string.IsNullOrWhiteSpace(configuredBackendApiKey) || configuredBackendApiKe
     throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'Backend:ApiKey' nie jest skonfigurowany lub jest krótszy niż 16 znaków. Skonfiguruj zmienną środowiskową 'Backend__ApiKey'.");
 }
 
+if (!app.Environment.IsDevelopment())
+{
+    if (configuredJwtSecret.Contains("DEV-ONLY", StringComparison.OrdinalIgnoreCase) ||
+        configuredBackendApiKey.Contains("DEV-ONLY", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Krytyczny błąd bezpieczeństwa: Wykryto deweloperskie klucze (DEV-ONLY) w środowisku innym niż Development. Zdefiniuj bezpieczne klucze produkcyjne w zmiennych środowiskowych.");
+    }
+
+    // Global Exception Handler - first middleware in pipeline (M-1)
+    app.UseExceptionHandler(exceptionHandlerApp =>
+    {
+        exceptionHandlerApp.Run(async context =>
+        {
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+            var exceptionFeature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+            if (exceptionFeature != null)
+            {
+                logger.LogError(exceptionFeature.Error, "Nieobsłużony błąd serwera. ErrorId={ErrorId}", errorId);
+            }
+
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(new
+            {
+                success = false,
+                message = $"Wystąpił wewnętrzny błąd serwera. Kod błędu: {errorId}"
+            });
+        });
+    });
+}
+
 // Defense-in-depth Security Headers for Backend (F-15)
 app.Use(async (context, next) =>
 {
@@ -117,7 +149,13 @@ var api = app.MapGroup("/api/fs");
 
 api.MapPost("/login", (HttpContext context, AuthService auth, LoginRequest req) =>
 {
-    var clientIp = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    // Odczyt zweryfikowanego adresu IP klienta przekazanego z bramki Frontend (M-5)
+    var clientIp = context.Request.Headers["X-PIM-Client-IP"].FirstOrDefault();
+    if (string.IsNullOrWhiteSpace(clientIp))
+    {
+        clientIp = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    }
+
     var res = auth.Authenticate(req.Login, req.Password, clientIp);
     if (res.Success)
     {
@@ -217,11 +255,12 @@ api.MapGet("/version", (IConfiguration config, FileSystemService fs, FileUploadS
     });
 });
 
-api.MapGet("/ls", (FileSystemService fs, string? path) =>
+api.MapGet("/ls", (HttpContext context, FileSystemService fs, string? path) =>
 {
+    var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        var result = fs.GetDirectoryContents(path);
+        var result = fs.GetDirectoryContents(path, currentUser);
         return Results.Ok(result);
     }
     catch (UnauthorizedAccessException)
@@ -236,11 +275,12 @@ api.MapGet("/ls", (FileSystemService fs, string? path) =>
     }
 });
 
-api.MapGet("/search", (FileSystemService fs, string? path, string query) =>
+api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, string query) =>
 {
+    var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        var result = fs.SearchSubdirectories(path, query);
+        var result = fs.SearchSubdirectories(path, query, currentUser);
         return Results.Ok(result);
     }
     catch (UnauthorizedAccessException)
@@ -255,11 +295,14 @@ api.MapGet("/search", (FileSystemService fs, string? path, string query) =>
     }
 });
 
-api.MapGet("/meta", (FileSystemService fs, string path) =>
+api.MapGet("/meta", (HttpContext context, FileSystemService fs, string path) =>
 {
+    var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        var meta = fs.GetFileMetadata(path);
+        string validatedPath = fs.ValidateAndResolvePath(path);
+        fs.EnsureVisibleTo(validatedPath, currentUser);
+        var meta = fs.GetFileMetadata(validatedPath);
         return Results.Ok(meta);
     }
     catch (UnauthorizedAccessException)
@@ -274,11 +317,14 @@ api.MapGet("/meta", (FileSystemService fs, string path) =>
     }
 });
 
-api.MapGet("/sha256", (FileSystemService fs, string path) =>
+api.MapGet("/sha256", (HttpContext context, FileSystemService fs, string path) =>
 {
+    var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        var hash = fs.ComputeSha256(path);
+        string validatedPath = fs.ValidateAndResolvePath(path, mustExist: true);
+        fs.EnsureVisibleTo(validatedPath, currentUser);
+        var hash = fs.ComputeSha256(validatedPath);
         return Results.Ok(new { hash });
     }
     catch (UnauthorizedAccessException)
@@ -287,11 +333,14 @@ api.MapGet("/sha256", (FileSystemService fs, string path) =>
     }
 });
 
-api.MapGet("/text", (FileSystemService fs, string path) =>
+api.MapGet("/text", (HttpContext context, FileSystemService fs, string path) =>
 {
+    var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        var (content, isTruncated) = fs.ReadTextPreview(path);
+        string validatedPath = fs.ValidateAndResolvePath(path, mustExist: true);
+        fs.EnsureVisibleTo(validatedPath, currentUser);
+        var (content, isTruncated) = fs.ReadTextPreview(validatedPath);
         return Results.Ok(new { content, isTruncated });
     }
     catch (UnauthorizedAccessException)
@@ -309,9 +358,11 @@ var inlineSafeExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 
 api.MapGet("/raw", (HttpContext context, FileSystemService fs, string path) =>
 {
+    var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
         string validatedPath = fs.ValidateAndResolvePath(path, mustExist: true);
+        fs.EnsureVisibleTo(validatedPath, currentUser);
         var contentType = fs.GetMimeType(validatedPath);
 
         // Nagłówki bezpieczeństwa dla serwowanej zawartości (OWASP / F-12)

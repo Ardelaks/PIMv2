@@ -1,0 +1,249 @@
+{
+  "project_name": "PIM (Product Information Management)",
+  "version": "2.0.0",
+  "architecture_model": "Two-Tier IIS Deployment (DMZ Gateway + Internal LAN API)",
+  "security_qa_mode": "READ_ONLY",
+  "backend_tasks": [
+    {
+      "id": "BE-1",
+      "priority": "High",
+      "title": "Startup Guards i blokada sekretów DEV-ONLY",
+      "description": "Wykluczenie plików deweloperskich appsettings.Development.json i appsettings.Example.json z publikacji Release w PIM.Backend.csproj oraz asercja w Program.cs blokująca uruchomienie na produkcji z sekretami testowymi lub pustymi wartościami.",
+      "files": [
+        "PIM.Backend/PIM.Backend.csproj",
+        "PIM.Backend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Publikacja Release nie zawiera plików appsettings.Development.json ani appsettings.Example.json",
+        "Próba uruchomienia w środowisku Production z kluczem zawierającym 'DEV-ONLY' rzuca InvalidOperationException",
+        "Aplikacja weryfikuje minimalną długość kluczy (ApiKey >= 16 znaków, JwtSecret >= 32 znaki)"
+      ]
+    },
+    {
+      "id": "BE-2",
+      "priority": "High",
+      "title": "Global Exception Handler z unikalnym errorId i eliminacja wycieków ex.Message",
+      "description": "Rejestracja app.UseExceptionHandler jako pierwszego middleware w potoku ASP.NET Core oraz zastąpienie zwracania ex.Message w FileUploadService i kontrolerach uniwersalnym obiektem JSON z kodem errorId.",
+      "files": [
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/FileUploadService.cs",
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "Wszystkie nieobsłużone wyjątki zwracają status HTTP 500 z kodem błędu errorId",
+        "FileUploadService nie zwraca szczegółów ex.Message do klienta w UploadResult ani ArchiveResult",
+        "Szczegółowy stack trace trafia wyłącznie do loggera serwera z powiązanym identyfikatorem błędu"
+      ]
+    },
+    {
+      "id": "BE-3",
+      "priority": "High",
+      "title": "Serwerowa autoryzacja zasobów i ochrona BFLA (katalog ARCHIWUM)",
+      "description": "Weryfikacja uprawnień EnsureVisibleTo dla użytkowników o roli 'user' uniemożliwiająca dostęp do folderu ARCHIWUM, skrótów 8.3 z symbolem tyldy (~) oraz plików luźnych na poziomie głównym i poziomie producenta we wszystkich endpointach odczytu.",
+      "files": [
+        "PIM.Backend/Services/FileSystemService.cs",
+        "PIM.Backend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Żądanie /api/fs/ls lub /api/fs/raw na ścieżkę z segmentem ARCHIWUM dla użytkownika o roli user zwraca HTTP 403 Forbidden",
+        "Próba obejścia przez notację 8.3 (np. ARCHIW~1) jest blokowana z kodem HTTP 403 Forbidden",
+        "Lista plików w /ls i /search jest automatycznie filtrowana na serwerze przed zwróceniem do użytkownika standardowego"
+      ]
+    },
+    {
+      "id": "BE-4",
+      "priority": "High",
+      "title": "Ochrona przed atakiem Account Lockout DoS",
+      "description": "Weryfikacja liczby nieudanych prób logowania w AuthService w oparciu o adres IP klienta przekazany z bramki w nagłówku X-PIM-Client-IP, zapobiegając blokadzie globalnej kont z jednego źródła.",
+      "files": [
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/AuthService.cs"
+      ],
+      "acceptance_criteria": [
+        "Nagłówek X-PIM-Client-IP jest używany jako klucz partycjonowania blokad w AuthService (zabezpieczony przed spoofingiem przez ApiKeyMiddleware)",
+        "5 nieudanych logowań z adresu IP A blokuje tylko próby z adresu IP A; logowanie tego samego użytkownika z adresu IP B działa prawidłowo",
+        "Udane logowanie resetuje licznik nieudanych prób dla danego adresu IP i loginu"
+      ]
+    },
+    {
+      "id": "BE-5",
+      "priority": "High",
+      "title": "Skanowanie uploadowanych plików przez Windows Defender / AMSI w kwarantannie",
+      "description": "Zapis każdego przesyłanego pliku w bezpiecznym katalogu kwarantanny (%TEMP%\\PIM_Quarantine), wykonanie skanu antywirusowego Windows Defender (MpCmdRun.exe) i przeniesienie na docelowy udział SMB dopiero po pomyślnej weryfikacji.",
+      "files": [
+        "PIM.Backend/Services/FileUploadService.cs"
+      ],
+      "acceptance_criteria": [
+        "Plik uploadowany trafia najpierw do tymczasowego folderu kwarantanny",
+        "Skaner antywirusowy jest wywoływany synchronicznie przed modyfikacją udziału sieciowego",
+        "Wykrycie złośliwego kodu lub błąd skanera natychmiast usuwa plik tymczasowy i zwraca HTTP 400 Bad Request",
+        "Czysty plik jest atomowo przenoszony do docelowego folderu za pomocą FileMode.CreateNew"
+      ]
+    },
+    {
+      "id": "BE-6",
+      "priority": "Medium",
+      "title": "Utwardzenie tokenów JWT (HS256, claims iss/aud, exp mandatory, 60m TTL)",
+      "description": "Skrócenie czasu życia tokenu sesyjnego do 60 minut, wymuszenie obecności i walidacji claimu exp, dodanie claims iss (PIM.Backend) i aud (PIM.Frontend) oraz weryfikacja poprawności nagłówka alg (HS256) i typ (JWT).",
+      "files": [
+        "PIM.Backend/Services/AuthService.cs"
+      ],
+      "acceptance_criteria": [
+        "Token JWT ma czas ważności dokładnie 60 minut (exp = now + 60m)",
+        "Walidator ValidateToken odrzuca tokeny bez daty ważności exp",
+        "Walidator sprawdza zgodność alg == 'HS256', typ == 'JWT', iss oraz aud",
+        "Wywołanie /logout umieszcza jti w IMemoryCache uniemożliwiając ponowne użycie"
+      ]
+    },
+    {
+      "id": "BE-7",
+      "priority": "Medium",
+      "title": "Eliminacja wycieków pełnych ścieżek fizycznych UNC",
+      "description": "Usunięcie ujawniania rootPath z odpowiedzi endpointu /api/fs/version oraz zamiana pełnych ścieżek fizycznych na ścieżki względne w obiektach FileItemDto i UploadResult.",
+      "files": [
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/FileUploadService.cs",
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "Odpowiedź /api/fs/version nie zawiera pola rootPath ani ścieżek fizycznych UNC",
+        "FileItemDto.Path zawiera ścieżkę względną zgodną z RelativePath, bez ujawniania \\\\srvfile\\zasoby\\...",
+        "UploadResult.FilePath zwraca ścieżkę względną pliku"
+      ]
+    },
+    {
+      "id": "BE-8",
+      "priority": "High",
+      "title": "Konfiguracja IIS web.config dla PIM.Backend",
+      "description": "Utworzenie pliku web.config dla PIM.Backend z obsługą AspNetCore in-process, blokadą czasowników unlisted (zezwolenie tylko na GET, HEAD, POST), wyłączeniem nagłówków Server/X-Powered-By oraz regułą ipSecurity dopuszczającą tylko IP serwera Frontend.",
+      "files": [
+        "PIM.Backend/web.config"
+      ],
+      "acceptance_criteria": [
+        "Plik PIM.Backend/web.config istnieje i zawiera konfigurację aspNetCore hostingModel='inprocess'",
+        "requestFiltering blokuje czasowniki inne niż GET, HEAD, POST oraz double escaping",
+        "customHeaders usuwa nagłówek X-Powered-By, a requestFiltering usuwa Server",
+        "ipSecurity allowUnlisted='false' ogranicza dostęp do adresu IP bramy Frontend"
+      ]
+    }
+  ],
+  "frontend_tasks": [
+    {
+      "id": "FE-1",
+      "priority": "High",
+      "title": "Sanityzacja HTML fail-closed przy użyciu DOMPurify",
+      "description": "Wymuszenie obsługi sanityzacji treści w trybie Fail-Closed za pomocą funkcji sanitizeOrFail rzucającej wyjątek w przypadku braku biblioteki DOMPurify przy podglądzie dokumentów DOCX, XLSX oraz opisów z Oracle.",
+      "files": [
+        "PIM.Frontend/wwwroot/index.html",
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "Brak jakichkolwiek fallbacków do niesanitized rawHtml",
+        "sanitizeOrFail rzuca Error jeśli DOMPurify jest niedostępny lub uszkodzony",
+        "Podgląd wyświetla bezpieczny komunikat 'Błąd podglądu' w razie wyjątku sanityzacji"
+      ]
+    },
+    {
+      "id": "FE-2",
+      "priority": "High",
+      "title": "Ekstrakcja skryptów inline z index.html do wwwroot/js/app.js",
+      "description": "Wydzielenie wszystkich bloków <script> z pliku index.html do dedykowanego zewnętrznego pliku statycznego wwwroot/js/app.js, pozostawiając w index.html jedynie bezpieczne odwołanie do skryptu.",
+      "files": [
+        "PIM.Frontend/wwwroot/index.html",
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "Plik index.html nie zawiera żadnych bloków kodu JavaScript wewnątrz znaczników <script>",
+        "Wszystkie funkcje logiki aplikacji znajdują się w pliku wwwroot/js/app.js",
+        "Aplikacja ładuje się i funkcjonuje bezbłędnie w przeglądarce"
+      ]
+    },
+    {
+      "id": "FE-3",
+      "priority": "Medium",
+      "title": "Zastąpienie zdarzeń inline onsubmit/onclick listenerami addEventListener",
+      "description": "Refaktoryzacja atrybutów inline zdarzeń w formularzach i przyciskach index.html na rzecz czystych listenerów addEventListener rejestrowanych w pliku app.js.",
+      "files": [
+        "PIM.Frontend/wwwroot/index.html",
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "Usunięto wszystkie atrybuty onsubmit= i onclick= ze znaczników HTML",
+        "Formularz logowania i pasek wyszukiwania są obsługiwane przez addEventListener('submit', ...)",
+        "Przełącznik ról i przyciski akcji są podpięte przez addEventListener('click', ...)"
+      ]
+    },
+    {
+      "id": "FE-4",
+      "priority": "High",
+      "title": "Migracja uwierzytelniania na ciasteczka HTTP-Only i czyszczenie sessionStorage",
+      "description": "Zaprzestanie zapisu surowego tokenu JWT w sessionStorage przeglądarki; przechowywanie w sessionStorage wyłącznie danych prezentacyjnych użytkownika (username, role, nopr).",
+      "files": [
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "sessionStorage nie zawiera tokenu JWT ani kluczy autoryzacyjnych",
+        "Zapytania fetch wysyłają żądania bez ręcznego nagłówka Authorization: Bearer w JS (przeglądarka dołącza ciasteczko __Host-pim automatycznie)",
+        "Wylogowanie czyści dane użytkownika z pamięci przeglądarki"
+      ]
+    },
+    {
+      "id": "FE-5",
+      "priority": "High",
+      "title": "Implementacja ochrony CSRF z nagłówkiem X-Requested-With: pim",
+      "description": "Dołączenie nagłówka X-Requested-With: pim do wszystkich żądań POST/mutujących w JS oraz weryfikacja obecności tego nagłówka w Gateway (PIM.Frontend/Program.cs).",
+      "files": [
+        "PIM.Frontend/wwwroot/js/app.js",
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Wszystkie zapytania POST (login, logout, upload, archive) w JS posiadają nagłówek X-Requested-With: pim",
+        "Gateway odrzuca żądania POST bez nagłówka X-Requested-With: pim ze statusem HTTP 403 Forbidden",
+        "Standardowe metody GET nie wymagają nagłówka CSRF"
+      ]
+    },
+    {
+      "id": "FE-6",
+      "priority": "High",
+      "title": "Implementacja translacji ciasteczka na Bearer JWT i obsługa sesji w Gateway",
+      "description": "Przeprojektowanie bramki PIM.Frontend do przechwytywania odpowiedzi logowania, ustawiania ciasteczka __Host-pim (HttpOnly, Secure, SameSite=Strict), translacji ciasteczka na nagłówek Authorization: Bearer przy przekazywaniu do Backend oraz czyszczenia ciasteczka przy /logout.",
+      "files": [
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Po pomyślnym /api/fs/login brama usuwa pole 'token' z ciała odpowiedzi JSON i dodaje nagłówek Set-Cookie: __Host-pim",
+        "Dla chronionych endpointów /api/fs/* brama odczytuje ciasteczko __Host-pim i wstrzykuje nagłówek Authorization: Bearer do żądania backendowego",
+        "Endpoint /api/fs/logout czyści ciasteczko sesyjne z przeglądarki",
+        "Brak ciasteczka i brak nagłówka Authorization skutkuje natychmiastowym statusem HTTP 401 z bramy"
+      ]
+    },
+    {
+      "id": "FE-7",
+      "priority": "High",
+      "title": "Zaostrzenie nagłówka Content-Security-Policy (CSP)",
+      "description": "Usunięcie flagi 'unsafe-inline' z dyrektywy script-src w middleware nagłówków bezpieczeństwa w PIM.Frontend/Program.cs po wydzieleniu skryptów do app.js.",
+      "files": [
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Nagłówek Content-Security-Policy zawiera dyrektywę script-src 'self' (brak 'unsafe-inline')",
+        "Wszystkie funkcjonalności interfejsu działają poprawnie bez naruszeń zasad CSP w konsoli deweloperskiej",
+        "Nagłówki X-Frame-Options, X-Content-Type-Options i Strict-Transport-Security są obecne"
+      ]
+    },
+    {
+      "id": "FE-8",
+      "priority": "High",
+      "title": "Konfiguracja IIS web.config dla PIM.Frontend",
+      "description": "Utworzenie pliku web.config dla PIM.Frontend z modułem AspNetCore in-process, blokadą niedozwolonych metod HTTP, ukryciem plików .pdb/.map/folderu logs oraz usunięciem nagłówka X-Powered-By.",
+      "files": [
+        "PIM.Frontend/web.config"
+      ],
+      "acceptance_criteria": [
+        "Plik PIM.Frontend/web.config istnieje i zawiera konfigurację aspNetCore hostingModel='inprocess'",
+        "requestFiltering blokuje czasowniki inne niż GET, HEAD, POST oraz ukrywa pliki wrażliwe",
+        "customHeaders usuwa nagłówek X-Powered-By, a requestFiltering usuwa Server"
+      ]
+    }
+  ]
+}
