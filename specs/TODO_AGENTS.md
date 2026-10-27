@@ -18,11 +18,11 @@
 | **ARCH-7** | 🏛️ Gemini Architect | **Architektura Bezpiecznego Strumieniowania Plików Graficznych (RFC 5987 / RFC 6266)** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md §1.5, §3.4, §5.2)` |
 | **BE-IMAGE-PREVIEW-1** | ⚙️ Gemini Backend Dev | **Bezpieczne kodowanie nagłówka Content-Disposition (RFC 5987) w /api/fs/raw** | 🔴 Krytyczny | `[x] Zrealizowane (PIM.Backend/Program.cs)` |
 | **BE-IMAGE-TEST-1** | ⚙️ Gemini Backend Dev | **Zestaw testów automatycznych strumieniowania plików ze znakami diakrytycznymi** | 🟠 Wysoki | `[x] Zrealizowane (tests/BackendTests - 93/93 PASS)` |
-| **FE-IMAGE-PREVIEW-1** | 🎨 Gemini Frontend Dev | **Odporność kliencka podglądu obrazów (weryfikacja res.ok, onerror, revokeObjectURL)** | 🟠 Wysoki | `[ ] Do wykonania (PIM.Frontend/wwwroot/js/app.js)` |
-| **FE-IMAGE-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests pod kątem odporności podglądu obrazów** | 🟡 Średni | `[ ] Do wykonania (tests/FrontendTests)` |
-| **FE-ROLE-1, FE-SEARCH-OPT-1** | 🎨 Gemini Frontend Dev | Zrealizowane zadania Frontend (brak przełącznika ról, debounced fast search) | 🟠 Wysoki | `[x] Zrealizowane (112/112 testów PASS)` |
+| **FE-IMAGE-PREVIEW-1** | 🎨 Gemini Frontend Dev | **Odporność kliencka podglądu obrazów (weryfikacja res.ok, onerror, revokeObjectURL)** | 🟠 Wysoki | `[x] Zrealizowane (PIM.Frontend/wwwroot/js/app.js)` |
+| **FE-IMAGE-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests pod kątem odporności podglądu obrazów** | 🟡 Średni | `[x] Zrealizowane (tests/FrontendTests - 117/117 PASS)` |
+| **FE-ROLE-1, FE-SEARCH-OPT-1** | 🎨 Gemini Frontend Dev | Zrealizowane zadania Frontend (brak przełącznika ról, debounced fast search) | 🟠 Wysoki | `[x] Zrealizowane (117/117 testów PASS)` |
 | **BE-ROLE-1, BE-SEARCH-OPT-1** | ⚙️ Gemini Backend Dev | Zrealizowane zadania Backend (niezmienna tożsamość, Oracle Index + SMB) | 🔴 Krytyczny | `[x] Zrealizowane (87/87 testów PASS)` |
-| **QA-AUD-4** | 🛡️ Claude Code QA (RO) | Całościowy audyt wdrożenia naprawy podglądu zdjęć i odporności na błędy Kestrel | 🔍 Audyt | `[ ] Gotowe po zakończeniu BE i FE` |
+| **QA-AUD-4** | 🛡️ Claude Code QA (RO) | Całościowy audyt wdrożenia naprawy podglądu zdjęć i odporności na błędy Kestrel | 🔍 Audyt | `[ ] Gotowe do weryfikacji QA (BE i FE zakończone - 93 BE + 117 FE PASS)` |
 
 ---
 

@@ -496,7 +496,7 @@
     {
       "id": "FE-IMAGE-PREVIEW-1",
       "priority": "High",
-      "status": "ReadyForImplementation",
+      "status": "Completed",
       "title": "Odporność kliencka i walidacja odpowiedzi przy podglądzie obrazów i multimediów w app.js",
       "description": "Wprowadzenie asercji if (!res.ok) przed deserializacją odpowiedzi do Bloba w funkcji renderFilePreview w PIM.Frontend/wwwroot/js/app.js dla sekcji kind === 'image', 'video' oraz 'audio'. Zabezpieczenie przed tworzeniem Bloba z obiektów błędów JSON (HTTP 4xx/5xx). Dodanie handlera previewImg.onerror oraz zagwarantowanie zwalniania URL.revokeObjectURL.",
       "files": [
@@ -511,7 +511,7 @@
     {
       "id": "FE-IMAGE-TEST-1",
       "priority": "Medium",
-      "status": "ReadyForImplementation",
+      "status": "Completed",
       "title": "Aktualizacja i rozszerzenie testów FrontendTests pod kątem odporności podglądu obrazów",
       "description": "Rozszerzenie testów automatycznych w tests/FrontendTests/Program.cs o weryfikację asercji res.ok dla kind === 'image' oraz obsługi błędów ładowania obrazu w app.js.",
       "files": [

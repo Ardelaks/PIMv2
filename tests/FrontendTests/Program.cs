@@ -65,6 +65,7 @@ class Program
         TestFE_PdfPreviewAndDepthHardening(repoRoot);
         TestFE_RoleImmutabilityAndBadge(repoRoot);
         TestFE_FastProductSearchAndDebounce(repoRoot);
+        TestFE_ImagePreviewResilience(repoRoot);
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -436,6 +437,36 @@ class Program
 
         // 4. Rate Limiting w Gateway dla wyszukiwania
         Assert(programCsContent.Contains("searchLimit") || programCsContent.Contains("/api/fs/products/search"), "Gateway konfiguruje dedykowaną partycję limitowania zapytań wyszukiwania");
+        Console.WriteLine();
+    }
+
+    static void TestFE_ImagePreviewResilience(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-IMAGE-1] Odporność kliencka podglądu obrazów i multimediów (res.ok, onerror) ---");
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var appJs = File.ReadAllText(appJsPath);
+
+        // 1. Sprawdzenie obecności weryfikacji !res.ok w sekcji kind === 'image'
+        Assert(appJs.Contains("kind === 'image'") && appJs.Contains("showEmptyPreview(`Błąd podglądu obrazu (status ${res.status})`);"),
+            "Podgląd obrazów weryfikuje status odpowiedzi HTTP (!res.ok) przed wywołaniem res.blob()");
+
+        // 2. Sprawdzenie obsługi previewImg.onerror
+        Assert(appJs.Contains("previewImg.onerror"),
+            "Obiekt previewImg posiada zarejestrowaną obsługę błędu dekodowania onerror");
+
+        // 3. Sprawdzenie zwalniania zasobów URL.revokeObjectURL
+        Assert(appJs.Contains("URL.revokeObjectURL(activeMediaObjectUrl)"),
+            "Skrypt poprawnie zwalnia zasoby activeMediaObjectUrl zapobiegając wyciekom pamięci");
+
+        // 4. Sprawdzenie weryfikacji !res.ok dla wideo i audio
+        Assert(appJs.Contains("Błąd podglądu wideo (status ${res.status})") &&
+               appJs.Contains("Błąd podglądu audio (status ${res.status})"),
+            "Podgląd audio i wideo również weryfikuje status odpowiedzi !res.ok");
+
+        // 5. Sprawdzenie czyszczenia zasobów w hideAllPreviews
+        Assert(appJs.Contains("previewImg.src = ''") && appJs.Contains("previewImg.onerror = null"),
+            "hideAllPreviews czyści źródło obrazu i derejestruje handler błędu onerror");
         Console.WriteLine();
     }
 }

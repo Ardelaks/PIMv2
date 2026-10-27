@@ -1159,20 +1159,41 @@ async function renderFilePreview(item, meta) {
     else if (kind === 'image') {
         try {
             const res = await authenticatedFetch(rawUrl);
+            if (!res.ok) {
+                showEmptyPreview(`Błąd podglądu obrazu (status ${res.status})`);
+                return;
+            }
             const blob = await res.blob();
-            if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+            if (activeMediaObjectUrl) {
+                URL.revokeObjectURL(activeMediaObjectUrl);
+                activeMediaObjectUrl = null;
+            }
             activeMediaObjectUrl = URL.createObjectURL(blob);
+
+            // Obsługa błędu renderowania uszkodzonego pliku graficznego
+            previewImg.onerror = () => {
+                showEmptyPreview("Błąd ładowania obrazu (plik uszkodzony lub nieobsługiwany format)");
+            };
+
             previewImg.src = activeMediaObjectUrl;
             previewImageContainer.classList.remove('hidden');
-        } catch {
+        } catch (err) {
+            console.error("Błąd podglądu obrazu:", err);
             showEmptyPreview("Błąd podglądu obrazu");
         }
     }
     else if (kind === 'video') {
         try {
             const res = await authenticatedFetch(rawUrl);
+            if (!res.ok) {
+                showEmptyPreview(`Błąd podglądu wideo (status ${res.status})`);
+                return;
+            }
             const blob = await res.blob();
-            if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+            if (activeMediaObjectUrl) {
+                URL.revokeObjectURL(activeMediaObjectUrl);
+                activeMediaObjectUrl = null;
+            }
             activeMediaObjectUrl = URL.createObjectURL(blob);
             previewVideo.src = activeMediaObjectUrl;
             previewVideo.classList.remove('hidden');
@@ -1184,8 +1205,15 @@ async function renderFilePreview(item, meta) {
     else if (kind === 'audio') {
         try {
             const res = await authenticatedFetch(rawUrl);
+            if (!res.ok) {
+                showEmptyPreview(`Błąd podglądu audio (status ${res.status})`);
+                return;
+            }
             const blob = await res.blob();
-            if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
+            if (activeMediaObjectUrl) {
+                URL.revokeObjectURL(activeMediaObjectUrl);
+                activeMediaObjectUrl = null;
+            }
             activeMediaObjectUrl = URL.createObjectURL(blob);
             previewAudio.src = activeMediaObjectUrl;
             previewAudio.classList.remove('hidden');
@@ -1342,14 +1370,20 @@ function hideAllPreviews() {
     if (previewDocxContainer) previewDocxContainer.classList.add('hidden');
     if (previewExcelContainer) previewExcelContainer.classList.add('hidden');
     if (previewImageContainer) previewImageContainer.classList.add('hidden');
+    if (previewImg) {
+        previewImg.src = '';
+        previewImg.onerror = null;
+    }
     if (previewMediaContainer) previewMediaContainer.classList.add('hidden');
     if (previewVideo) {
         previewVideo.classList.add('hidden');
         previewVideo.pause();
+        previewVideo.src = '';
     }
     if (previewAudio) {
         previewAudio.classList.add('hidden');
         previewAudio.pause();
+        previewAudio.src = '';
     }
     if (previewPdfContainer) previewPdfContainer.classList.add('hidden');
     if (previewPdfFrame) previewPdfFrame.src = 'about:blank';
