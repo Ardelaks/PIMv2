@@ -19,11 +19,11 @@
 | **BE-ORACLE-BIND-1** | ⚙️ Gemini Backend Dev | **Ustawienie cmd.BindByName = true i jawnego typowania parametrów w SearchProducts** | 🔴 Krytyczny | `[x] Zrealizowane` |
 | **BE-ORACLE-MOCK-FAILSAFE-1** | ⚙️ Gemini Backend Dev | **Utwardzenie fallbacku wyszukiwania — eliminacja cichego maskowania awarii bazy Oracle** | 🟠 Wysoki | `[x] Zrealizowane` |
 | **BE-ORACLE-TEST-1** | ⚙️ Gemini Backend Dev | **Testy automatyczne BackendTests weryfikujące wiązanie parametrów po nazwie w zapytaniach SQL** | 🟠 Wysoki | `[x] Zrealizowane` |
-| **FE-CSS-POPUP-1** | 🎨 Gemini Frontend Dev | **Wdrożenie żelaznych reguł Defensive CSS dla #fast-search-dropdown w index.html** | 🔴 Krytyczny | `[ ] Do realizacji` |
-| **FE-TAILWIND-SYNC-1** | 🎨 Gemini Frontend Dev | **Synchronizacja brakujących klas utility w tailwind.min.css (absolute, right-0, max-h-80)** | 🟠 Wysoki | `[ ] Do realizacji` |
-| **FE-UI-SEARCH-LAYOUT-1** | 🎨 Gemini Frontend Dev | **Hermetyzacja pozycjonowania dropdowna w DOM i ochrona geometrii paska narzędziowego** | 🟠 Wysoki | `[ ] Do realizacji` |
-| **FE-TEST-POPUP-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests dla odporności arkusza CSS i layoutu** | 🟠 Wysoki | `[ ] Do realizacji` |
-| **QA-AUD-6** | 🛡️ Claude Code QA (RO) | Audyt eliminacji błędu ORA-01008 oraz weryfikacja stabilności UI popovera w przeglądarce | 🔍 Audyt | `[ ] Oczekuje na wdrożenie BE i FE` |
+| **FE-CSS-POPUP-1** | 🎨 Gemini Frontend Dev | **Wdrożenie żelaznych reguł Defensive CSS dla #fast-search-dropdown w index.html** | 🔴 Krytyczny | `[x] Zrealizowane` |
+| **FE-TAILWIND-SYNC-1** | 🎨 Gemini Frontend Dev | **Synchronizacja brakujących klas utility w tailwind.min.css (absolute, right-0, max-h-80)** | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-UI-SEARCH-LAYOUT-1** | 🎨 Gemini Frontend Dev | **Hermetyzacja pozycjonowania dropdowna w DOM i ochrona geometrii paska narzędziowego** | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-TEST-POPUP-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests dla odporności arkusza CSS i layoutu** | 🟠 Wysoki | `[x] Zrealizowane` |
+| **QA-AUD-6** | 🛡️ Claude Code QA (RO) | Audyt eliminacji błędu ORA-01008 oraz weryfikacja stabilności UI popovera w przeglądarce | 🔍 Audyt | `[ ] Gotowe do audytu QA (BE i FE ukończone)` |
 
 ---
 

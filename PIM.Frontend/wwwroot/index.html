@@ -96,6 +96,29 @@
         .excel-table tr:hover {
             background-color: #1e293b/60;
         }
+
+        /* Żelazne reguły Defensive CSS dla kontenera wyszukiwania szybkiego Oracle (FE-CSS-POPUP-1) */
+        #fast-search-dropdown {
+            position: absolute !important;
+            top: calc(100% + 4px) !important;
+            right: 0 !important;
+            width: 26rem !important;
+            max-width: calc(100vw - 2rem) !important;
+            z-index: 100 !important;
+        }
+
+        #fast-search-results {
+            max-height: 20rem !important;
+            overflow-y: auto !important;
+        }
+
+        /* Stabilizacja wysokości sekcji lewego panelu */
+        .panel-files-section {
+            height: 72% !important;
+        }
+        .panel-oracle-section {
+            height: 28% !important;
+        }
     </style>
 </head>
 <body class="h-full flex flex-col font-sans overflow-hidden select-none bg-slate-950">
@@ -252,7 +275,7 @@
         <!-- Left Panel: File Explorer List (72% Top) + Metadata / Oracle Inspector (28% Bottom) -->
         <section class="w-1/2 flex flex-col border-r border-slate-800 bg-slate-900/40 overflow-hidden">
             <!-- Top Section: Status Bar & File Table (72% Height) -->
-            <div class="h-[72%] flex flex-col overflow-hidden border-b border-slate-800">
+            <div class="h-[72%] panel-files-section flex flex-col overflow-hidden border-b border-slate-800">
                 <div class="bg-slate-950 border-b border-slate-800 px-3 py-1.5 flex justify-between items-center text-xs text-slate-400 shrink-0 min-w-0">
                     <span id="list-status" class="font-mono min-w-0 truncate">Ładowanie...</span>
                     <span id="current-dir-display" class="font-mono text-[11px] truncate max-w-md text-slate-500 min-w-0"></span>
@@ -287,7 +310,7 @@
             </div>
 
             <!-- Bottom Section: Inspector / Metadata & Oracle Panel (28% Height) -->
-            <div class="h-[28%] flex flex-col bg-slate-950 overflow-hidden">
+            <div class="h-[28%] panel-oracle-section flex flex-col bg-slate-950 overflow-hidden">
                 <!-- Inspector Header Tabs (Oracle SQL tab active by default) -->
                 <!-- Inspector Header -->
                 <div class="bg-slate-900 px-3 py-1.5 border-b border-slate-800 flex items-center justify-between text-xs font-semibold text-slate-300 shrink-0">

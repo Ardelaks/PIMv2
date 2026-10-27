@@ -67,6 +67,7 @@ class Program
         TestFE_FastProductSearchAndDebounce(repoRoot);
         TestFE_ImagePreviewResilience(repoRoot);
         TestFE_SearchLayoutAndInteractionResilience(repoRoot);
+        TestFE_SearchPopupDefensiveCssAndTailwindSync(repoRoot);
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -522,6 +523,69 @@ class Program
             "Pasek stanu informuje użytkownika o osiągnięciu twardego limitu 500 rekordów wyszukiwania SMB");
         Assert(jsContent.Contains("max 25 z ERP"),
             "Nagłówek dropdowna szybkiego wyszukiwania Oracle informuje o nałożonym limicie (max 25 z ERP)");
+        Console.WriteLine();
+    }
+
+    static void TestFE_SearchPopupDefensiveCssAndTailwindSync(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-CSS-POPUP-1, FE-TAILWIND-SYNC-1] Odporność stylów CSS popovera szybkiego wyszukiwania ---");
+
+        var indexPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "index.html");
+        Assert(File.Exists(indexPath), "Plik wwwroot/index.html istnieje");
+        var indexContent = File.ReadAllText(indexPath);
+
+        var tailwindPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "css", "tailwind.min.css");
+        Assert(File.Exists(tailwindPath), "Plik wwwroot/css/tailwind.min.css istnieje");
+        var tailwindContent = File.ReadAllText(tailwindPath);
+
+        // 1. [FE-CSS-POPUP-1] Żelazne reguły Defensive CSS dla #fast-search-dropdown w index.html
+        Assert(indexContent.Contains("#fast-search-dropdown {") &&
+               indexContent.Contains("position: absolute !important;") &&
+               indexContent.Contains("right: 0 !important;") &&
+               indexContent.Contains("top: calc(100% + 4px) !important;") &&
+               indexContent.Contains("z-index: 100 !important;"),
+            "Defensive CSS w index.html wymusza position: absolute, right: 0 oraz z-index: 100 dla #fast-search-dropdown");
+
+        Assert(indexContent.Contains("max-width: calc(100vw - 2rem) !important;") &&
+               indexContent.Contains("width: 26rem !important;"),
+            "Defensive CSS w index.html ogranicza szerokość #fast-search-dropdown i chroni przed rozpychaniem okna");
+
+        // 2. [FE-CSS-POPUP-1] Żelazne reguły Defensive CSS dla #fast-search-results w index.html
+        Assert(indexContent.Contains("#fast-search-results {") &&
+               indexContent.Contains("max-height: 20rem !important;") &&
+               indexContent.Contains("overflow-y: auto !important;"),
+            "Defensive CSS w index.html wymusza max-height: 20rem oraz overflow-y: auto dla #fast-search-results");
+
+        // 3. [FE-CSS-POPUP-1] Sztywne podziały paneli lewych w Defensive CSS i DOM
+        Assert(indexContent.Contains(".panel-files-section {") && indexContent.Contains("height: 72% !important;"),
+            "Defensive CSS definiuje klasę .panel-files-section o wysokości 72% !important");
+        Assert(indexContent.Contains(".panel-oracle-section {") && indexContent.Contains("height: 28% !important;"),
+            "Defensive CSS definiuje klasę .panel-oracle-section o wysokości 28% !important");
+        Assert(indexContent.Contains("panel-files-section") && indexContent.Contains("h-[72%]"),
+            "Kontener tabeli plików w index.html posiada klasę panel-files-section");
+        Assert(indexContent.Contains("panel-oracle-section") && indexContent.Contains("h-[28%]"),
+            "Kontener panelu Oracle w index.html posiada klasę panel-oracle-section");
+
+        // 4. [FE-TAILWIND-SYNC-1] Obecność brakujących klas utility w tailwind.min.css
+        Assert(tailwindContent.Contains(".absolute{position:absolute}"),
+            "Plik tailwind.min.css zawiera klasę utility .absolute");
+        Assert(tailwindContent.Contains(".top-full{top:100%}"),
+            "Plik tailwind.min.css zawiera klasę utility .top-full");
+        Assert(tailwindContent.Contains(".right-0{right:0px}") || tailwindContent.Contains(".right-0{right:0}"),
+            "Plik tailwind.min.css zawiera klasę utility .right-0");
+        Assert(tailwindContent.Contains(".max-h-80{max-height:20rem}"),
+            "Plik tailwind.min.css zawiera klasę utility .max-h-80");
+        Assert(tailwindContent.Contains(".h-\\[72\\%\\]{height:72%}"),
+            "Plik tailwind.min.css zawiera klasę utility .h-[72%]");
+        Assert(tailwindContent.Contains(".h-\\[28\\%\\]{height:28%}"),
+            "Plik tailwind.min.css zawiera klasę utility .h-[28%]");
+
+        // 5. [FE-UI-SEARCH-LAYOUT-1] Hermetyzacja i flexbox paska nawigacyjnego
+        Assert(indexContent.Contains("<div class=\"flex items-center gap-2 relative\">"),
+            "Kontener nadrzędny pola wyszukiwania i dropdowna posiada pozycjonowanie relative");
+        Assert(indexContent.Contains("shrink-0") && indexContent.Contains("bg-slate-900/90"),
+            "Pasek nawigacyjny posiada klasę shrink-0 chroniącą przed rozszerzeniem geometrii");
+
         Console.WriteLine();
     }
 }
