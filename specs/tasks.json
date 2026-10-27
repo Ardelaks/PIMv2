@@ -1,8 +1,8 @@
 {
   "project_name": "PIM (Product Information Management)",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "architecture_model": "Two-Tier IIS Deployment (DMZ Gateway + Internal LAN API)",
-  "target_objective": "Wyłączenie możliwości przełączania się pomiędzy rolami oraz przyśpieszenie wyszukiwania towaru",
+  "target_objective": "Naprawa błędu podglądu plików ze zdjęciami (RFC 5987 / RFC 6266 non-ASCII header encoding) oraz utwardzenie odporności interfejsu użytkownika",
   "security_qa_mode": "READ_ONLY",
   "backend_tasks": [
     {
@@ -98,23 +98,22 @@
         "Token bez nagłówka alg=HS256 lub z algorytmem 'none' jest odrzucany z kodem false",
         "Token bez claimu exp jest natychmiast odrzucany",
         "Czas ważności tokenu jest ograniczony do 60 minut",
-        "Token unieważniony przez /logout zostaje zapisany w IMemoryCache i jest natychmiast odrzucany"
+        "Token unieważniony w /logout trafia na czarną listę i jest natychmiast odrzucany"
       ]
     },
     {
       "id": "BE-7",
       "priority": "High",
       "status": "Completed",
-      "title": "Eliminacja wycieków pełnych ścieżek fizycznych UNC z API",
-      "description": "Usunięcie ujawniania fizycznych ścieżek UNC (\\\\srvfile\\zasoby\\...) w odpowiedziach API /ls, /search, /version oraz zastąpienie ich ścieżkami względnymi.",
+      "title": "Eliminacja wycieków pełnych ścieżek UNC w API",
+      "description": "Zapewnienie, że endpointy /version, /upload, /archive oraz DTO zwracają wyłącznie relatywne ścieżki plików, eliminując ujawnianie fizycznych ścieżek sieciowych korporacyjnych serwerów plików (np. \\\\srvfile\\zasoby...).",
       "files": [
-        "PIM.Backend/Services/FileSystemService.cs",
-        "PIM.Backend/Program.cs"
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/FileUploadService.cs"
       ],
       "acceptance_criteria": [
-        "Endpoint /version nie zwraca parametru rootPath",
-        "Wszystkie elementy FileItemDto zwracają Path jako ścieżkę względną od katalogu głównego",
-        "Pomyślny upload zwraca ścieżkę względną pliku"
+        "Endpoint /version nie zwraca pola rootPath",
+        "UploadResult oraz ArchiveResult zwracają pole FilePath w formacie relatywnym (np. \\PRODUCENT\\INDEKS\\plik.pdf)"
       ]
     },
     {
@@ -122,32 +121,31 @@
       "priority": "High",
       "status": "Completed",
       "title": "Utwardzenie IIS web.config dla PIM.Backend",
-      "description": "Utworzenie produkcyjnego pliku web.config dla PIM.Backend z hostingModel='inprocess', ograniczeniem metod HTTP (tylko GET, HEAD, POST), blokadą ipSecurity wyłącznie dla bramki DMZ oraz ukryciem nagłówków serwera.",
+      "description": "Konfiguracja web.config dla serwera Maszyny 2: inprocess hosting, wyłączenie stdoutLog, usunięcie nagłówków Server i X-Powered-By, blokada metod innych niż GET, HEAD, POST, blokada plików .pdb i .map oraz restrykcja ipSecurity.",
       "files": [
         "PIM.Backend/web.config",
         "PIM.Backend/PIM.Backend.csproj"
       ],
       "acceptance_criteria": [
-        "PIM.Backend/web.config zawiera konfigurację hostingModel='inprocess'",
-        "requestFiltering blokuje niebezpieczne metody HTTP i rozszerzenia plików (.pdb, .map)",
-        "ipSecurity zawiera regułę zezwalającą wyłącznie na IP bramki DMZ"
+        "Plik web.config istnieje w PIM.Backend i jest kopiowany przy publikacji",
+        "Metody HTTP inne niż GET, HEAD, POST są blokowane na poziomie IIS",
+        "Nagłówki identyfikujące serwer są usuwane z odpowiedzi",
+        "Dostęp do plików symboli .pdb i map jest zablokowany"
       ]
     },
     {
       "id": "BE-RAW-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw (Q-05 / PDF Preview)",
-      "description": "Zastąpienie pustych bloków catch w endpointcie /api/fs/raw ustrukturyzowanym logowaniem z kodem errorId, jawnym zwracaniem kodów HTTP 403, 404, 500 w formacie JSON oraz nagłówka Cache-Control: no-store.",
+      "title": "Obsługa błędów, unikalny errorId i nagłówki w /api/fs/raw (Q-05 / PDF Preview)",
+      "description": "Zabezpieczenie endpointu /api/fs/raw: zwrot błędu z identyfikatorem errorId w formacie JSON ze statusem 500 przy błędach I/O, zwrot 404 z JSON przy braku pliku, nagłówki Cache-Control: no-store oraz weryfikacja MIME application/pdf.",
       "files": [
-        "PIM.Backend/Program.cs",
-        "PIM.Backend/Services/FileSystemService.cs"
+        "PIM.Backend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Odpowiedź ze strumieniem binarnym pliku PDF zawiera nagłówek Content-Type: application/pdf oraz Cache-Control: no-store",
-        "Błąd braku pliku zwraca HTTP 404 z obiektem JSON zawierającym komunikat błędu",
-        "Błąd I/O lub awaria serwera zwraca HTTP 500 z kodem błędu errorId",
-        "Strumieniowanie inline dla PDF posiada nagłówek Content-Disposition: inline; filename=..."
+        "Odpowiedź z /raw zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate",
+        "Brak pliku zwraca HTTP 404 z czytelnym obiektem JSON zamiast pustej odpowiedzi",
+        "Awaria odczytu zwraca HTTP 500 z unikalnym identyfikatorem błędu errorId"
       ]
     },
     {
@@ -155,28 +153,28 @@
       "priority": "High",
       "status": "Completed",
       "title": "Blokada Path Traversal w wyszukiwarce /api/fs/search (S-01)",
-      "description": "Dodanie weryfikacji parametru query w FileSystemService oraz FastSearchDirectory pod kątem sekwencji '..', '\\', '/' oraz symboli wieloznacznych, wraz z asercją kotwicy canonicalRoot.",
+      "description": "Weryfikacja parametru query w Program.cs pod kątem sekwencji traversal ('..', '\\', '/', znaków kontrolnych) oraz zakotwiczenie przeszukiwania w korzeniu rootPath.",
       "files": [
-        "PIM.Backend/Services/FileSystemService.cs",
-        "PIM.Backend/Program.cs"
+        "PIM.Backend/Program.cs",
+        "PIM.Backend/Services/FileSystemService.cs"
       ],
       "acceptance_criteria": [
-        "Parametr query zawierający znaki '\\', '/', ':', '..' lub '\\0' rzuca ArgumentException i zwraca HTTP 400 Bad Request",
-        "FastSearchDirectory pomija wszystkie pliki i katalogi leżące poza zdefiniowanym korzeniem zasobów",
-        "Próba wyjścia poza katalog bazowy jest w 100% blokowana"
+        "Parametr query zawierający sekwencje traversal zwraca HTTP 400 Bad Request",
+        "Wyszukiwarka FastSearchDirectory nie pozwala na wyjście poza folder bazowy"
       ]
     },
     {
       "id": "BE-CACHE-1",
       "priority": "Medium",
       "status": "Completed",
-      "title": "Dedykowana pamięć podręczna bezpieczeństwa dla tokenów i blokad (S-04)",
-      "description": "Rejestracja odizolowanej instancji IMemoryCache dla AuthService z flagą Priority = CacheItemPriority.NeverRemove dla unieważnionych tokenów i liczników lockout, chroniąc przed atakami Cache Eviction DoS.",
+      "title": "Dedykowana pamięć podręczna bezpieczeństwa (S-04)",
+      "description": "Wydzielenie osobnej instancji IMemoryCache dla AuthService dedykowanej dla unieważnionych tokenów i liczników lockout, z priorytetem wpisów NeverRemove w celu ochrony przed Cache Eviction DoS.",
       "files": [
         "PIM.Backend/Program.cs",
         "PIM.Backend/Services/AuthService.cs"
       ],
       "acceptance_criteria": [
+        "AuthService korzysta z odizolowanej pamięci podręcznej od cache plików i zapytań",
         "Wpisy unieważnionych tokenów jti są zapisywane z priorytetem NeverRemove",
         "Zalanie pamięci podręcznej losowymi zapytaniami nie usuwa aktywnych wpisów czarnej listy tokenów ani blokad lockout"
       ]
@@ -228,6 +226,38 @@
         "Wpisy cache posiadają ograniczenie rozmiaru i określony czas życia (TTL)",
         "Pamięć podręczna jest czyszczona przy zdarzeniach aktualizacji lub wygaśnięciu"
       ]
+    },
+    {
+      "id": "BE-IMAGE-PREVIEW-1",
+      "priority": "Critical",
+      "status": "ReadyForImplementation",
+      "title": "Bezpieczne kodowanie nagłówka Content-Disposition (RFC 5987 / RFC 6266) w /api/fs/raw dla plików z polskimi znakami",
+      "description": "Zastąpienie interpolacji ciągu w nagłówku Content-Disposition w PIM.Backend/Program.cs (linia ~480) użyciem typu Microsoft.Net.Http.Headers.ContentDispositionHeaderValue oraz metody SetHttpFileName. Rozwiązuje błąd Kestrel 'System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118' dla plików ze znakami narodowymi (np. 2433_ZDJĘCIE.png, 50489_ZDJĘCIE.JPG, KOSZ_ŁĄKA.png).",
+      "files": [
+        "PIM.Backend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Nagłówek Content-Disposition dla plików inline formatowany jest przy użyciu Microsoft.Net.Http.Headers.ContentDispositionHeaderValue i SetHttpFileName",
+        "Wartość nagłówka HTTP zawiera wyłącznie legalne znaki US-ASCII (brak znaków o kodach > 127)",
+        "Żądanie GET /api/fs/raw dla plików zawierających polskie znaki diakrytyczne nie rzuca błędu 0x0118 w Kestrel i zwraca HTTP 200 ze strumieniem pliku",
+        "Odpowiedź zawiera parametr filename*=UTF-8''... poprawnie kodujący pełną nazwę pliku"
+      ]
+    },
+    {
+      "id": "BE-IMAGE-TEST-1",
+      "priority": "High",
+      "status": "ReadyForImplementation",
+      "title": "Zestaw testów automatycznych weryfikujących strumieniowanie plików ze znakami diakrytycznymi (BackendTests)",
+      "description": "Aktualizacja i rozszerzenie testów w tests/BackendTests/Program.cs (metoda TestBE_RAW_ObslugaBledowStrumieniowania oraz dedykowany test kodowania nagłówka Content-Disposition) o weryfikację, że nazwy plików ze znakami diakrytycznymi są poprawnie kodowane zgodnie ze standardem RFC 5987 / RFC 6266.",
+      "files": [
+        "tests/BackendTests/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Test jednostkowy sprawdza formatowanie nagłówka Content-Disposition dla plików z polskimi znakami diakrytycznymi (np. 2433_ZDJĘCIE.png)",
+        "Asercja potwierdza brak bajtów spoza US-ASCII (char > 127) w wygenerowanym ciągu nagłówkowym",
+        "Asercja potwierdza obecność parametru filename*=UTF-8'' z poprawnym kodowaniem procentowym",
+        "Wszystkie testy w projekcie BackendTests kończą się statusem PASS (0 failed)"
+      ]
     }
   ],
   "frontend_tasks": [
@@ -252,78 +282,75 @@
       "id": "FE-2",
       "priority": "High",
       "status": "Completed",
-      "title": "Ekstrakcja skryptów inline JavaScript z index.html do wwwroot/js/app.js",
-      "description": "Wydzielenie całego bloku skryptów JavaScript z pliku wwwroot/index.html do dedykowanego pliku wwwroot/js/app.js, umożliwiając całkowite wyeliminowanie flagi 'unsafe-inline' z dyrektywy script-src w CSP.",
+      "title": "Ekstrakcja inline JS z index.html do wwwroot/js/app.js",
+      "description": "Przeniesienie wszystkich bloków skryptowych z pliku index.html do osobnego pliku app.js, przygotowując kod pod ścisłą politykę Content-Security-Policy bez flagi 'unsafe-inline'.",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Plik index.html nie zawiera żadnych bloków <script> z kodem inline",
-        "Wszystkie skrypty ładowane są wyłącznie z dedykowanych plików zewnętrznych z atrybutem src",
-        "Aplikacja zachowuje 100% dotychczasowej funkcjonalności"
+        "Plik index.html nie zawiera żadnych bloków <script> z kodem inline (wyłącznie znaczniki <script src=...>)",
+        "Cała logika aplikacji SPA działa poprawnie z pliku app.js"
       ]
     },
     {
       "id": "FE-3",
       "priority": "High",
       "status": "Completed",
-      "title": "Zastąpienie zdarzeń inline listenerami addEventListener",
-      "description": "Usunięcie wszystkich atrybutów zdarzeń inline (onsubmit, onclick, onchange) z pliku index.html oraz zastąpienie ich nowoczesnymi listenerami addEventListener w app.js.",
+      "title": "Zastąpienie zdarzeń inline nowoczesnymi listenerami addEventListener",
+      "description": "Usunięcie wszystkich atrybutów zdarzeń HTML (onclick, onsubmit, onchange) z szablonu index.html i rejestracja listenerów programistycznie za pomocą addEventListener w app.js.",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Brak jakichkolwiek atrybutów inline on* w pliku index.html",
-        "Wszystkie przyciski, formularze i wiersze tabeli plików zarejestrowane przez addEventListener",
-        "Nawigacja klawiaturą (strzałki, Enter, Escape) w pełni sprawna"
+        "Plik index.html nie zawiera żadnego atrybutu on*",
+        "Wszystkie akcje (formularz logowania, upload, wylogowanie, nawigacja) działają w oparciu o addEventListener"
       ]
     },
     {
       "id": "FE-4",
       "priority": "High",
       "status": "Completed",
-      "title": "Usunięcie tokenu JWT z pamięci przeglądarki (sessionStorage)",
-      "description": "Eliminacja przechowywania surowego tokenu JWT w sessionStorage oraz wyeliminowanie przesyłania nagłówka Authorization: Bearer w kodzie JavaScript. Przejście na model bezpiecznych ciasteczek HttpOnly.",
+      "title": "Usunięcie tokenu JWT z sessionStorage i pamięci klienta",
+      "description": "Modyfikacja obsługi logowania w app.js: usunięcie przechowywania surowego tokenu JWT w sessionStorage oraz usunięcie pola token z obiektu currentUser, chroniąc tożsamość przed kradzieżą przez XSS.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "sessionStorage przechowuje wyłącznie podstawowe dane profilu (username, role, nopr), bez surowego tokenu JWT",
-        "authenticatedFetch korzysta z credentials: 'same-origin' i nie wstrzykuje ręcznie nagłówka Authorization",
-        "Wylogowanie czyści dane profilowe z sessionStorage"
+        "sessionStorage przechowuje profil użytkownika wyłącznie z polami: username, role, nopr",
+        "Żaden fragment kodu JavaScript nie ma dostępu do surowego tokenu JWT",
+        "Funkcja authenticatedFetch korzysta z mechanizmu ciasteczek sesyjnych (credentials: 'same-origin')"
       ]
     },
     {
       "id": "FE-5",
       "priority": "High",
       "status": "Completed",
-      "title": "Ochrona przed atakami CSRF z nagłówkiem X-Requested-With",
-      "description": "Konfiguracja bramki Gateway w PIM.Frontend/Program.cs weryfikującej obecność nagłówka X-Requested-With: pim dla wszystkich zapytań mutujących stan (POST) oraz automatyczne dołączanie go w app.js.",
+      "title": "Ochrona przed atakami CSRF za pomocą nagłówka X-Requested-With",
+      "description": "Wymuszenie nagłówka X-Requested-With: pim we wszystkich żądaniach mutujących (POST, PUT, PATCH, DELETE) w authenticatedFetch oraz weryfikacja nagłówka na bramce Gateway w PIM.Frontend/Program.cs.",
       "files": [
-        "PIM.Frontend/Program.cs",
-        "PIM.Frontend/wwwroot/js/app.js"
+        "PIM.Frontend/wwwroot/js/app.js",
+        "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "authenticatedFetch automatycznie dołącza nagłówek X-Requested-With: pim do każdego żądania POST",
-        "Gateway odrzuca zapytania mutujące bez nagłówka CSRF ze statusem HTTP 403 Forbidden"
+        "authenticatedFetch automatycznie wstrzykuje nagłówek X-Requested-With: pim do metod mutujących stan",
+        "Gateway weryfikuje obecność nagłówka i odrzuca żądania bez niego ze statusem HTTP 403 Forbidden"
       ]
     },
     {
       "id": "FE-6",
       "priority": "High",
       "status": "Completed",
-      "title": "Obsługa ciasteczka __Host-pim i translacja tożsamości na poziomie Gateway",
-      "description": "Implementacja w PIM.Frontend/Program.cs przechwytywania odpowiedzi logowania, zapisu tokenu w ciasteczku __Host-pim (HttpOnly, Secure, SameSite=Strict) oraz translacji ciasteczka na nagłówek Authorization: Bearer przy zapytaniach do backendu.",
+      "title": "Obsługa ciasteczka __Host-pim i translacja nagłówka w bramce Gateway",
+      "description": "Przechwytywanie odpowiedzi /api/fs/login na bramce PIM.Frontend, wycięcie tokenu z JSON i zapisanie go w ciasteczku __Host-pim (HttpOnly, Secure, SameSite=Strict). Wstrzykiwanie nagłówka Authorization: Bearer <token> do zapytań backendowych.",
       "files": [
         "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Pomyślne logowanie ustawia ciasteczko __Host-pim z flagami HttpOnly, Secure, SameSite=Strict, Path=/, Max-Age=3600",
-        "Surowy token jest usuwany z odpowiedzi JSON wysyłanej do przeglądarki",
-        "Gateway odczytuje ciasteczko i przekazuje token w nagłówku Authorization do Backend API",
-        "Wylogowanie oraz błąd 401 unieważnia i usuwa ciasteczko sesyjne"
+        "Przeglądarka otrzymuje ciasteczko __Host-pim z flagami HttpOnly, Secure, SameSite=Strict, Path=/",
+        "Bramka Gateway odczytuje ciasteczko i przekazuje token w nagłówku Authorization: Bearer do Backend API",
+        "Wylogowanie (/logout) oraz odpowiedź 401 z backendu automatycznie usuwa ciasteczko z przeglądarki"
       ]
     },
     {
@@ -331,48 +358,45 @@
       "priority": "High",
       "status": "Completed",
       "title": "Zaostrzenie nagłówka Content-Security-Policy (CSP)",
-      "description": "Konfiguracja restrykcyjnego nagłówka CSP w PIM.Frontend/Program.cs eliminującego 'unsafe-inline' dla skryptów, wymuszającego HTTPS i dodającego nagłówki ochrony ramek i MIME.",
+      "description": "Usunięcie flagi 'unsafe-inline' z dyrektywy script-src w PIM.Frontend/Program.cs oraz konfiguracja ścisłych dyrektyw ochrony (object-src 'none', base-uri 'none', frame-src, worker-src).",
       "files": [
         "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Dyrektywa script-src nie zawiera flagi 'unsafe-inline' i dopuszcza wyłącznie 'self'",
-        "Obecne nagłówki: X-Frame-Options: SAMEORIGIN, X-Content-Type-Options: nosniff, Strict-Transport-Security",
-        "Brak błędów naruszenia CSP w konsoli deweloperskiej"
+        "Nagłówek CSP nie zawiera flagi 'unsafe-inline' w script-src",
+        "Wszystkie skrypty i zasoby ładowane są wyłącznie z własnego źródła ('self')",
+        "Przeglądarka egzekwuje politykę CSP bez błędów w konsoli"
       ]
     },
     {
       "id": "FE-8",
       "priority": "High",
       "status": "Completed",
-      "title": "Utwardzenie IIS web.config dla PIM.Frontend",
-      "description": "Utworzenie produkcyjnego pliku web.config dla PIM.Frontend z hostingModel='inprocess', ograniczeniem metod HTTP (tylko GET, HEAD, POST) oraz ukryciem nagłówków serwera.",
+      "title": "Konfiguracja IIS web.config dla PIM.Frontend",
+      "description": "Stworzenie produkcyjnego pliku web.config dla bramki Maszyny 1: inprocess hosting, usunięcie nagłówków serwera, blokada metod nieznanych, blokada pobierania plików deweloperskich i konfiguracja requestFiltering.",
       "files": [
         "PIM.Frontend/web.config",
         "PIM.Frontend/PIM.Frontend.csproj"
       ],
       "acceptance_criteria": [
-        "PIM.Frontend/web.config zawiera konfigurację hostingModel='inprocess'",
-        "requestFiltering blokuje metody PUT, DELETE i pliki symboli (.pdb, .map)",
-        "customHeaders usuwa nagłówek X-Powered-By"
+        "Plik web.config istnieje w PIM.Frontend i kopiuje się przy publikacji",
+        "Nagłówki Server i X-Powered-By są usuwane",
+        "Dozwolone są wyłącznie metody GET, HEAD, POST"
       ]
     },
     {
       "id": "FE-PDF-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Naprawa błędu podglądu PDF w CSP i obsługa Bloba w iframe (Q-02)",
-      "description": "Dodanie dyrektyw frame-src 'self' blob: oraz worker-src 'self' blob: w nagłówku CSP w PIM.Frontend/Program.cs oraz refaktoryzacja renderFilePreview w app.js z pobieraniem bufora binarnego arrayBuffer, jawnym typem MIME application/pdf i zwalnianiem pamięci Blob URL.",
+      "title": "Włączenie obsługi bloba w nagłówku CSP dla podglądu dokumentów PDF",
+      "description": "Rozszerzenie nagłówka Content-Security-Policy w PIM.Frontend/Program.cs o dyrektywy frame-src 'self' blob: oraz worker-src 'self' blob:, umożliwiając przeglądarce bezpieczne osadzenie i renderowanie strumienia PDF w elemencie <iframe> za pośrednictwem adresu URL.createObjectURL(blob).",
       "files": [
-        "PIM.Frontend/Program.cs",
-        "PIM.Frontend/wwwroot/js/app.js"
+        "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Nagłówek Content-Security-Policy w PIM.Frontend/Program.cs zawiera jawne dyrektywy frame-src 'self' blob: oraz worker-src 'self' blob:",
-        "Podgląd dokumentu PDF w przeglądarce ładuje się w elemencie <iframe id='preview-pdf-frame'> bez błędów naruszenia CSP w konsoli deweloperskiej",
-        "W przypadku błędu pobierania pliku PDF (status != 200) skrypt wyświetla bezpieczny komunikat 'Błąd podglądu PDF (status: ...)' zamiast ładowania błędu JSON do iframe",
-        "Obiekt Blob tworzony jest z jawnym typem 'application/pdf'",
-        "Zamknięcie lub przełączenie pliku wywołuje URL.revokeObjectURL i resetuje previewPdfFrame.src do 'about:blank'"
+        "Nagłówek CSP zawiera dyrektywę frame-src dopuszczającą 'self' oraz 'blob:'",
+        "Nagłówek CSP zawiera dyrektywę worker-src dopuszczającą 'self' oraz 'blob:'",
+        "Kliknięcie w plik PDF w interfejsie SPA natychmiast renderuje interaktywny podgląd w ramce preview-pdf-frame bez blokad polityki bezpieczeństwa CSP w konsoli"
       ]
     },
     {
@@ -467,6 +491,36 @@
         "Dla fraz o długości >= 2 znaków wysyłane jest zapytanie do szybkiego endpointu /api/fs/products/search",
         "Wybranie towaru z listy wyników natychmiast otwiera docelowy katalog towaru ze wszystkimi dokumentami",
         "Wyszukiwanie z poziomu katalogu głównego nie powoduje zawieszenia interfejsu"
+      ]
+    },
+    {
+      "id": "FE-IMAGE-PREVIEW-1",
+      "priority": "High",
+      "status": "ReadyForImplementation",
+      "title": "Odporność kliencka i walidacja odpowiedzi przy podglądzie obrazów i multimediów w app.js",
+      "description": "Wprowadzenie asercji if (!res.ok) przed deserializacją odpowiedzi do Bloba w funkcji renderFilePreview w PIM.Frontend/wwwroot/js/app.js dla sekcji kind === 'image', 'video' oraz 'audio'. Zabezpieczenie przed tworzeniem Bloba z obiektów błędów JSON (HTTP 4xx/5xx). Dodanie handlera previewImg.onerror oraz zagwarantowanie zwalniania URL.revokeObjectURL.",
+      "files": [
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "Odpowiedź serwera o statusie innym niż 2xx (np. 404, 500) wyświetla komunikat błędu przez showEmptyPreview zamiast tworzyć uszkodzony Blob",
+        "Element previewImg posiada zarejestrowaną obsługę onerror",
+        "Zasoby pamięci URL.createObjectURL są prawidłowo zwalniane w hideAllPreviews oraz przed załadowaniem nowego pliku"
+      ]
+    },
+    {
+      "id": "FE-IMAGE-TEST-1",
+      "priority": "Medium",
+      "status": "ReadyForImplementation",
+      "title": "Aktualizacja i rozszerzenie testów FrontendTests pod kątem odporności podglądu obrazów",
+      "description": "Rozszerzenie testów automatycznych w tests/FrontendTests/Program.cs o weryfikację asercji res.ok dla kind === 'image' oraz obsługi błędów ładowania obrazu w app.js.",
+      "files": [
+        "tests/FrontendTests/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Testy automatyczne FrontendTests weryfikują obecność sprawdzania res.ok dla podglądu zdjęć",
+        "Testy weryfikują zwalnianie zasobów activeMediaObjectUrl",
+        "Wszystkie testy w FrontendTests kończą się wynikiem PASS (0 failed)"
       ]
     }
   ]

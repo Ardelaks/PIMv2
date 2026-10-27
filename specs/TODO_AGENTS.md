@@ -1,262 +1,271 @@
 # 📋 PIM AI DEV TEAM — Zadania Robocze (TO DO) dla Agentów
 
 > **Kontekst:** Główny dokument roboczy dla autonomicznego zespołu AI DevTeam (.NET 9, Oracle, IIS, Tailwind).  
-> **Cel Bieżącego Sprintu (v2.2.0):** **WYŁĄCZENIE PRZEŁĄCZANIA RÓL W UI ORAZ ARCHITEKTURA SZYBKIEGO WYSZUKIWANIA TOWARÓW (ORACLE INDEX + DIRECT SMB PATH)**.  
+> **Cel Bieżącego Sprintu (v2.3.0):** **NAPRAWA BŁĘDU PODGLĄDU PLIKÓW ZE ZDJĘCIAMI (RFC 5987 / RFC 6266 HEADER ENCODING) ORAZ UTWARDZENIE ODPORNOŚCI INTERFEJSU UŻYTKOWNIKA**.  
 > **Zasady Współpracy:**  
 > 1. **Architekt (Gemini Architect):** Definiuje architekturę, kontrakty API i specyfikację (`specs/architecture.md`, `specs/tasks.json`).  
-> 2. **Frontend Developer (Gemini Frontend Dev):** Implementuje kod w `PIM.Frontend` (zadania `FE-ROLE-1`, `FE-ROLE-TEST-1`, `FE-SEARCH-OPT-1`).  
-> 3. **Backend Developer (Gemini Backend Dev):** Implementuje kod w `PIM.Backend` (zadania `BE-ROLE-1`, `BE-SEARCH-OPT-1`, `BE-SEARCH-CACHE-1`).  
+> 2. **Frontend Developer (Gemini Frontend Dev):** Implementuje kod w `PIM.Frontend` (zadania `FE-IMAGE-PREVIEW-1`, `FE-IMAGE-TEST-1`).  
+> 3. **Backend Developer (Gemini Backend Dev):** Implementuje kod w `PIM.Backend` (zadania `BE-IMAGE-PREVIEW-1`, `BE-IMAGE-TEST-1`).  
 > 4. **Security QA (Claude Code QA - READ-ONLY):** Działa w **ścisłym trybie tylko do odczytu** (nie modyfikuje plików projektu). Przeprowadza weryfikację OWASP, testy regresyjne i sporządza raport w `specs/qa_security_report.md`.
 
 ---
 
-## 📊 Matryca Odpowiedzialności i Status Zadań
+## 📊 Matryca Odpowiedzialności i Status Zadań (Sprint v2.3.0)
 
 | ID Zadania | Rola Wykonawcza | Moduł / Obszar | Priorytet | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **ARCH-1..4** | 🏛️ Gemini Architect | Zadania bazowe architektury (DMZ, CSRF, HTTPS, PDF) | 🔴 Krytyczny | `[x] Zrealizowane` |
-| **ARCH-5** | 🏛️ Gemini Architect | **Architektura Niezmienności Ról i Wyłączenia Przełącznika w UI** | 🟠 Wysoki | `[x] Zrealizowane (specs/architecture.md §1.3)` |
-| **ARCH-6** | 🏛️ Gemini Architect | **Analiza i Architektura Szybkiego Wyszukiwania Towarów (Oracle+SMB)** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md §1.4, §3.3)` |
-| **FE-ROLE-1** | 🎨 Gemini Frontend Dev | **Wyłączenie możliwości przełączania ról w UI (zamiana na statyczny badge)** | 🟠 Wysoki | `[x] Zrealizowane (PIM.Frontend)` |
-| **FE-ROLE-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests pod brak przełącznika ról** | 🟡 Średni | `[x] Zrealizowane (FrontendTests: 112/112 PASS)` |
-| **FE-SEARCH-OPT-1** | 🎨 Gemini Frontend Dev | **Optymalizacja interfejsu wyszukiwania (Debounce 300ms i Szybkie Wyszukiwanie)**| 🟠 Wysoki | `[x] Zrealizowane (PIM.Frontend + Gateway)` |
-| **BE-ROLE-1** | ⚙️ Gemini Backend Dev | **Gwarancja serwerowa niezmienności tożsamości i ról w sesji** | 🟠 Wysoki | `[x] Zrealizowane (PIM.Backend + BackendTests)` |
-| **BE-SEARCH-OPT-1** | ⚙️ Gemini Backend Dev | **Nowy endpoint szybkiego wyszukiwania /api/fs/products/search (Oracle Index)** | 🔴 Krytyczny | `[x] Zrealizowane (PIM.Backend + BackendTests)` |
-| **BE-SEARCH-CACHE-1**| ⚙️ Gemini Backend Dev | **Buforowanie pamięciowe wyników wyszukiwania towarów (RAM Search Cache)** | 🟡 Średni | `[x] Zrealizowane (PIM.Backend + BackendTests)` |
-| **FE-1..8, PDF-1** | 🎨 Gemini Frontend Dev | Zrealizowane zadania bazowe Frontend (DOMPurify, CSRF, cookie, PDF) | 🟠 Wysoki | `[x] Zrealizowane (112/112 testów PASS)` |
-| **BE-1..8, RAW, S-1, S-OPT**| ⚙️ Gemini Backend Dev | Zrealizowane zadania Backend (BFLA, upload, JWT, web.config, /raw, /products/search)| 🟠 Wysoki | `[x] Zrealizowane (87/87 testów PASS)` |
-| **QA-AUD-3** | 🛡️ Claude Code QA (RO) | Całościowy audyt wdrożenia niezmienności ról oraz szybkiego wyszukiwania | 🔍 Audyt | `[ ] Gotowe do audytu (Frontend i Backend 100% zrealizowane)` |
+| **ARCH-1..6** | 🏛️ Gemini Architect | Zadania bazowe architektury (DMZ, CSRF, HTTPS, PDF, Role, Szybkie Wyszukiwanie) | 🔴 Krytyczny | `[x] Zrealizowane` |
+| **ARCH-7** | 🏛️ Gemini Architect | **Architektura Bezpiecznego Strumieniowania Plików Graficznych (RFC 5987 / RFC 6266)** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md §1.5, §3.4, §5.2)` |
+| **BE-IMAGE-PREVIEW-1** | ⚙️ Gemini Backend Dev | **Bezpieczne kodowanie nagłówka Content-Disposition (RFC 5987) w /api/fs/raw** | 🔴 Krytyczny | `[ ] Do wykonania (PIM.Backend/Program.cs)` |
+| **BE-IMAGE-TEST-1** | ⚙️ Gemini Backend Dev | **Zestaw testów automatycznych strumieniowania plików ze znakami diakrytycznymi** | 🟠 Wysoki | `[ ] Do wykonania (tests/BackendTests)` |
+| **FE-IMAGE-PREVIEW-1** | 🎨 Gemini Frontend Dev | **Odporność kliencka podglądu obrazów (weryfikacja res.ok, onerror, revokeObjectURL)** | 🟠 Wysoki | `[ ] Do wykonania (PIM.Frontend/wwwroot/js/app.js)` |
+| **FE-IMAGE-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests pod kątem odporności podglądu obrazów** | 🟡 Średni | `[ ] Do wykonania (tests/FrontendTests)` |
+| **FE-ROLE-1, FE-SEARCH-OPT-1** | 🎨 Gemini Frontend Dev | Zrealizowane zadania Frontend (brak przełącznika ról, debounced fast search) | 🟠 Wysoki | `[x] Zrealizowane (112/112 testów PASS)` |
+| **BE-ROLE-1, BE-SEARCH-OPT-1** | ⚙️ Gemini Backend Dev | Zrealizowane zadania Backend (niezmienna tożsamość, Oracle Index + SMB) | 🔴 Krytyczny | `[x] Zrealizowane (87/87 testów PASS)` |
+| **QA-AUD-4** | 🛡️ Claude Code QA (RO) | Całościowy audyt wdrożenia naprawy podglądu zdjęć i odporności na błędy Kestrel | 🔍 Audyt | `[ ] Gotowe po zakończeniu BE i FE` |
 
 ---
 
 ## 🏛️ 1. DECYZJE ARCHITEKTONICZNE (Gemini Architect)
 
-### ✅ ARCH-5: Niezmienność Ról w Sesji i Likwidacja Przełącznika w UI
-- **Uzasadnienie techniczne:** Uprawnienia pracownika wynikają z rekordów bazy Oracle (`RLP`, uprawnienie `168` = administrator, `167` = użytkownik standardowy). Rola jest stałym atrybutem tożsamości pracownika w danej sesji (podpisanym kryptograficznie w JWT).
-- **Decyzja:** Usunięcie przycisku przełączania ról z interfejsu. Zastąpienie go statycznym wskaźnikiem informacyjnym `<div id="user-role-badge">`. Ujednolicenie stanu w JavaScript — jedynym źródłem prawdy o uprawnieniach w UI jest `currentUser.role`.
+### ✅ ARCH-7: Bezpieczne Kodowanie Nagłówków HTTP (RFC 5987 / RFC 6266) i Kliencka Odporność Podglądu
 
-### ✅ ARCH-6: Architektura Szybkiego Wyszukiwania Towarów
-- **Diagnoza problemu:** Rekurencyjny skan udziału SMB (`FastSearchDirectory`) przy tysiącach katalogów trwa od 10 do 45 sekund, generuje zatory I/O i pomija dane asortymentowe ERP Oracle (np. pełne nazwy z `TWR.NAZW`, kody `NU01`).
-- **Wybrany Wariant:** Hybrydowe Wyszukiwanie Oracle Index + Bezpośredni Skok Ścieżki SMB (Direct Path Jump).
-- **Zysk wydajnościowy:** Spadek czasu odpowiedzi z kilkunastu sekund do **10–35 ms** (~1000x szybciej), bez obciążania serwera SMB rekurencyjnymi skanami.
+#### 1. Analiza Przyczyny Źródłowej Błędu (`blad_backend.txt`):
+W pliku `blad_backend.txt` zarejestrowano powtarzający się błąd:
+```
+fail: Program[0]
+      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png, ErrorId=a465ef7b
+      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
+         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
+         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(...) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
+```
+- Znak `0x0118` to wielka litera `'Ę'` w słowie `2433_ZDJĘCIE.png`.
+- W linii 480 w `PIM.Backend/Program.cs` bezpośrednia interpolacja stringa:
+  `context.Response.Headers.Append("Content-Disposition", $"inline; filename=\"{Path.GetFileName(validatedPath)}\"");`
+  powoduje przekazanie bajtów spoza US-ASCII (char > 127) do nagłówka Kestrel.
+- Kestrel zgodnie ze standardem HTTP/1.1 (RFC 7230 §3.2.4) rzuca wyjątek `InvalidOperationException`, a endpoint zwraca `HTTP 500`.
+- We frontendzie brak sprawdzenia `if (!res.ok)` powodował próbę renderowania obiektu JSON błędu jako bloba obrazka.
 
----
-
-## 🎨 2. WYTYCZNE DLA FRONTEND DEVELOPERA (Gemini Frontend Dev)
-
-### 🟠 Zadanie FE-ROLE-1: Wyłączenie Możliwości Przełączania Ról w UI
-
-- **Lokalizacja:** `PIM.Frontend/wwwroot/index.html`, `PIM.Frontend/wwwroot/js/app.js`
-- **Priorytet:** Wysoki
-- **Kroki do wdrożenia:**
-
-1. **W `PIM.Frontend/wwwroot/index.html` (około linii 206):**
-   Zastąpić klikalny element `<button id="btn-role-toggle">`:
-   ```html
-   <!-- Zastąp poniższy przycisk: -->
-   <!-- <button id="btn-role-toggle" ...> ... </button> -->
-   
-   <!-- Nowym statycznym elementem informacyjnym: -->
-   <div id="user-role-badge" title="Rola przypisana w systemie ERP" class="px-2.5 py-1.5 bg-slate-800 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 select-none whitespace-nowrap">
-       <span id="role-label"><i class="fa-solid fa-user text-blue-400"></i> Rola: Użytkownik</span>
-   </div>
-   ```
-
-2. **W `PIM.Frontend/wwwroot/js/app.js`:**
-   - Usunąć zmienną `btnRoleToggle` i odwołanie do `document.getElementById('btn-role-toggle')`.
-   - Zastąpić referencją do `const userRoleBadge = document.getElementById('user-role-badge');`.
-   - Usunąć listener kliknięcia:
-     ```javascript
-     // USUNĄĆ CAŁKOWICIE:
-     if (btnRoleToggle) {
-         btnRoleToggle.addEventListener('click', () => { ... });
-     }
-     ```
-   - Zlikwidować niezależną zmienną `currentUserRole`. Wszędzie w kodzie odwoływać się bezpośrednio do `currentUser && currentUser.role === 'admin'`.
-   - Zaktualizować funkcję `applyUserRole(role)` do postaci statycznego formatowania badge'a:
-     ```javascript
-     function applyUserRole(role) {
-         const userRoleBadge = document.getElementById('user-role-badge');
-         const roleLabel = document.getElementById('role-label');
-         const isUserAdmin = currentUser && currentUser.role === 'admin';
-         
-         if (userRoleBadge && roleLabel) {
-             if (isUserAdmin) {
-                 userRoleBadge.className = "px-2.5 py-1.5 bg-amber-950/70 text-amber-300 rounded border border-amber-700/60 text-xs font-semibold flex items-center gap-1.5 select-none whitespace-nowrap";
-                 roleLabel.innerHTML = '<i class="fa-solid fa-user-shield text-amber-400"></i> Rola: Administrator';
-             } else {
-                 userRoleBadge.className = "px-2.5 py-1.5 bg-slate-800 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 select-none whitespace-nowrap";
-                 roleLabel.innerHTML = '<i class="fa-solid fa-user text-blue-400"></i> Rola: Użytkownik';
-             }
-         }
-         updateTopBarButtons();
-     }
-     ```
-   - Zaktualizować `updateTopBarButtons()` tak, aby `const isRoleAdmin = currentUser && currentUser.role === 'admin'`.
-   - W `applyFilter()` zastąpić sprawdzanie `currentUserRole === 'user'` sprawdzaniem `(!currentUser || currentUser.role !== 'admin')`.
+#### 2. Wymagane Rozwiązanie Architektoniczne:
+1. **Backend:** Użycie standardowego typu `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` i metody `SetHttpFileName(string fileName)`, która zgodnie z RFC 6266 i RFC 5987 generuje legalny ciąg ASCII:
+   `inline; filename="2433_ZDJ_CIE.png"; filename*=UTF-8''2433_ZDJ%C4%98CIE.png`
+2. **Frontend:** Wprowadzenie weryfikacji `if (!res.ok)` przed pobraniem Bloba oraz handlera `onerror` dla `previewImg`.
 
 ---
 
-### 🟡 Zadanie FE-ROLE-TEST-1: Aktualizacja Testów Automatycznych `FrontendTests`
+## ⚙️ 2. WYTYCZNE DLA BACKEND DEVELOPERA (Gemini Backend Dev)
 
-- **Lokalizacja:** `tests/FrontendTests/Program.cs`
-- **Priorytet:** Średni
-- **Kroki do wdrożenia:**
-  W pliku `tests/FrontendTests/Program.cs` w metodzie `TestFE3_EventListenerRegistration`:
-  - Usunąć starą asercję:
-    `Assert(jsContent.Contains("btnRoleToggle.addEventListener('click'"), "Przełącznik ról zarejestrowany przez addEventListener('click')");`
-  - Zastąpić nowymi asercjami bezpieczeństwa:
-    ```csharp
-    Assert(!jsContent.Contains("btnRoleToggle.addEventListener('click'"), 
-        "Wyeliminowano możliwość przełączania ról z poziomu interfejsu (brak listenera click dla zmiany roli)");
-    Assert(indexContent.Contains("id=\"user-role-badge\""), 
-        "Plik index.html zawiera statyczny wskaźnik roli user-role-badge zamiast interaktywnego przycisku");
-    ```
-  - Upewnić się, że po modyfikacji `dotnet run --project tests/FrontendTests/FrontendTests.csproj` zwraca 100% testów PASS.
+### 🔴 Zadanie BE-IMAGE-PREVIEW-1: Bezpieczne Kodowanie Nagłówka Content-Disposition w `/api/fs/raw`
 
----
-
-### 🟠 Zadanie FE-SEARCH-OPT-1: Optymalizacja Interfejsu Wyszukiwania Towaru (Debounce 300ms)
-
-- **Lokalizacja:** `PIM.Frontend/wwwroot/js/app.js`
-- **Priorytet:** Wysoki
-- **Kroki do wdrożenia:**
-  1. Dodać funkcję pomocniczą `debounce`:
-     ```javascript
-     function debounce(func, waitMs) {
-         let timeout;
-         return function executedFunction(...args) {
-             const later = () => {
-                 clearTimeout(timeout);
-                 func(...args);
-             };
-             clearTimeout(timeout);
-             timeout = setTimeout(later, waitMs);
-         };
-     }
-     ```
-  2. Zintegrować dynamiczne wyszukiwanie towarów:
-     Gdy użytkownik wpisuje frazę w `#filter-input`:
-     - Jeśli fraza ma długość >= 2 znaki: po 300 ms wywołać szybki endpoint `/api/fs/products/search?q=${encodeURIComponent(queryText)}`.
-     - Jeśli znaleziono towary, wyświetlić listę podpowiedzi/towarów z nazwami, kodem NTWR i producentem.
-     - Kliknięcie w znaleziony towar natychmiast wywołuje `loadDirectory(product.relativePath)`, przenosząc użytkownika wprost do dokumentacji wybranego produktu.
-
----
-
-## ⚙️ 3. WYTYCZNE DLA BACKEND DEVELOPERA (Gemini Backend Dev)
-
-### 🔴 Zadanie BE-SEARCH-OPT-1: Endpoint Szybkiego Wyszukiwania Towarów `/api/fs/products/search` (NAJWYŻSZY PRIORYTET)
-
-- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs`, `PIM.Backend/Program.cs`
+- **Lokalizacja:** `C:\Gemini\PIM\PIM.Backend\Program.cs` (około linii 479-482)
 - **Priorytet:** Krytyczny
 - **Kroki do wdrożenia:**
 
-1. **Zdefiniować model DTO:**
+1. W pliku `PIM.Backend/Program.cs` zlokalizować blok endpointu `/raw`:
    ```csharp
-   public record ProductSearchResultDto(
-       string Ntwr,
-       string Name,
-       string Producer,
-       string IndexCode,
-       string RelativePath,
-       bool FolderExists
-   );
-   ```
-
-2. **W `FileSystemService.cs` zaimplementować metodę `SearchProducts(string query, int limit = 25)`:**
-   - Walidacja frazy: minimalna długość 2 znaki, przycięcie do 64 znaków.
-   - Zapytanie SQL do bazy Oracle (parametryzowane przez `OracleParameter`):
-     ```sql
-     SELECT twr.ntwr, twr.nazw towar, prd.nazw producent, twr.nu01 indeks
-     FROM twr
-     LEFT JOIN prd ON prd.nprd = twr.nprd
-     WHERE (UPPER(twr.ntwr) LIKE '%' || UPPER(:q) || '%'
-        OR UPPER(twr.nu01) LIKE '%' || UPPER(:q) || '%'
-        OR UPPER(twr.nazw) LIKE '%' || UPPER(:q) || '%'
-        OR UPPER(prd.nazw) LIKE '%' || UPPER(:q) || '%')
-     ORDER BY 
-       CASE 
-         WHEN UPPER(twr.ntwr) = UPPER(:q) THEN 1
-         WHEN UPPER(twr.nu01) = UPPER(:q) THEN 2
-         WHEN UPPER(twr.nazw) LIKE UPPER(:q) || '%' THEN 3
-         ELSE 4 
-       END
-     FETCH FIRST :limit ROWS ONLY
-     ```
-   - **Błyskawiczne mapowanie ścieżki SMB:**
-     Dla każdego znalezionego rekordu:
-     Sprawdzić folder na dysku SMB:
-     ```csharp
-     var rootPath = GetHardcodedRootPath();
-     var prodFolder = Path.Combine(rootPath, producer);
-     string relPath = "";
-     bool exists = false;
-     
-     if (Directory.Exists(prodFolder))
-     {
-         var matchingDir = Directory.EnumerateDirectories(prodFolder, $"{ntwr}*", SearchOption.TopDirectoryOnly).FirstOrDefault();
-         if (matchingDir != null)
-         {
-             relPath = FormatRelativePath(matchingDir, rootPath);
-             exists = true;
-         }
-         else
-         {
-             relPath = FormatRelativePath(Path.Combine(prodFolder, ntwr), rootPath);
-         }
-     }
-     ```
-   - Zwrócić listę `List<ProductSearchResultDto>`.
-
-3. **W `PIM.Backend/Program.cs` zarejestrować endpoint:**
-   ```csharp
-   api.MapGet("/products/search", (HttpContext context, FileSystemService fs, string? q, int? limit) =>
+   // ISTNIEJĄCY KOD W LINII 479-482:
+   string ext = Path.GetExtension(validatedPath).ToLowerInvariant();
+   if (!inlineSafeExtensions.Contains(ext))
    {
-       if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2)
-       {
-           return Results.BadRequest(new { success = false, message = "Fraza wyszukiwania musi zawierać co najmniej 2 znaki." });
-       }
-       
-       int safeLimit = Math.Clamp(limit ?? 25, 1, 100);
-       var results = fs.SearchProducts(q.Trim(), safeLimit);
-       return Results.Ok(results);
-   });
+       // Pliki aktywne lub potencjalnie niebezpieczne wymuszają pobieranie jako załącznik
+       return Results.File(validatedPath, contentType: "application/octet-stream", fileDownloadName: Path.GetFileName(validatedPath));
+   }
+
+   context.Response.Headers.Append("Content-Disposition", $"inline; filename=\"{Path.GetFileName(validatedPath)}\"");
+   return Results.File(validatedPath, contentType: contentType, enableRangeProcessing: true);
    ```
 
----
+2. Zastąpić linię 480 bezpiecznym kodowaniem RFC 5987 / RFC 6266:
+   ```csharp
+   // NOWY, BEZPIECZNY KOD:
+   var contentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+   contentDisposition.SetHttpFileName(Path.GetFileName(validatedPath));
+   context.Response.Headers.ContentDisposition = contentDisposition.ToString();
+   return Results.File(validatedPath, contentType: contentType, enableRangeProcessing: true);
+   ```
 
-### 🟡 Zadanie BE-SEARCH-CACHE-1: Buforowanie Pamięciowe RAM dla Wyszukiwarki Towarów
-
-- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs`
-- **Priorytet:** Średni
-- **Kroki do wdrożenia:**
-  W metodzie `SearchProducts` dodać buforowanie w `IMemoryCache`:
-  ```csharp
-  var cacheKey = $"product_search_{query.ToLowerInvariant().Trim()}_{limit}";
-  if (_cache.TryGetValue(cacheKey, out List<ProductSearchResultDto>? cached) && cached != null)
-  {
-      return cached;
-  }
-  
-  // Po wykonaniu zapytania i zmapowaniu ścieżek:
-  _cache.Set(cacheKey, results, new MemoryCacheEntryOptions
-  {
-      Size = 1,
-      SlidingExpiration = TimeSpan.FromMinutes(5),
-      AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30)
-  });
-  ```
+3. **Dlaczego to rozwiązuje problem:**
+   - Metoda `SetHttpFileName` automatycznie tworzy:
+     * Bezpieczny fallback ASCII w polu `FileName` (np. `"2433_ZDJ_CIE.png"`).
+     * Zakodowany procentowo ciąg w formacie RFC 5987 w polu `FileNameStar` (np. `"UTF-8''2433_ZDJ%C4%98CIE.png"`).
+   - Wywołanie `contentDisposition.ToString()` produkuje ciąg zawierający wyłącznie znaki US-ASCII (kody od 0x20 do 0x7E), dzięki czemu Kestrel **nigdy nie rzuci wyjątku 0x0118**!
+   - Nowoczesne przeglądarki (Edge, Chrome, Firefox) automatycznie odczytują parametr `filename*` i poprawnie prezentują pełną polską nazwę pliku.
 
 ---
 
-### 🟠 Zadanie BE-ROLE-1: Gwarancja Serwerowa Niezmienności Ról
+### 🟠 Zadanie BE-IMAGE-TEST-1: Zestaw Testów Automatycznych w `tests/BackendTests`
 
-- **Lokalizacja:** `PIM.Backend/Program.cs`, `PIM.Backend/Services/AuthService.cs`
+- **Lokalizacja:** `C:\Gemini\PIM\tests\BackendTests\Program.cs`
 - **Priorytet:** Wysoki
 - **Kroki do wdrożenia:**
-  - Upewnić się, że `AuthenticatedUser` jest instancjonowany wyłącznie na podstawie kryptograficznie zweryfikowanego tokenu sesyjnego.
-  - Żaden punkt końcowy API nie przyjmuje parametru roli ani nie zezwala na zmianę tożsamości w trakcie sesji.
-  - Role użytkownika (`admin` / `user`) są trwale zablokowane i niezmienne do momentu wygaśnięcia sesji lub ponownego logowania.
+
+1. W metodzie `TestBE_RAW_ObslugaBledowStrumieniowania` zaktualizować asercję sprawdzającą nagłówek Content-Disposition:
+   ```csharp
+   // 2. Weryfikacja nagłówka Content-Disposition: inline oraz RFC 5987 SetHttpFileName
+   Assert(programContent.Contains("ContentDispositionHeaderValue(\"inline\")") && 
+          programContent.Contains("SetHttpFileName(Path.GetFileName(validatedPath))"), 
+       "Strumień pliku inline bezpiecznie formatuje Content-Disposition przy użyciu SetHttpFileName (RFC 5987 / RFC 6266)");
+   ```
+
+2. Dodać dedykowany test jednostkowy `TestBE_RAW_NonAsciiHeaderEncoding()`:
+   ```csharp
+   static void TestBE_RAW_NonAsciiHeaderEncoding()
+   {
+       Console.WriteLine("--- [BE-IMAGE-1] Bezpieczne kodowanie nagłówka Content-Disposition ze znakami non-ASCII (RFC 5987) ---");
+       
+       string testFileName = "2433_ZDJĘCIE_ŁĄKA_ŻÓŁTY.png";
+       var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+       cd.SetHttpFileName(testFileName);
+       string headerValue = cd.ToString();
+
+       // 1. Asercja: W nagłówku nie ma żadnego znaku spoza US-ASCII (char > 127)
+       bool hasNonAscii = headerValue.Any(c => c > 127);
+       Assert(!hasNonAscii, "Wygenerowany nagłówek Content-Disposition nie zawiera znaków spoza US-ASCII (ochrona przed błędem Kestrel 0x0118)");
+
+       // 2. Asercja: Nagłówek zawiera parametr filename*=UTF-8'' ze znakami zakodowanymi procentowo
+       Assert(headerValue.Contains("filename*=UTF-8''") && headerValue.Contains("%C4%98"), 
+           "Nagłówek zawiera poprawny parametr filename*=UTF-8'' z kodowaniem procentowym polskiego znaku 'Ę' (%C4%98)");
+
+       // 3. Asercja: Nagłówek zawiera dyspozycję inline
+       Assert(headerValue.StartsWith("inline"), "Nagłówek definiuje dyspozycję inline");
+   }
+   ```
+
+3. Zarejestrować wywołanie metody `TestBE_RAW_NonAsciiHeaderEncoding()` w `Main()` pliku `BackendTests/Program.cs`.
+4. Uruchomić `dotnet run --project tests/BackendTests/BackendTests.csproj` i upewnić się, że wszystkie testy przechodzą (PASS).
+
+---
+
+## 🎨 3. WYTYCZNE DLA FRONTEND DEVELOPERA (Gemini Frontend Dev)
+
+### 🟠 Zadanie FE-IMAGE-PREVIEW-1: Odporność Kliencka Podglądu Obrazów i Mediów
+
+- **Lokalizacja:** `C:\Gemini\PIM\PIM.Frontend\wwwroot\js\app.js` (około linii 1159-1196)
+- **Priorytet:** Wysoki
+- **Kroki do wdrożenia:**
+
+1. W pliku `PIM.Frontend/wwwroot/js/app.js` w funkcji `renderFilePreview(item, meta)`:
+   Zaktualizować obsługę `kind === 'image'`:
+   ```javascript
+   else if (kind === 'image') {
+       try {
+           const res = await authenticatedFetch(rawUrl);
+           if (!res.ok) {
+               showEmptyPreview(`Błąd podglądu obrazu (status ${res.status})`);
+               return;
+           }
+           const blob = await res.blob();
+           if (activeMediaObjectUrl) {
+               URL.revokeObjectURL(activeMediaObjectUrl);
+               activeMediaObjectUrl = null;
+           }
+           activeMediaObjectUrl = URL.createObjectURL(blob);
+           
+           // Obsługa błędu renderowania uszkodzonego pliku graficznego
+           previewImg.onerror = () => {
+               showEmptyPreview("Błąd ładowania obrazu (plik uszkodzony lub nieobsługiwany format)");
+           };
+           
+           previewImg.src = activeMediaObjectUrl;
+           previewImageContainer.classList.remove('hidden');
+       } catch (err) {
+           console.error("Błąd podglądu obrazu:", err);
+           showEmptyPreview("Błąd podglądu obrazu");
+       }
+   }
+   ```
+
+2. Zaktualizować obsługę `kind === 'video'` oraz `kind === 'audio'`:
+   Dodać identyczne sprawdzenie `if (!res.ok)`:
+   ```javascript
+   else if (kind === 'video') {
+       try {
+           const res = await authenticatedFetch(rawUrl);
+           if (!res.ok) {
+               showEmptyPreview(`Błąd podglądu wideo (status ${res.status})`);
+               return;
+           }
+           const blob = await res.blob();
+           if (activeMediaObjectUrl) {
+               URL.revokeObjectURL(activeMediaObjectUrl);
+               activeMediaObjectUrl = null;
+           }
+           activeMediaObjectUrl = URL.createObjectURL(blob);
+           previewVideo.src = activeMediaObjectUrl;
+           previewVideo.classList.remove('hidden');
+           previewMediaContainer.classList.remove('hidden');
+       } catch {
+           showEmptyPreview("Błąd podglądu wideo");
+       }
+   }
+   else if (kind === 'audio') {
+       try {
+           const res = await authenticatedFetch(rawUrl);
+           if (!res.ok) {
+               showEmptyPreview(`Błąd podglądu audio (status ${res.status})`);
+               return;
+           }
+           const blob = await res.blob();
+           if (activeMediaObjectUrl) {
+               URL.revokeObjectURL(activeMediaObjectUrl);
+               activeMediaObjectUrl = null;
+           }
+           activeMediaObjectUrl = URL.createObjectURL(blob);
+           previewAudio.src = activeMediaObjectUrl;
+           previewAudio.classList.remove('hidden');
+           previewMediaContainer.classList.remove('hidden');
+       } catch {
+           showEmptyPreview("Błąd podglądu audio");
+       }
+   }
+   ```
+
+3. W funkcji `hideAllPreviews()` upewnić się, że `previewImg.src = ''` oraz resetowany jest ewentualny handler:
+   ```javascript
+   if (previewImg) {
+       previewImg.src = '';
+       previewImg.onerror = null;
+   }
+   ```
+
+---
+
+### 🟡 Zadanie FE-IMAGE-TEST-1: Rozszerzenie Zestawu Testów w `tests/FrontendTests`
+
+- **Lokalizacja:** `C:\Gemini\PIM\tests\FrontendTests\Program.cs`
+- **Priorytet:** Średni
+- **Kroki do wdrożenia:**
+
+1. W `tests/FrontendTests/Program.cs` dodać metodę testową `TestFE_ImagePreviewResilience()`:
+   ```csharp
+   static void TestFE_ImagePreviewResilience()
+   {
+       Console.WriteLine("--- [FE-IMAGE-1] Odporność kliencka podglądu obrazów i multimediów (res.ok, onerror) ---");
+       
+       string appJsPath = @"C:\Gemini\PIM\PIM.Frontend\wwwroot\js\app.js";
+       string appJs = File.ReadAllText(appJsPath);
+
+       // 1. Sprawdzenie obecności weryfikacji !res.ok w sekcji kind === 'image'
+       Assert(appJs.Contains("kind === 'image'") && appJs.Contains("showEmptyPreview(`Błąd podglądu obrazu (status ${res.status})`);"), 
+           "Podgląd obrazów weryfikuje status odpowiedzi HTTP (!res.ok) przed wywołaniem res.blob()");
+
+       // 2. Sprawdzenie obsługi previewImg.onerror
+       Assert(appJs.Contains("previewImg.onerror"), 
+           "Obiekt previewImg posiada zarejestrowaną obsługę błędu dekodowania onerror");
+
+       // 3. Sprawdzenie zwalniania zasobów URL.revokeObjectURL
+       Assert(appJs.Contains("URL.revokeObjectURL(activeMediaObjectUrl)"), 
+           "Skrypt poprawnie zwalnia zasoby activeMediaObjectUrl zapobiegając wyciekom pamięci");
+
+       // 4. Sprawdzenie weryfikacji !res.ok dla wideo i audio
+       Assert(appJs.Contains("Błąd podglądu wideo (status ${res.status})") &&
+              appJs.Contains("Błąd podglądu audio (status ${res.status})"), 
+           "Podgląd audio i wideo również weryfikuje status odpowiedzi !res.ok");
+   }
+   ```
+
+2. Zarejestrować wywołanie metody `TestFE_ImagePreviewResilience()` w `Main()` pliku `FrontendTests/Program.cs`.
+3. Uruchomić `dotnet run --project tests/FrontendTests/FrontendTests.csproj` i upewnić się, że testy przechodzą (PASS).
 
 ---
 
@@ -265,15 +274,11 @@
 1. **Tryb Działania:** Agent działa w **ścisłym trybie READ-ONLY** (`permission_mode: "plan"`).
 2. **Kryteria Akceptacji Wdrożenia:**
    - [ ] Rozwiązanie kompiluje się czysto: `dotnet build PIM.sln` zwraca 0 błędów i 0 ostrzeżeń.
-   - [ ] Wszystkie testy automatyczne przechodzą:
+   - [ ] Wszystkie testy automatyczne przechodzą pomyślnie:
      - `dotnet run --project tests/BackendTests/BackendTests.csproj` -> 100% PASS.
      - `dotnet run --project tests/FrontendTests/FrontendTests.csproj` -> 100% PASS.
-   - [ ] Weryfikacja Niezmienności Ról:
-     - W `index.html` brak przycisku `#btn-role-toggle`.
-     - W konsoli przeglądarki wywołanie `applyUserRole('admin')` przez zwykłego użytkownika nie odblokowuje żadnych akcji serwerowych.
-     - Statyczny badge informuje o bieżącej roli bez możliwości kliknięcia.
-   - [ ] Weryfikacja Szybkiego Wyszukiwania Towarów:
-     - Endpoint `/api/fs/products/search?q=...` zwraca wyniki w czasie < 50 ms.
-     - Zapytanie SQL do Oracle jest w pełni sparametryzowane (brak podatności SQL Injection).
-     - Wyszukiwanie z poziomu katalogu głównego nie zawiesza serwera plików SMB.
+   - [ ] Weryfikacja Poprawki Błędu Podglądu Obrazów:
+     - Pliki z logu `blad_backend.txt` (np. `2433_ZDJĘCIE.png`, `50489_ZDJĘCIE.JPG`) nie rzucają wyjątku `0x0118`.
+     - Nagłówek `Content-Disposition` zawiera wyłącznie legalne znaki ASCII z kodowaniem RFC 5987 (`filename*`).
+     - Frontend nie zawiesza się ani nie próbuje wyświetlić uszkodzonego obrazu przy statusach 4xx/5xx.
    - [ ] Sporządzenie zaktualizowanego raportu końcowego w `specs/qa_security_report.md`.
