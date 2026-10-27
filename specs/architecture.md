@@ -1,7 +1,7 @@
 # 🏛️ Architektura Techniczna Systemu PIM (System Architecture Specification)
 
 **Projekt:** PIM (Product Information Management)  
-**Wersja dokumentu:** 2.3.0 (Naprawa i Utwardzenie Podglądu Plików Multimedialnych i Zdjęć — RFC 5987 / RFC 6266 Header Encoding oraz Kliencka Odporność Podglądu)  
+**Wersja dokumentu:** 2.4.0 (Naprawa i Utwardzenie Interfejsu Wyszukiwania, Stabilizacja Układu UI oraz Specyfikacja Limitów Rekordów)  
 **Data opracowania:** Październik 2026  
 **Status:** Zatwierdzony do implementacji przez AI Dev Team  
 **Autor:** Główny Architekt Oprogramowania & Tech Lead (Gemini Architect)  
@@ -22,398 +22,353 @@ System **PIM (Product Information Management)** to korporacyjne rozwiązanie ded
 6. **Ochrona Tożsamości i Niezmienność Ról:** Klient przeglądarkowy nie ma bezpośredniego dostępu do surowego tokenu JWT (eliminacja kradzieży tożsamości przez XSS dzięki `HttpOnly` cookie). Rola użytkownika jest ściśle powiązana z kryptograficznie podpisaną tożsamością w JWT i niezmienna w ramach sesji.
 7. **Wydajność Skalowalna (High-Performance Search):** Zapytania o towary nie mogą blokować serwera plików SMB rekurencyjnymi skanami drzewa. Wyszukiwanie towarowe musi bazować na zindeksowanych strukturach relacyjnych bazy Oracle i pamięci podręcznej serwera backendu.
 8. **Ścisła Zgodność ze Standardami HTTP (RFC 7230 / RFC 6266 / RFC 5987):** Wszelkie nagłówki HTTP generowane przez serwer (w szczególności `Content-Disposition` dla plików zawierających polskie znaki diakrytyczne lub znaki międzynarodowe w nazwach) muszą ściśle przestrzegać reguł kodowania ASCII z parametrem `filename*`, zapobiegając awariom serwera Kestrel.
+9. **Odporność Interfejsu Użytkownika (Defensive UI Layout & Predictable Search UX):** Układ interfejsu użytkownika (CSS Grid, Flexbox, paski narzędziowe i dropdowny) musi być w 100% odporny na długie ciągi znaków, skrajne liczby wyników i zmienne rozdzielczości ekranu. Interfejs wyszukiwania musi precyzyjnie rozróżniać intencje wyszukiwania w strukturze dyskowej SMB od szybkiego skoku do kartoteki ERP Oracle oraz jednoznacznie informować użytkownika o nałożonych limitach rekordów.
 
 ---
 
-### 1.3. Architektura Niezmienności Ról w Sesji (Wyłączenie Przełączania Ról)
+### 1.3. Specyfikacja Limitów Zwracanych Rekordów (Record Limits Specification)
 
-#### 1.3.1. Geneza Problemu i Analiza Ryzyka
-W pierwotnej wersji interfejsu użytkownika zaimplementowano interaktywny przycisk `#btn-role-toggle` oraz zmienną `currentUserRole`. Dla użytkowników posiadających rolę administratora interfejs umożliwiał przełączanie trybu widoku z `admin` na `user` w locie, w celu podglądu wyglądu aplikacji z perspektywy zwykłego pracownika.
+W systemie PIM funkcjonują **dwa niezależne silniki wyszukiwania**, zoptymalizowane pod kątem odmiennych źródeł danych i przypadków użycia. Każdy z silników posiada precyzyjnie zdefiniowane limity chroniące stabilność serwerów i przeglądarki klienta:
 
-Rozwiązanie to niosło ze sobą poważne wady i ryzyka:
-1. **Pozorność bezpieczeństwa i dezorientacja użytkownika:** Przełączenie roli w UI zmieniało jedynie zmienną w JavaScript (`currentUserRole`), podczas gdy token sesyjny w ciasteczku `__Host-pim` nadal zawierał claim `role: "admin"`. Backend weryfikuje uprawnienia wyłącznie na podstawie podpisanego tokenu sesji, co oznacza, że faktyczne uprawnienia użytkownika nie ulegały zmianie.
-2. **Ryzyko błędów operacyjnych:** Administratorzy przypadkowo klikający w przycisk tracili dostęp do przycisków akcji (`btn-upload`, `btn-archive-file`), co generowało zgłoszenia serwisowe o rzekomej utracie uprawnień.
-3. **Naruszenie zasady spójności tożsamości:** W korporacyjnym systemie PIM uprawnienia pracownika są jednoznacznie zdeterminowane przez rekordy w tabeli bazy Oracle (`RLP`, uprawnienie `168` = administrator, `167` = użytkownik standardowy). Rola jest stałym atrybutem tożsamości pracownika w danej sesji i nie może podlegać arbitralnemu przełączaniu w interfejsie.
+```mermaid
+flowchart TD
+    subgraph ClientUI["Interfejs Użytkownika (PIM.Frontend)"]
+        Input["Pole wyszukiwania (#filter-input)"]
+        Input -->|Wpisanie frazy >= 2 znaki (debounce 300ms)| Dropdown["Szybki Dropdown Oracle (#fast-search-dropdown)"]
+        Input -->|Klawisz Enter lub kliknięcie Lupy| SubfolderSearch["Tabela Plików SMB (#file-list-body)"]
+    end
 
-#### 1.3.2. Decyzja Architektoniczna i Wdrożenie
-1. **Likwidacja mechanizmu przełączania ról w UI:**
-   - Usunięcie interaktywnego przycisku `<button id="btn-role-toggle">` z paska narzędziowego.
-   - Wprowadzenie w jego miejsce statycznego, nieklikalnego wskaźnika tożsamości: `<div id="user-role-badge">`.
-   - Zastąpienie dynamicznego nasłuchiwania zdarzenia `click` statycznym formatowaniem wizualnym.
-2. **Ujednolicenie stanu roli w skrypcie klienckim (`app.js`):**
-   - Eliminacja zmiennej `currentUserRole`. Jedynym źródłem prawdy o roli w kliencie staje się właściwość `currentUser.role` odczytana z odpowiedzi `/api/fs/login`.
-   - Wszelkie reguły widoczności akcji (np. przycisk uploadu, archiwizacja, filtrowanie widoku) bazują wyłącznie na `currentUser.role === 'admin'`.
-3. **Gwarancja serwerowa (Backend API):**
-   - Backend nie udostępnia żadnego endpointu pozwalającego na zamianę roli (np. brak parametrów `?role=` czy endpointów typu `/switch-role`).
-   - Claim `role` w tokenie JWT jest podpisywany kluczem HMAC-SHA256 (`Backend:JwtSecret`) i weryfikowany w stałym czasie przy każdym żądaniu.
+    subgraph SearchEngineOracle["1. Silnik Wyszukiwania ERP (Oracle SQL)"]
+        Dropdown -->|GET /api/fs/products/search?q=...&limit=25| EndpointOracle["PIM.Backend: /products/search"]
+        EndpointOracle -->|FETCH FIRST 25 ROWS ONLY (max safeLimit: 100)| DBOracle[(Baza Oracle SQL: TWR + PRD)]
+        EndpointOracle -.->|Wynik: Domyślnie max 25 rekordów| Dropdown
+    end
 
----
-
-### 1.4. Analiza Możliwości Przyśpieszenia Wyszukiwania Towaru (Product Search Acceleration)
-
-#### 1.4.1. Diagnoza Wąskich Gardeł Dotychczasowego Rozwiązania
-Dotychczasowy mechanizm wyszukiwania opierał się na wywołaniu endpointu `GET /api/fs/search?path={path}&query={query}`, który uruchamiał metodę `FileSystemService.SearchSubdirectories`:
-1. **Wąskie gardło I/O protokołu SMB:**
-   - Przy włączonej domyślnie fladze `chkSubfolders` przeszukiwanie z poziomu katalogu głównego (`path=""`) wymuszało rekurencyjny trawers po sieci SMB (`\\srvfile\zasoby\Wspolne\PIM_TEST`).
-   - Protokół SMB (SMB 2.x/3.x) narzuca wysokie opóźnienia sieciowe (round-trip time) na każdą operację pobierania metadanych folderów (`EnumerateFileSystemInfos`).
-   - Przy strukturze zawierającej ponad 300 producentów, dziesiątki tysięcy katalogów towarowych i setki tysięcy plików dokumentacji, pełny skan dysku SMB trwał **od 10 do 45 sekund**, generując zatory sieciowe i obciążając serwer plików.
-2. **Pomijanie relacyjnej bazy ERP Oracle:**
-   - Użytkownicy biznesowi w codziennej pracy poszukują towarów według:
-     - Pełnej nazwy asortymentowej (`TWR.NAZW`, np. *"Zawór kulowy mosiężny DN25 PN16"*),
-     - Symbolu towarowego / kodu kreskowego / EAN (`TWR.NU01`),
-     - Nazwy producenta (`PRD.NAZW`),
-     - Numerycznego kodu indeksu (`TWR.NTWR`).
-   - Fizyczne nazwy folderów na dysku SMB mają postać skróconą (np. `\{PRODUCENT}\{NTWR}_{NAZWA_SKR}`). Jeśli wyszukiwana fraza nie znalazła się w nazwie fizycznego katalogu, wyszukiwarka plikowa **nie odnajdowała towaru wcale**, mimo że towar istnieje w bazie Oracle!
-3. **Krótki czas życia pamięci podręcznej (RAM Cache):**
-   - Pamięć podręczna `_cache.Set(cacheKey, result, TimeSpan.FromSeconds(60))` buforowała jedynie dokładny ciąg zapytania na 60 sekund.
-   - Jakakolwiek zmiana litery w zapytaniu lub upływ minuty skutkował powtórnym, ciężkim skanowaniem zasobu SMB.
-
-#### 1.4.2. Wybrana Architektura Docelowa (Decyzja Architektoniczna ARCH-6)
-Zatwierdzono **Model Hybrydowy Trójstopniowy (Oracle Index + SMB Direct Path Jump + Debounced Frontend)**:
-1. **Stopień 1 — Dedykowany Endpoint `/api/fs/products/search`:** Zoptymalizowane zapytanie SQL do tabel `TWR` i `PRD` w Oracle z klauzulą `FETCH FIRST :limit ROWS ONLY` (< 15 ms).
-2. **Stopień 2 — Bezpośrednie Mapowanie Ścieżki SMB (Direct Path Resolution):** Weryfikacja pojedynczego podfolderu towarowego na udziale SMB bez rekurencyjnego skanu (< 1 ms).
-3. **Stopień 3 — Buforowanie Pamięciowe RAM i Debounce (300 ms):** Suwakowy cache w `IMemoryCache` (Sliding TTL 5 min, Absolute 30 min) oraz opóźnienie zapytań w UI.
-
----
-
-### 1.5. Architektura Podglądu Plików Multimedialnych i Zdjęć (Image Preview Hardening & RFC 5987 / RFC 6266 Header Encoding)
-
-#### 1.5.1. Geneza Problemu: Analiza Błędu 0x0118 w Kestrel (`blad_backend.txt`)
-W logach produkcyjnych zarejestrowano powtarzający się błąd krytyczny podczas próby podglądu plików graficznych i zdjęć:
-
-```
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png, ErrorId=a465ef7b
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ValidateHeaderValueCharacters(String headerName, StringValues headerValues, Func`2 encodingSelector)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
+    subgraph SearchEngineSMB["2. Silnik Przeszukiwania Zasobów Plikowych (SMB Tree)"]
+        SubfolderSearch -->|GET /api/fs/search?path=...&query=...| EndpointSMB["PIM.Backend: /search"]
+        EndpointSMB -->|Parallel.ForEach EnumerateFileSystemInfos| SMBShare["Udział sieciowy SMB (\\srvfile)"]
+        EndpointSMB -->|filteredItems.Take(500)| LimitSMB["Obcięcie do max 500 wyników"]
+        LimitSMB -.->|Wynik: Dokładnie max 500 rekordów (pliki + katalogi)| SubfolderSearch
+    end
 ```
 
-**Przyczyna Techniczna Awarii:**
-1. W punkcie końcowym `GET /api/fs/raw` w pliku `PIM.Backend/Program.cs` linia 480 zastosowano bezpośrednią interpolację ciągu znaków:
-   ```csharp
-   context.Response.Headers.Append("Content-Disposition", $"inline; filename=\"{Path.GetFileName(validatedPath)}\"");
+#### 1.3.1. Silnik Wyszukiwania Plików i Podfolderów SMB (`GET /api/fs/search`)
+- **Ustawiony limit:** **500 rekordów** (plików i folderów łącznie).
+- **Lokalizacja w kodzie backendu:**
+  - `PIM.Backend/Services/FileSystemService.cs:430`:
+    ```csharp
+    public DirectoryListResult SearchSubdirectories(string? startPath, string query, AuthenticatedUser? user = null, int maxResults = 500)
+    ```
+  - `PIM.Backend/Services/FileSystemService.cs:534`:
+    ```csharp
+    var sortedItems = filteredItems.Take(maxResults)...
+    ```
+- **Uzasadnienie architektoniczne:**
+  1. **Ochrona pamięci operacyjnej serwera Kestrel:** Udział SMB zawiera setki tysięcy plików. Przeszukiwanie bez limitu przy ogólnej frazie (np. `a`, `kat`, `pdf`) alokowałoby gigabajty pamięci w obiekcie `ConcurrentBag<FileItemDto>`.
+  2. **Wydajność sieci i protokołu SMB:** Wielowątkowy skan (`Parallel.ForEach` z `MaxDegreeOfParallelism = 8`) zostaje przerwany natychmiast po zgromadzeniu limitu rekordów (`if (items.Count >= maxResults) return;`), co zapobiega wysyceniu łącza do serwera plików `\\srvfile`.
+  3. **Wydajność przeglądarki (DOM Tree Stability):** Renderowanie powyżej 500 węzłów wirtualnego drzewa HTML w jednym kontenerze bez wirtualizacji powoduje zauważalne zacięcia (UI lag) w silnikach Blink i Gecko.
+- **Wymóg UX i sygnalizacja limitu:**
+  Jeśli liczba znalezionych elementów w wyniku wynosi dokładnie 500, interfejs użytkownika w pasku statusu **bezwzględnie musi poinformować użytkownika**, że osiągnięto maksymalny limit serwera (np. `Znaleziono 500 wyników (osiągnięto limit 500 rekordów — zawęź frazę)`).
+
+#### 1.3.2. Silnik Szybkiego Wyszukiwania Towarów ERP Oracle (`GET /api/fs/products/search`)
+- **Ustawiony limit domyślny:** **25 rekordów**.
+- **Twardy limit serwerowy:** **100 rekordów** (`Math.Clamp(limit ?? 25, 1, 100)`).
+- **Lokalizacja w kodzie backendu:**
+  - `PIM.Backend/Program.cs:358`:
+    ```csharp
+    int safeLimit = Math.Clamp(limit ?? 25, 1, 100);
+    var results = fs.SearchProducts(q.Trim(), safeLimit);
+    ```
+  - `PIM.Backend/Services/FileSystemService.cs:580, 611`:
+    ```csharp
+    int safeLimit = Math.Clamp(limit, 1, 100);
+    // ...
+    cmd.CommandText = @"... FETCH FIRST :limit ROWS ONLY";
+    ```
+  - Wywołanie w frontendzie (`PIM.Frontend/wwwroot/js/app.js:194`):
+    ```javascript
+    const res = await authenticatedFetch(`/api/fs/products/search?q=${encodeURIComponent(trimmed)}&limit=25`);
+    ```
+- **Uzasadnienie architektoniczne:**
+  1. Zapytanie bazodanowe realizowane jest w czasie rzeczywistym (< 15 ms).
+  2. Celem szybkiego dropdowna jest natychmiastowe podpowiedzenie konkretnego towaru (identyfikacja po NTWR, indeksie lub nazwie) i bezpośredni skok do jego folderu.
+  3. Wyświetlanie więcej niż 25 rekordów w rozwijanym dropdownie utrudnia nawigację klawiaturą i powoduje nadmierne przewijanie elementu popover.
+- **Wymóg UX i sygnalizacja limitu:**
+  W nagłówku dropdowna `#fast-search-dropdown` wyświetlana jest informacja: np. `25 znalezionych (pokazano pierwsze 25)` lub `Brak pasujących towarów w bazie Oracle dla "..."`.
+
+---
+
+### 1.4. Analiza Przyczyn Źródłowych Błędów Interfejsu i Rozjeżdżania się UI
+
+Użytkownik zgłosił:
+> *"interface wyszukiwania działa błędnie UI mocno się rozjerza przy bróbie wyszukiwania oraz jaki jest ustawiony limit zwracanych rekordów?"*
+
+Przeprowadzony audyt kodu frontendowego i stylów CSS ujawnił **5 powiązanych ze sobą wad konstrukcyjnych**:
+
+#### Błąd 1: Rozjeżdżanie się siatki tabeli plików (CSS Grid Column Distortion)
+* **Mechanizm błędu:**
+  Wiersze tabeli plików generowane w `renderFileList()` w pliku `app.js` używają siatki Tailwind `grid grid-cols-12 gap-1`.
+  - Kolumna 1 (Nazwa + Kody): `<div class="col-span-6 flex items-center truncate pr-2">`
+  - Kolumny 2, 3, 4: `<div class="col-span-2 text-right ...">`
+* **Dlaczego dochodzi do rozjechania:**
+  1. Zgodnie ze specyfikacją W3C CSS Grid oraz Flexbox, komórka siatki domyślnie posiada właściwość `min-width: auto`.
+  2. Klasa `truncate` zaaplikowana na elemencie o `display: flex` **nie działa poprawnie** na jego elementach potomnych, jeśli żaden z nich nie ma nadanej właściwości `min-width: 0` (`min-w-0`).
+  3. Podczas wyszukiwania w podfolderach (`chkSubfolders = true`), każdy zwrócony plik pochodzi z głębszej ścieżki (np. `\271_ADIS WARCHOŁ\2433_KOSZ...\plik.pdf`).
+  4. Wówczas w wierszu generowany jest badge producenta:
+     ```javascript
+     producerBadgeHtml = `<span class="ml-auto text-[10px] bg-blue-950/80 ... shrink-0 flex items-center gap-1 shadow-sm">...</span>`;
+     ```
+  5. Dodatkowo dla administratora generowany jest badge `badgeHtml` ("Plik producenta" / "Archiwum").
+  6. W rezultacie suma szerokości: Ikona + Kod ID (`shrink-0`) + Pełna nazwa pliku + Badge Producenta (`shrink-0`) + Badge Stanu przekracza 50% szerokości tabeli. Komórka `col-span-6` rozpycha siatkę CSS do 70-85% szerokości wiersza!
+  7. Kolumny Typu (`col-span-2`), Rozmiaru (`col-span-2`) i Daty modyfikacji (`col-span-2`) zostają zepchnięte w prawo, wychodzą poza prawy margines panelu lub zawijają się pod spód.
+  8. Jednocześnie nagłówek tabeli (`col-sort-name`, `col-sort-code`, `col-sort-size`, `col-sort-date`) pozostaje w sztywnych proporcjach 6 / 2 / 2 / 2. **Dane wierszy przestają pokrywać się z nagłówkiem tabeli, sprawiając wrażenie całkowicie zniszczonego interfejsu**.
+
+#### Błąd 2: Przepełnienie górnego paska narzędziowego (Top Navigation Bar Overflow)
+* **Mechanizm błędu:**
+  Pasek nawigacyjny (`index.html:192`) zdefiniowano jako:
+  `<div class="bg-slate-900/90 border-b border-slate-800 p-2 flex items-center gap-2 shrink-0">`
+  W jednym poziomym wierszu flexbox bez zawijania (`flex-nowrap`) umieszczono:
+  - Przycisk nawigacji w górę `btn-up` (~95px)
+  - Badge użytkownika `user-info-badge` (~180px, `shrink-0`)
+  - Badge roli `user-role-badge` (~140px, `whitespace-nowrap`)
+  - Przycisk uploadu `btn-upload` (~110px, `whitespace-nowrap`)
+  - Pasek ścieżki bieżącej `div.flex-1` z `address-input`
+  - Kontener wyszukiwania z polem `w-72` (288px) oraz checkboxem "W podfolderach" (~135px)
+* **Dlaczego dochodzi do rozjechania:**
+  Kontener paska adresu ma klasę `flex-1`, ale **nie posiada `min-w-0`**. Przy długiej ścieżce relatywnej w polu adresu, element `flex-1` nie może skurczyć się poniżej minimalnego rozmiaru tekstu.
+  Na monitorach o standardowej szerokości biurowej (1280px, 1366px, 1440px) suma elementów przekracza szerokość okna. Blok wyszukiwania i checkbox zostają wypchnięte poza prawy brzeg ekranu lub wymuszają poziomy pasek przewijania okna.
+
+#### Błąd 3: Wypadanie dropdowna szybkiego wyszukiwania poza krawędź ekranu (Dropdown Viewport Bleed)
+* **Mechanizm błędu:**
+  Kontener `#fast-search-dropdown` posiadał klasy:
+  `class="hidden absolute top-full mt-1 left-0 w-96 ... z-50"`
+* **Dlaczego dochodzi do rozjechania:**
+  Blok wyszukiwania znajduje się przy samej prawej krawędzi paska nawigacji. Pozycjonowanie `left-0` o stałej szerokości `w-96` (384px) sprawia, że prawa połowa dropdowna wychodzi poza prawy krawędź okna przeglądarki (`viewport right margin`), wywołując poziomy scrollbar na całej stronie i ucinając przyciski wyboru towarów.
+
+#### Błąd 4: Przejęcie klawisza ENTER przez Dropdown Oracle (Enter Hijacking Bug)
+* **Mechanizm błędu:**
+  W pliku `app.js` (linie 1474-1487):
+  ```javascript
+  if (e.key === 'Enter') {
+      e.preventDefault();
+      const dropdown = document.getElementById('fast-search-dropdown');
+      if (dropdown && !dropdown.classList.contains('hidden')) {
+          const firstItem = dropdown.querySelector('[role="button"]');
+          if (firstItem) {
+              firstItem.click(); // Przejście do pierwszego towaru z bazy Oracle!
+              return;
+          }
+      }
+      loadDirectory(...);
+  }
+  ```
+* **Dlaczego interfejs działa błędnie z punktu widzenia użytkownika:**
+  1. Użytkownik wpisuje w pole wyszukiwania nazwę szukanego pliku lub dokumentu (np. `deklaracja`).
+  2. Po 300 ms automatycznie otwiera się dropdown z bazy Oracle z propozycjami towarów.
+  3. Użytkownik widzi zaznaczony checkbox "W podfolderach" i naciska klawisz ENTER, oczekując przeszukania dysku SMB pod kątem plików o nazwie "deklaracja".
+  4. Skrypt natychmiast przechwytuje Enter i **klika w pierwszy z brzegu rekord z bazy Oracle**, przenosząc użytkownika do niespodziewanego folderu towaru! Wyszukiwanie plików w podfolderach w ogóle się nie wykonuje!
+
+#### Błąd 5: Niespójność lokalnego filtrowania vs wyszukiwania serwerowego
+* **Mechanizm błędu:**
+  W `app.js` w funkcji `applyFilter()`:
+  ```javascript
+  const isSearchingSubfolders = chkSubfolders && chkSubfolders.checked && queryText.length > 0;
+  if (isSearchingSubfolders) {
+      baseList = currentDirectoryData.items; // BRAK FILTROWANIA!
+  }
+  ```
+* **Dlaczego interfejs działa błędnie:**
+  Checkbox `chkSubfolders` jest domyślnie zaznaczony (`checked`). Wpisywanie znaków w polu wyszukiwania uruchamiało `debouncedSearch -> applyFilter()`, ale `applyFilter()` nie robiło nic z listą plików, ponieważ oczekiwało zapytania sieciowego do `/api/fs/search`. Użytkownik pisał frazę i widział brak jakiejkolwiek reakcji tabeli, co sprawiało wrażenie zawieszonego interfejsu.
+
+---
+
+### 1.5. Architektura Naprawy Układu i Obsługi Wyszukiwania (Search UX & Layout Architecture)
+
+W celu wyeliminowania rozjeżdżania się interfejsu i zapewnienia płynnego, przewidywalnego działania wyszukiwarki zatwierdzono następujące zasady konstrukcyjne:
+
+#### 1.5.1. Reguły "Defensive CSS Grid & Flexbox" w Tabeli Plików
+1. **Wymuszenie zerowego minimalnego wymiaru siatki:**
+   Każda komórka siatki w wierszu tabeli otrzymuje klasę `min-w-0` oraz właściwość zapobiegającą rozpychaniu:
+   - Kolumna 1: `<div class="col-span-6 min-w-0 flex items-center pr-2 overflow-hidden" ...>`
+   - Kolumny 2, 3, 4: `<div class="col-span-2 min-w-0 text-right ... truncate">`
+2. **Izolacja kontenera nazwy i tekstu w kolumnie 1:**
+   Wewnątrz kolumny 1 tworzona jest ścisła hierarchia flexbox:
+   ```html
+   <div class="col-span-6 min-w-0 flex items-center gap-1.5 pr-2 overflow-hidden">
+       <!-- Ikona (stała) -->
+       <span class="shrink-0">${icon}</span>
+       
+       <!-- Blok nazwy i kodu z obcinaniem ellipsis -->
+       <div class="min-w-0 flex-1 flex items-center gap-1 overflow-hidden">
+           ${parsed.codeStr ? `<span class="shrink-0 bg-slate-800 ...">${code}</span>` : ''}
+           <span class="truncate font-semibold text-slate-100">${cleanName}</span>
+       </div>
+       
+       <!-- Badge Producenta ze sztywnym limitem szerokości -->
+       ${producerName ? `<span class="shrink-0 max-w-[130px] truncate text-[10px] bg-blue-950/80 text-blue-300 border border-blue-700/60 px-1.5 py-0.5 rounded font-mono" title="Producent: ${producerName}"><i class="fa-solid fa-industry text-[9px]"></i> ${producerName}</span>` : ''}
+       
+       <!-- Ewentualny badge statusu roli -->
+       ${badgeHtml}
+   </div>
    ```
-2. Gdy nazwa żądanego pliku zawiera polskie znaki diakrytyczne (np. `2433_ZDJĘCIE.png`, `50489_ZDJĘCIE.JPG`, `KOSZ_ŁĄKA.png`), interpolowany ciąg zawiera znaki Unicode spoza zakresu US-ASCII (np. znak `'Ę'` o kodzie `0x0118` / dziesiętnie 280).
-3. Serwer **Kestrel** w .NET 9 ściśle egzekwuje standard protokołu HTTP/1.1 (RFC 7230 sekcja 3.2.4: *Header Field Values*), zgodnie z którym wartości nagłówków HTTP mogą składać się wyłącznie z widzialnych znaków ASCII (kody od `0x20` do `0x7E`).
-4. Wykrycie znaku `0x0118` natychmiast powoduje rzucenie `InvalidOperationException` przez metodę Kestrel `ThrowInvalidHeaderCharacter`.
-5. W konsekwencji endpoint `/raw` przerywa przetwarzanie, przechwytuje wyjątek i zwraca do bramki `PIM.Frontend` status `HTTP 500 Internal Server Error` z ciałem JSON `{"success": false, "message": "Błąd odczytu pliku z serwera...", "errorId": "..."}`.
-6. Co gorsza, po stronie klienta (`app.js`), funkcja `renderFilePreview` w bloku `kind === 'image'` nie weryfikowała statusu `res.ok`, lecz natychmiast wykonywała `await res.blob()`. W rezultacie obiekt JSON błędu 500 był konwertowany na Blob i wstrzykiwany jako źródło obrazka (`previewImg.src = activeMediaObjectUrl`), powodując wyświetlenie uszkodzonego / pustego podglądu zamiast czytelnego komunikatu o błędzie.
+3. **Gwarancja spójności z nagłówkiem tabeli:**
+   Dzięki zastosowaniu `min-w-0 flex-1` na elemencie nazwy i `max-w-[130px] truncate` na badge producenta, komórka `col-span-6` **nigdy nie przekroczy 50% szerokości wiersza**. Kolumny Typu, Rozmiaru i Daty pozostają perfekcyjnie wyrównane w pionie z nagłówkami `col-sort-name`, `col-sort-code`, `col-sort-size`, `col-sort-date`.
 
-#### 1.5.2. Standard RFC 6266 oraz RFC 5987: Bezpieczne Kodowanie Nagłówków HTTP
-Zgodnie z oficjalnymi specyfikacjami IETF:
-* **RFC 6266 ("Use of the Content-Disposition Header Field in HTTP")**: Określa, w jaki sposób nagłówek `Content-Disposition` powinien przekazywać nazwy plików zawierające znaki międzynarodowe / Unicode.
-* **RFC 5987 ("Character Set and Language Encoding for HTTP Header Field Parameters")**: Definiuje mechanizm podwójnego parametru:
-  1. `filename="<safe_ascii_fallback>"` — wersja zgodna z 7-bitowym ASCII dla starszych parserów i nagłówków Kestrel.
-  2. `filename*=UTF-8''<url_encoded_value>` — pełna, poprawnie zakodowana procentowo (Percent-Encoding) nazwa w UTF-8, którą odczytują wszystkie nowoczesne przeglądarki (Edge, Chrome, Firefox).
+#### 1.5.2. Responsywna Architektura Górnego Paska Narzędziowego
+1. **Zabezpieczenie paska adresu:** Kontener `address-input` otrzymuje klasę `min-w-0 flex-1`, co pozwala na płynne zmniejszanie pola ścieżki w przypadku braku miejsca.
+2. **Responsywna szerokość pola wyszukiwania:** Kontener pola wyszukiwania otrzymuje klasy szerokości zależne od breakpointów ekranu: `w-52 sm:w-64 lg:w-72 shrink-0`, zapobiegając rozpychaniu sąsiednich kontrolek.
+3. **Elastyczność odznak tożsamości:** Etykiety roli i tożsamości otrzymują `shrink-0` oraz precyzyjne limity maksymalnej szerokości tekstu (`max-w-[120px] truncate`).
 
-Przykład prawidłowo sformatowanego nagłówka dla pliku `2433_ZDJĘCIE.png`:
-```http
-Content-Disposition: inline; filename="2433_ZDJ_CIE.png"; filename*=UTF-8''2433_ZDJ%C4%98CIE.png
-```
-W powyższym nagłówku **wszystkie znaki należą do dozwolonego zbioru US-ASCII**, dzięki czemu Kestrel nigdy nie rzuca wyjątku, a przeglądarka pobiera lub renderuje plik z pełną oryginalną nazwą `2433_ZDJĘCIE.png`.
+#### 1.5.3. Pozycjonowanie i Ograniczenia Dropdowna Szybkiego Wyszukiwania
+1. **Kotwiczenie do prawej krawędzi (`right-0`):** Kontener `#fast-search-dropdown` zostaje zakotwiczony z prawej strony kontrolki wyszukiwania:
+   `class="hidden absolute top-full mt-1 right-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-slate-900/98 backdrop-blur-md border border-slate-700 rounded-lg shadow-2xl z-50 overflow-hidden font-sans"`
+2. **Eliminacja Viewport Bleed:** Dzięki `right-0` oraz `max-w-[calc(100vw-2rem)]` dropdown nigdy nie wystaje poza prawą krawędź ekranu, eliminując niepożądany poziomy scrollbar.
 
-#### 1.5.3. Architektura Rozwiązania Po Stronie Backend API
-W ASP.NET Core platforma udostępnia dedykowany, sprawdzony typ nagłówkowy: `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue`:
+#### 1.5.4. Rozdzielenie Intencji Klawiatury (Enter vs ArrowDown)
+1. **Naciśnięcie ENTER w polu wyszukiwania:**
+   - Wyraża jednoznaczną intencję: **"Przeszukaj zasoby dyskowe / bieżący katalog i podfoldery"**.
+   - Natychmiast ukrywa `#fast-search-dropdown`.
+   - Wywołuje `loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value)`.
+   - Przenosi fokus klawiatury na listę plików (`fileListContainer.focus()`).
+2. **Klawisze Strzałek (`ArrowDown` / `ArrowUp`):**
+   - Jeśli `#fast-search-dropdown` jest otwarty, naciśnięcie `ArrowDown` z pola tekstowego przenosi fokus do listy podpowiedzi Oracle.
+   - Dopiero gdy użytkownik podświetli element z dropdowna i wciśnie Enter, następuje wybór towaru z bazy Oracle.
+3. **Klawisz ESC:**
+   - Natychmiast zamyka `#fast-search-dropdown`, czyści pole wyszukiwania i przywraca pełną listę plików bieżącego katalogu.
 
-```csharp
-// Prawidłowa implementacja w PIM.Backend/Program.cs:
-var contentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
-contentDisposition.SetHttpFileName(Path.GetFileName(validatedPath));
-context.Response.Headers.ContentDisposition = contentDisposition.ToString();
-```
-
-Metoda `SetHttpFileName`:
-1. Automatycznie sprawdza, czy nazwa pliku zawiera znaki non-ASCII.
-2. Tworzy parametr `FileName` z bezpiecznym zamiennikiem ASCII.
-3. Tworzy parametr `FileNameStar` ze ściśle sformatowanym kodowaniem `UTF-8''...` zgodnym z RFC 5987.
-4. Generuje wynikowy string w 100% legalny dla parsera Kestrel.
-
-#### 1.5.4. Odporność i Obsługa Błędów Po Stronie Interfejsu Użytkownika (Frontend Fail-Safe)
-W pliku `PIM.Frontend/wwwroot/js/app.js` funkcja `renderFilePreview` zostaje zabezpieczona pod kątem odporności na błędy sieciowe i odpowiedzi serwera:
-1. **Weryfikacja `res.ok` przed deserializacją binarnego strumienia:**
-   - Zarówno dla obrazów (`kind === 'image'`), jak i wideo (`kind === 'video'`) oraz audio (`kind === 'audio'`), kod weryfikuje `if (!res.ok)`.
-   - W przypadku statusu błędu (401, 403, 404, 500) interfejs natychmiast wywołuje `showEmptyPreview(...)` z kodem błędu, nie tworząc uszkodzonego Bloba z treści błędu JSON.
-2. **Obsługa błędów dekodowania (`previewImg.onerror`):**
-   - Dodanie zabezpieczenia na wypadek, gdyby plik graficzny na serwerze był uszkodzony binarnie.
-3. **Zarządzanie cyklem życia zasobów pamięci (Memory Lifecycle):**
-   - Wywołanie `URL.revokeObjectURL(activeMediaObjectUrl)` przed utworzeniem nowego adresu i przy zamykaniu podglądu (`hideAllPreviews`), zapobiegając wyciekom pamięci przeglądarki przy intensywnym przeglądaniu galerii zdjęć.
+#### 1.5.5. Sygnalizacja Limitów i Stanu Wyszukiwania w UI
+1. **Pasek stanu tabeli (`#list-status`):**
+   - Wyszukiwanie zakończone normalnie (< 500 wyników):
+     `Wyszukiwanie w podfolderach: znaleziono 42 wyniki dla "kabel"`
+   - Wyszukiwanie osiągnęło limit serwera (== 500 wyników):
+     `Znaleziono 500 wyników (osiągnięto maksymalny limit 500 rekordów — zawęź zapytanie)`
+2. **Nagłówek Dropdowna Oracle (`#fast-search-count`):**
+   - Wyświetla: np. `25 znalezionych (max 25 z Oracle ERP)`.
 
 ---
 
 ## 🏗️ 2. Topologia Sieciowa, Stos Technologiczny i Konfiguracja IIS
 
-### 2.1. Schemat Topologii Dwumaszynowej
+### 2.1. Fizyczna i Logiczna Separacja Maszyn
 
 ```mermaid
-flowchart TD
-    subgraph Internet_Intranet["Przeglądarki Użytkowników (Strefa Korporacyjna)"]
-        UserBrowser["Przeglądarka Klienta (SPA)\n- Ciasteczko __Host-pim (HttpOnly, Secure, SameSite=Strict)\n- Nagłówek CSRF X-Requested-With: pim\n- Statyczny Badge Roli (Administrator / Użytkownik)\n- Szybkie Wyszukiwanie Towaru z Debounce 300ms\n- Podgląd PDF w <iframe> via URL.createObjectURL(blob)\n- Podgląd Obrazów w <img> z weryfikacją res.ok i RFC 5987"]
+flowchart LR
+    subgraph Strefa Klienta / DMZ (Maszyna 1 - IIS DMZ Gateway)
+        Browser["Przeglądarka Klienta (SPA)"] -->|HTTPS :443\nCiasteczko __Host-pim\nNagłówek CSRF X-Requested-With| IISDMZ["IIS 10.0 / ASP.NET Core 9 Module\nSite: PIM_Frontend\nPool: PIM_Frontend_Pool (AppPoolIdentity)"]
+        IISDMZ --> Gateway["PIM.Frontend.dll (Kestrel Port 50085)\n- Static Files (wwwroot: HTML, Tailwind, JS)\n- Multi-Tier Rate Limiting\n- Cookie to Bearer JWT Translation\n- CSRF Guard Validation\n- HTTP Reverse Proxy Client"]
     end
 
-    subgraph Machine1["Maszyna 1: Serwer Brzegowy DMZ (PIM.Frontend)"]
-        FE_IIS["IIS 10.0 (Port 443 HTTPS)\n- Pula: PIM_Frontend_Pool (ApplicationPoolIdentity)\n- Statyczny Web Server (wwwroot/index.html + js/app.js)\n- Nagłówki CSP: default-src 'self'; img-src 'self' blob: data:;\n- Multi-tier Rate Limiting (login: 20/min, search: 60/min, global: 600/min)\n- HTTP-Only Cookie ➔ Bearer JWT Translation\n- CSRF Header Validation (X-Requested-With: pim)\n- Przekazywanie nagłówków Content-Disposition RFC 5987"]
+    subgraph Wewnętrzna Sieć LAN (Maszyna 2 - IIS Core API)
+        Gateway -->|HTTPS :50086 (mTLS / Internal TLS)\nNagłówek X-API-Key\nNagłówek Authorization: Bearer JWT\nNagłówek X-PIM-Client-IP| IISLAN["IIS 10.0 / ASP.NET Core 9 Module\nSite: PIM_Backend\nPool: PIM_Backend_Pool (gMSA / Domain Account)"]
+        IISLAN --> Backend["PIM.Backend.dll (Kestrel Port 50086)\n- ApiKey Constant-Time Validation\n- JWT Claims & Expiry Verification\n- Path Traversal & Canonical Boundary Guard\n- In-Memory RAM Cache (Sliding & Eviction Protected)\n- Windows Defender / AMSI Quarantine"]
+        Backend -->|SMB 2.x / 3.x (Port 445)| SMBShare["\\srvfile\zasoby\Wspolne\PIM_TEST"]
+        Backend -->|Oracle SQL (Port 1521)| OracleDB["Oracle DB 19c (SOPR, RLP, SLZ, TWR, PRD)"]
     end
-
-    subgraph Machine2["Maszyna 2: Serwer Aplikacji i Danych LAN (PIM.Backend)"]
-        BE_IIS["IIS 10.0 (Port 443 HTTPS - Wewnętrzny IP Maszyny 2)\n- Pula: PIM_Backend_Pool (Domenowe gMSA: DOMENA\\svc-pim-api$)\n- Constant-Time ApiKey Auth (X-API-Key)\n- Trusted Client IP Resolver (X-PIM-Client-IP)\n- JWT HS256 Token Engine (Niezmienna rola: claim 'role')\n- Fast Product Search Engine (/api/fs/products/search)\n- In-Memory RAM Product Cache (Sliding TTL 5 min)\n- Direct Path Resolver dla SMB (brak rekurencyjnego skanu)\n- Strumieniowanie /api/fs/raw z RFC 5987 SetHttpFileName i Cache-Control: no-store"]
-    end
-
-    subgraph Storage_DB["Zasoby Danych Firmowych"]
-        OracleDB[("Baza Danych Oracle (ERP / HURT)\n- Port 1521 TCP\n- Indeksy B-Tree na TWR(NTWR), TWR(NU01), TWR(NAZW), PRD(NAZW)\n- Tabele: SOPR, RLP, SLZ, TWR, PRD\n- Tabela audytu: PIM_TEST_LOG")]
-        FileShare[("Udział Plikowy Windows SMB\n- Port 445 TCP\n- Ścieżka: \\srvfile\\zasoby\\Wspolne\\PIM_TEST\n- Uprawnienia NTFS wyłącznie dla konta gMSA")]
-    end
-
-    UserBrowser -->|HTTPS 443\nCiasteczko __Host-pim| FE_IIS
-    FE_IIS -->|HTTPS 443 (Szyfrowana sieć LAN)\nX-API-Key + X-PIM-Client-IP + Bearer JWT| BE_IIS
-    BE_IIS -->|TCP 1521 (Zindeksowane ODP.NET: < 15ms)| OracleDB
-    BE_IIS -->|TCP 445 (Bezpośredni odczyt folderu: < 1ms)| FileShare
 ```
 
-### 2.2. Stos Technologiczny
+### 2.2. Izolacja Sekretów i Przypisanie do Pul IIS (H-1)
 
-| Warstwa / Moduł | Technologia | Wersja | Rola w Systemie |
-| :--- | :--- | :--- | :--- |
-| **Brama Brzegowa (Frontend Gateway)** | ASP.NET Core Web SDK | .NET 9.0 | Reverse proxy, translacja ciasteczka na Bearer JWT, ochrona CSRF, CSP i nagłówki ramek |
-| **Interfejs Użytkownika (UI)** | HTML5, Vanilla JavaScript (ES6+), Tailwind CSS | Standalone | Responsywny interfejs SPA, statyczny badge roli, debounced search, odporny podgląd multimediów |
-| **Podgląd Obrazów i Zdjęć** | HTML5 `<img>` + Blob URL z RFC 5987 | W3C / HTML5 | Bezpieczny podgląd zdjęć produktowych (`.png`, `.jpg`, `.jpeg`, `.webp`) z obsługą znaków diakrytycznych |
-| **Podgląd Dokumentów PDF** | Przeglądarkowy silnik PDF w `<iframe>` + Blob URL | W3C / HTML5 | Bezpieczny podgląd w odizolowanym kontenerze z dynamicznym tworzeniem i zwalnianiem pamięci Blob |
-| **Sanityzacja HTML (Client)** | DOMPurify | 3.2.4 | Ścisła sanityzacja opisów towarów i dokumentów Office w trybie Fail-Closed |
-| **Komponenty Podglądu Office / Kod** | Mammoth.js, SheetJS, Prism.js | Lokalne biblioteki | Renderowanie formatów Office i plików źródłowych |
-| **Serwer Aplikacji (Backend API)** | ASP.NET Core Web API | .NET 9.0 | Logika biznesowa, szybka wyszukiwarka towarowa, autoryzacja BFLA, kwarantanna uploadu, bezpieczne nagłówki HTTP |
-| **Formatowanie Nagłówków HTTP** | Microsoft.Net.Http.Headers | Wbudowane (.NET 9) | Kodowanie nagłówków Content-Disposition zgodnie z RFC 5987 / RFC 6266 |
-| **Sterownik Bazy Danych** | Oracle.ManagedDataAccess.Core | 23.26.301 | Dostęp do relacyjnej bazy Oracle (ODP.NET Managed) |
-| **Silnik Kwarantanny Antywirusowej** | Windows Defender (`MpCmdRun.exe`) / AMSI | Systemowy | Asynchroniczny skan procesowy z limitem czasu przed zapisem na dysk SMB |
-| **Serwer WWW / Reverse Proxy** | Microsoft IIS (Internet Information Services) | 10.0+ | Hosting procesów w trybie In-Process (`AspNetCoreModuleV2`) |
-
-### 2.3. Konfiguracja i Podział Ról IIS
-
-Wdrożenie produkcyjne wymaga **dwóch niezależnych witryn i dwóch niezależnych pul aplikacji IIS**:
-
-#### 1. Maszyna 1 (DMZ) — Witryna `PIM.Frontend`:
-- **Pula aplikacji:** `PIM_Frontend_Pool`
-- **Tożsamość puli:** `ApplicationPoolIdentity` (lokalne konto systemowe o minimalnych uprawnieniach, bez dostępu do sieci wewnętrznej).
-- **Katalog witryny:** `C:\inetpub\wwwroot\PIM.Frontend`
-- **Uprawnienia NTFS:** Odczyt i Wykonanie dla `IIS AppPool\PIM_Frontend_Pool`.
-- **Wymagane zmienne środowiskowe puli:**
-  - `ASPNETCORE_ENVIRONMENT` = `Production`
-  - `BackendApi__BaseUrl` = `https://<adres_wewnetrzny_maszyny_2>` (Wymuszony protokół HTTPS; brak fallbacku do HTTP).
-  - `BackendApi__ApiKey` = `<Silny_Klucz_API_256bit_Wspolny_Z_Backendem>`
-
-#### 2. Maszyna 2 (LAN) — Witryna `PIM.Backend`:
-- **Pula aplikacji:** `PIM_Backend_Pool`
-- **Tożsamość puli:** Dedykowane konto domenowe gMSA (np. `DOMENA\svc-pim-api$`) posiadające:
-  - Uprawnienia odczytu i modyfikacji (NTFS) do udziału sieciowego `\\srvfile\zasoby\Wspolne\PIM_TEST`.
-  - Uprawnienia do tworzenia i usuwania plików w katalogu kwarantanny `%TEMP%\PIM_Quarantine`.
-- **Katalog witryny:** `C:\inetpub\wwwroot\PIM.Backend`
-- **Wymagane zmienne środowiskowe puli:**
-  - `ASPNETCORE_ENVIRONMENT` = `Production`
-  - `Backend__ApiKey` = `<Silny_Klucz_API_256bit_Wspolny_Z_Frontendem>`
-  - `Backend__JwtSecret` = `<Klucz_Podpisu_JWT_HMAC_SHA256_Minimum_32_Znaki>`
-  - `OracleDb__Host` = `192.168.100.4`
-  - `OracleDb__Port` = `1521`
-  - `OracleDb__ServiceName` = `polmhurt`
-  - `OracleDb__UserId` = `HURT`
-  - `OracleDb__Password` = `<Tajne_Haslo_Do_Oracle>`
-  - `OracleDb__AuditTable` = `PIM_TEST_LOG`
-  - `FileSystem__RootPath` = `\\srvfile\zasoby\Wspolne\PIM_TEST`
-
-### 2.4. Zabezpieczenia Sieciowe (Windows Firewall i IIS ipSecurity)
-1. **Reguły Zapory Windows Firewall (Maszyna 2):**
-   - Port 443 (HTTPS) na Maszynie 2 zezwala na ruch przychodzący **wyłącznie** ze statycznego adresu IP Maszyny 1 (Brama DMZ). Wszelkie inne pakiety są bezwzględnie odrzucane (`DROP`).
-2. **Restrykcje IIS `ipSecurity` (`PIM.Backend/web.config`):**
-   - Wymaga modułu `Web-IP-Security`. Zastosowanie dyrektywy `allowUnlisted="false"` z wpisem `<add ipAddress="<IP_MASZYNY_1>" allowed="true" />`. Próby wywołania API z jakiegokolwiek innego źródła skutkują statusem **HTTP 403 Forbidden**.
+| Sekret / Zmienna | Pula Aplikacji Frontend (`PIM_Frontend_Pool`) | Pula Aplikacji Backend (`PIM_Backend_Pool`) | Uzasadnienie Bezpieczeństwa |
+| :--- | :---: | :---: | :--- |
+| `BackendApi__ApiKey` | **TAK** | NIE | Klucz bramki do autoryzacji zapytań w warstwie LAN |
+| `Backend__ApiKey` | NIE | **TAK** | Wzorzec klucza do weryfikacji w Backendzie |
+| `Backend__JwtSecret` | **BRAK DOSTĘPU** | **TAK** | Klucz podpisu sesji HMAC-SHA256 (DMZ nie może fałszować tokenów) |
+| `OracleDb__Password` | **BRAK DOSTĘPU** | **TAK** | Hasło bazy Oracle (brama DMZ nie ma dostępu do bazy ERP) |
+| Uprawnienia NTFS/SMB do udziału | **BRAK UPRAWNIEŃ** | **TAK (gMSA)** | Brama DMZ nie posiada uprawnień sieciowych do dysku `\\srvfile` |
 
 ---
 
-## 🔐 3. Schematy Przepływu Danych, Uwierzytelniania i Obsługi Plików
+## 🔄 3. Schematy Przepływu Danych, Uwierzytelniania i Wyszukiwania
 
-### 3.1. Przebieg Procesu Logowania i Wydawania Niezmiennej Roli
+### 3.1. Przepływ Uwierzytelniania i Wydania Sesji (HttpOnly + CSRF)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Użytkownik as Przeglądarka Klienta
-    participant FE as PIM.Frontend (DMZ Gateway)
-    participant BE as PIM.Backend (Core API)
-    participant Ora as Baza Danych Oracle (SOPR/RLP)
+    participant Brama as PIM.Frontend (DMZ)
+    participant API as PIM.Backend (LAN)
+    participant DB as Baza Oracle SQL
 
-    Użytkownik->>FE: POST /api/fs/login<br/>Body: {"login": "...", "password": "..."}<br/>Header: X-Requested-With: pim
-    Note over FE: Weryfikacja nagłówka CSRF (X-Requested-With)<br/>Rate Limiting: login partition (max 20/min per IP)
-    FE->>BE: POST /api/fs/login (HTTPS)<br/>Headers: X-API-Key, X-PIM-Client-IP<br/>Body: {"login": "...", "password": "..."}
-    Note over BE: Weryfikacja X-API-Key w stałym czasie<br/>Weryfikacja licznika Lockout per Client IP oraz per Login
-    BE->>Ora: SELECT SKRT, STRN, NOPR FROM SOPR WHERE UPPER(SKRT) = ...
-    Ora-->>BE: Rekord użytkownika ze skrótem hasła STRN
-    Note over BE: Stałoczasowa weryfikacja hasła (ComputeOracleStrnHash)
-    BE->>Ora: SELECT DISTINCT NRLE FROM RLP WHERE NPRC = :nopr AND NRLE IN (168, 167)
-    Ora-->>BE: Przypisane role (168=admin, 167=user)
-    Note over BE: Generowanie tokenu JWT (HS256, TTL 60m)<br/>Niezmienny claim: role: "admin" | "user"
-    BE-->>FE: HTTP 200 OK<br/>Body: {"success": true, "username": "...", "role": "admin", "nopr": 1234, "token": "ey..."}
-    Note over FE: Przechwycenie tokenu sesyjnego.<br/>Usunięcie pola 'token' z JSON response.<br/>Ustawienie ciasteczka __Host-pim
-    FE-->>Użytkownik: HTTP 200 OK<br/>Set-Cookie: __Host-pim=ey...; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600<br/>Body: {"success": true, "username": "...", "role": "admin", "nopr": 1234}
-    Note over Użytkownik: Zapis w sessionStorage wyłącznie: username, role, nopr.<br/>Renderowanie statycznego badge'a roli (BRAK przełącznika!)<br/>Rola jest zablokowana i niezmienna przez całą sesję.
+    Użytkownik->>Brama: POST /api/fs/login { login, password }<br/>[X-Requested-With: pim]
+    Brama->>Brama: Weryfikacja CSRF + Rate Limiter (20/min)
+    Brama->>API: POST /api/fs/login [X-API-Key, X-PIM-Client-IP]
+    API->>API: Weryfikacja Lockout IP (max 5 prób / 5 min)
+    API->>DB: Weryfikacja hasła (SOPR) + ról (RLP: 168=admin, 167=user)
+    DB-->>API: Autoryzacja poprawna (NOPR, role)
+    API->>API: Generowanie JWT (HS256, exp: 60m, jti, nopr, role)
+    API-->>Brama: 200 OK { success, token, username, role, nopr }
+    Brama->>Brama: Usunięcie pola 'token' z JSON response
+    Brama-->>Użytkownik: 200 OK { success, username, role, nopr }<br/>Set-Cookie: __Host-pim=<token>; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600
 ```
 
-### 3.2. Przebieg Bezpiecznego Pobierania i Podglądu Dokumentu PDF
+### 3.2. Przepływ Szybkiego Wyszukiwania Towarów ERP (`/api/fs/products/search`)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Użytkownik as Przeglądarka Klienta (SPA)
-    participant JS as Moduł Kliencki (app.js)
-    participant Iframe as Kontener <iframe id="preview-pdf-frame">
-    participant FE as PIM.Frontend (Gateway DMZ)
-    participant BE as PIM.Backend (Core API)
-    participant SMB as Udział Sieciowy SMB
+    actor Użytkownik as Przeglądarka Klienta
+    participant Brama as PIM.Frontend (DMZ)
+    participant API as PIM.Backend (LAN)
+    participant DB as Baza Oracle SQL
+    participant SMB as Udział SMB (\\srvfile)
 
-    Użytkownik->>JS: Wybór pliku z listy (np. ATEST_JAKOSCI.pdf)
-    Note over JS: 1. hideAllPreviews()<br/>2. Revoke poprzedniego URL.revokeObjectURL()<br/>3. Reset iframe.src = 'about:blank'
-    JS->>FE: GET /api/fs/raw?path=\PRODUCENT\INDEKS\ATEST_JAKOSCI.pdf<br/>Cookie: __Host-pim=ey...
-    Note over FE: 1. Weryfikacja ciasteczka __Host-pim<br/>2. Wstrzyknięcie nagłówka Authorization: Bearer <token><br/>3. Dołączenie X-API-Key oraz X-PIM-Client-IP
-    FE->>BE: GET /api/fs/raw?path=... (HTTPS)<br/>Headers: Authorization, X-API-Key, X-PIM-Client-IP
-    Note over BE: 1. Weryfikacja X-API-Key i JWT<br/>2. ValidateAndResolvePath (ochrona Path Traversal)<br/>3. EnsureVisibleTo (sprawdzenie BFLA dla roli user)<br/>4. GetMimeType -> 'application/pdf'<br/>5. SetHttpFileName -> RFC 5987 Content-Disposition
-    BE->>SMB: Bezpośredni odczyt strumienia pliku z udziału sieciowego
-    SMB-->>BE: Strumień binarny pliku PDF
-    BE-->>FE: HTTP 200 OK (lub 206 Partial Content)<br/>Content-Type: application/pdf<br/>Content-Disposition: inline; filename="ATEST_JAKOSCI.pdf"<br/>X-Content-Type-Options: nosniff<br/>Content-Security-Policy: sandbox; default-src 'none'<br/>Cache-Control: no-store
-    FE-->>JS: HTTP 200 OK (strumień binarny pliku PDF)
-    Note over JS: 1. Asercja: if (!res.ok) throw Error(...)<br/>2. Pobranie bufora: await res.arrayBuffer()<br/>3. Jawny typ: new Blob([buf], { type: 'application/pdf' })<br/>4. Utworzenie adresu: activeMediaObjectUrl = URL.createObjectURL(blob)
-    JS->>Iframe: previewPdfFrame.src = activeMediaObjectUrl (blob:https://...)
-    Note over Iframe: Silnik przeglądarki weryfikuje CSP dokumentu głównego (index.html):<br/>Dyrektywy frame-src 'self' blob: oraz worker-src 'self' blob: zezwalają na podgląd
-    Iframe-->>Użytkownik: Prawidłowe wyrenderowanie interaktywnego podglądu PDF!
-```
-
-### 3.3. Przebieg Szybkiego Wyszukiwania Towaru (Fast Product Search: Oracle Index + SMB Direct Path)
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Użytkownik as Przeglądarka Klienta (SPA)
-    participant JS as Moduł Kliencki (app.js)
-    participant FE as PIM.Frontend (DMZ Gateway)
-    participant BE as PIM.Backend (Core API)
-    participant Ora as Baza Danych Oracle (TWR / PRD)
-    participant SMB as Udział Sieciowy SMB
-
-    Użytkownik->>JS: Wpisanie frazy w wyszukiwarce (np. "zawor kulowy 25")
-    Note over JS: Debounce Timer: odczekanie 300ms po ostatnim znaku
-    JS->>FE: GET /api/fs/products/search?q=zawor+kulowy+25&limit=25<br/>Cookie: __Host-pim=ey...
-    Note over FE: Rate Limiting (max 60/min per IP)<br/>Translacja ciasteczka na Bearer JWT
-    FE->>BE: GET /api/fs/products/search?q=... (HTTPS)<br/>Headers: Authorization, X-API-Key, X-PIM-Client-IP
-    Note over BE: Sprawdzenie pamięci podręcznej RAM (Sliding TTL 5 min)<br/>Jeśli brak w cache -> odpytanie Oracle
-    BE->>Ora: SELECT twr.ntwr, twr.nazw, prd.nazw, twr.nu01 FROM twr ... (Zindeksowane query)
-    Ora-->>BE: Wyniki zapytania relacyjnego (czas wykonania: 10-15 ms)
-    loop Dla każdego pasującego rekordu towaru
-        BE->>SMB: Sprawdzenie pojedynczego podfolderu: \{PRODUCENT}\{NTWR}*
-        SMB-->>BE: Znaleziono ścieżkę fizyczną folderu (czas: < 1 ms)
+    Użytkownik->>Użytkownik: Wprowadzenie frazy "zawór 25" (debounce 300 ms)
+    Użytkownik->>Brama: GET /api/fs/products/search?q=zaw%C3%B3r+25&limit=25<br/>[Cookie: __Host-pim]
+    Brama->>Brama: Rate Limiter (Search Partition) + Weryfikacja ciasteczka
+    Brama->>API: GET /api/fs/products/search?q=zaw%C3%B3r+25&limit=25<br/>[Authorization: Bearer <token>, X-API-Key]
+    API->>API: Sprawdzenie RAM Cache (v{ver}_product_search_zawór 25_25)
+    alt Trafienie w pamięć podręczną (Cache Hit)
+        API-->>Brama: 200 OK [zbuforowana lista max 25 towarów]
+    else Brak w pamięci podręcznej (Cache Miss)
+        API->>DB: SELECT NTWR, NAZW, PRD_NAZW, INDEKS FROM TWR ... FETCH FIRST 25 ROWS ONLY
+        DB-->>API: Lista wyników (rekordy z Oracle)
+        loop Dla każdego towaru
+            API->>SMB: Weryfikacja istnienia folderu (TopDirectoryOnly, < 1ms)
+            SMB-->>API: Potwierdzenie ścieżki względnej
+        end
+        API->>API: Zapis w IMemoryCache (Sliding 5m, Absolute 30m)
+        API-->>Brama: 200 OK [lista ProductSearchResultDto]
     end
-    Note over BE: Zapis wyników w RAM Cache (z kluczem zapytania)
-    BE-->>FE: HTTP 200 OK<br/>[{"ntwr": "100234", "name": "ZAWÓR KULOWY DN25", "producer": "BOSCH", "relativePath": "\\BOSCH\\100234_ZAWOR", "folderExists": true}]
-    FE-->>JS: HTTP 200 OK (Lista pasujących towarów)
-    JS-->>Użytkownik: Wyświetlenie listy dopasowań w czasie < 40 ms!<br/>Kliknięcie natychmiast przenosi do folderu towaru.
+    Brama-->>Użytkownik: 200 OK [JSON z produktami]
+    Użytkownik->>Użytkownik: Prezentacja w #fast-search-dropdown (zakotwiczonym right-0)
 ```
 
-### 3.4. Przebieg Bezpiecznego Strumieniowania i Podglądu Zdjęć ze Znakami Diakrytycznymi (RFC 5987 / RFC 6266)
+### 3.3. Przepływ Wyszukiwania w Podfolderach SMB (`/api/fs/search`)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Użytkownik as Przeglądarka Klienta (SPA)
-    participant JS as Moduł Kliencki (app.js)
-    participant Img as Kontener <img id="preview-img">
-    participant FE as PIM.Frontend (DMZ Gateway)
-    participant BE as PIM.Backend (Core API)
-    participant SMB as Udział Sieciowy SMB
+    actor Użytkownik as Przeglądarka Klienta
+    participant Brama as PIM.Frontend (DMZ)
+    participant API as PIM.Backend (LAN)
+    participant SMB as Udział SMB (\\srvfile)
 
-    Użytkownik->>JS: Wybór pliku ze zdjęciem (np. 2433_ZDJĘCIE.png)
-    Note over JS: 1. hideAllPreviews()<br/>2. Revoke poprzedniego URL.revokeObjectURL()<br/>3. previewImg.src = ''
-    JS->>FE: GET /api/fs/raw?path=\ADIS\2433_KOSZ\2433_ZDJĘCIE.png<br/>Cookie: __Host-pim=ey...
-    Note over FE: Weryfikacja sesji, doklejenie Authorization: Bearer, X-API-Key
-    FE->>BE: GET /api/fs/raw?path=... (HTTPS)
-    Note over BE: 1. ValidateAndResolvePath + EnsureVisibleTo<br/>2. GetMimeType -> 'image/png'<br/>3. cd = new ContentDispositionHeaderValue("inline")<br/>4. cd.SetHttpFileName("2433_ZDJĘCIE.png")<br/>-> Generuje bezpieczny ASCII fallback + RFC 5987 filename*<br/>5. Brak wyjątku 0x0118 w Kestrel!
-    BE->>SMB: Bezpośredni odczyt strumienia pliku z udziału sieciowego
-    SMB-->>BE: Strumień binarny pliku PNG
-    BE-->>FE: HTTP 200 OK<br/>Content-Type: image/png<br/>Content-Disposition: inline; filename="2433_ZDJ_CIE.png"; filename*=UTF-8''2433_ZDJ%C4%98CIE.png<br/>Cache-Control: no-store, no-cache, must-revalidate<br/>X-Content-Type-Options: nosniff
-    FE-->>JS: HTTP 200 OK (strumień binarny obrazu)
-    Note over JS: 1. Weryfikacja odporności: if (!res.ok) throw ...<br/>2. Pobranie Bloba: await res.blob()<br/>3. activeMediaObjectUrl = URL.createObjectURL(blob)<br/>4. previewImg.src = activeMediaObjectUrl
-    JS->>Img: Ładowanie źródła obrazu
-    Img-->>Użytkownik: Prawidłowe i błyskawiczne wyrenderowanie podglądu zdjęcia!
+    Użytkownik->>Użytkownik: Klawisz ENTER w polu wyszukiwania (lub kliknięcie lupy)
+    Użytkownik->>Użytkownik: Ukrycie #fast-search-dropdown
+    Użytkownik->>Brama: GET /api/fs/search?path=&query=deklaracja<br/>[Cookie: __Host-pim]
+    Brama->>API: GET /api/fs/search?path=&query=deklaracja<br/>[Authorization: Bearer <token>, X-API-Key]
+    API->>API: Walidacja znaków Path Traversal (S-01)
+    API->>SMB: Parallel.ForEach EnumerateFileSystemInfos (maxDepth: 10)
+    Note over API,SMB: Zatrzymanie przeszukiwania natychmiast po zebraniu 500 rekordów
+    API->>API: Filtrowanie BFLA dla roli 'user' (pominięcie ARCHIWUM)
+    API->>API: Posortowanie i obcięcie do max 500 rekordów (Take(500))
+    API-->>Brama: 200 OK DirectoryListResult (Items: max 500, TotalFiles, TotalDirectories)
+    Brama-->>Użytkownik: 200 OK DirectoryListResult
+    Użytkownik->>Użytkownik: renderFileList() z klasami min-w-0 i stabilną siatką 12-kolumnową
+    Użytkownik->>Użytkownik: Sprawdzenie Items.length == 500 -> komunikat o limicie w #list-status
 ```
 
 ---
 
-## 📜 4. Ścisłe Kontrakty Danych i Specyfikacja REST API
+## 📋 4. Ścisłe Kontrakty Danych i Specyfikacja REST API
 
-Wszystkie odpowiedzi API zwracają nagłówek `Content-Type: application/json; charset=utf-8` (z wyjątkiem strumieni binarnych w punkcie `/raw`).
-
-### 4.1. Uniwersalny Format Błędu (Error Contract)
-W środowisku produkcyjnym serwer pod żadnym pozorem nie zwraca komunikatów wyjątków systemowych (`ex.Message`), ścieżek fizycznych dysków serwera ani stack trace'a.
-
-```json
-{
-  "success": false,
-  "message": "Opis błędu zrozumiały dla użytkownika.",
-  "errorId": "a1b2c3d4"
-}
-```
-*Gdzie `errorId` to 8-znakowy identyfikator hex incydentu rejestrowany w wewnętrznych logach serwera dla celów diagnostycznych.*
-
----
-
-### 4.2. Zestawienie Punktów Końcowych REST API
-
-#### 1. `POST /api/fs/login`
-- **Dostęp:** Publiczny (Rate Limiting: max 20/min per IP).
-- **Nagłówek CSRF:** Wymagany `X-Requested-With: pim`.
-- **Request Body:**
-  ```json
-  {
-    "login": "jnowak",
-    "password": "TajneHaslo123!"
-  }
-  ```
-- **Response HTTP 200 (z Gateway do Przeglądarki):**
-  - Nagłówek: `Set-Cookie: __Host-pim=<token>; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600`
-  - Body:
-    ```json
-    {
-      "success": true,
-      "message": "Zalogowano pomyślnie",
-      "username": "JNOWAK",
-      "role": "admin",
-      "nopr": 1054
-    }
-    ```
-- **Kody błędów:** 
-  - `400 Bad Request` (Błędne dane uwierzytelniające lub zablokowane konto).
-  - `403 Forbidden` (Brak nagłówka CSRF).
-  - `429 Too Many Requests` (Przekroczony limit prób logowania).
-
-#### 2. `POST /api/fs/logout`
-- **Dostęp:** Wymaga ważnej sesji (`__Host-pim` / Bearer token).
-- **Nagłówek CSRF:** Wymagany `X-Requested-With: pim`.
-- **Działanie:** 
-  - Gateway przesyła token do Backend API, który umieszcza `jti` na czarnej liście w dedykowanym cache bezpieczeństwa.
-  - Gateway czyści ciasteczko: `Set-Cookie: __Host-pim=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`.
-- **Response HTTP 200:**
-  ```json
-  {
-    "success": true,
-    "message": "Sesja została pomyślnie zakończona."
-  }
-  ```
-
-#### 3. `GET /api/fs/products/search?q={query}&limit={limit}` (Szybkie Wyszukiwanie Towaru)
-- **Dostęp:** Wymaga ważnej sesji.
+### 4.1. `GET /api/fs/products/search?q={query}&limit={limit}` (Szybkie Wyszukiwanie ERP)
+- **Uwierzytelnianie:** Wymagane (`__Host-pim` / Bearer token).
 - **Parametry Query:**
-  - `q` (string, wymagany, min 2 znaki, max 64 znaki) — szukana fraza (kod NTWR, fragment nazwy, EAN/indeks, producent).
-  - `limit` (int, opcjonalny, domyślnie 25, max 100) — maksymalna liczba zwracanych wyników.
-- **Bezpieczeństwo:**
-  - Walidacja znaków pod kątem SQL Injection (wyłącznie bezpieczne parametry wiązane `OracleParameter`).
-  - Sanityzacja znaków pod kątem Path Traversal przy mapowaniu do ścieżki SMB.
+  - `q` (string, wymagany, min. 2 znaki, max. 128 znaków) — fraza wyszukiwania (NTWR, nazwa towaru, indeks, producent).
+  - `limit` (int, opcjonalny, domyślnie `25`, dozwolony zakres `1..100`).
+- **Ograniczenia Serwerowe:** `Math.Clamp(limit ?? 25, 1, 100)`.
 - **Response HTTP 200:**
   ```json
   [
@@ -428,173 +383,100 @@ W środowisku produkcyjnym serwer pod żadnym pozorem nie zwraca komunikatów wy
   ]
   ```
 - **Kody błędów:**
-  - `400 Bad Request` (Brak parametru `q` lub zbyt krótka fraza < 2 znaki).
-  - `401 Unauthorized` (Brak lub wygaśnięcie sesji).
+  - `400 Bad Request` — brak parametru `q` lub długość < 2 znaki.
+  - `401 Unauthorized` — brak aktywnej sesji użytkownika.
 
-#### 4. `GET /api/fs/ls?path={relativePath}`
-- **Dostęp:** Wymaga ważnej sesji.
-- **Autoryzacja (BFLA):** Użytkownik o roli `user` nie ma wglądu w katalog `ARCHIWUM` ani w pliki luźne poziomu 0 i 1.
-- **Parametry query:** `path` — ścieżka względna katalogu (np. `\PRODUCENT_A\INDEKS_123`).
-- **Response HTTP 200:** Zwraca listę obiektów `FileItemDto` ze ścieżkami względnymi.
-- **Kody błędów:** `401 Unauthorized`, `403 Forbidden` (naruszenie BFLA lub próba Path Traversal).
+---
 
-#### 5. `GET /api/fs/search?path={relativePath}&query={query}` (Tradycyjne przeszukiwanie plików w podkatalogu)
-- **Dostęp:** Wymaga ważnej sesji.
-- **Bezpieczeństwo (S-01):** Parametr `query` podlega ścisłej walidacji pod kątem eliminacji sekwencji Path Traversal.
-- **Rate Limiting:** Max 60 zapytań / minutę per IP.
-- **Response HTTP 200:** Tablica pasujących plików `FileItemDto`.
-
-#### 6. `GET /api/fs/meta?path={relativePath}`
-- **Dostęp:** Wymaga ważnej sesji + sprawdzenie `EnsureVisibleTo`.
-- **Response HTTP 200:** Metadane pliku wraz ze zsanityzowanym opisem Oracle.
-
-#### 7. `GET /api/fs/raw?path={relativePath}` (Bezpieczne Strumieniowanie i Podgląd Plików)
-- **Dostęp:** Wymaga ważnej sesji + sprawdzenie `EnsureVisibleTo`.
-- **Kontrakt Strumieniowania dla Plików Bezpiecznych Inline (`inlineSafeExtensions`):**
-  - Dotyczy rozszerzeń: `.pdf`, `.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`, `.tif`, `.tiff`, `.txt`, `.csv`, `.json`, `.mp3`, `.mp4`, `.webm`.
-  - **Nagłówek `Content-Type`:** Właściwy typ MIME pliku (np. `image/png`, `image/jpeg`, `application/pdf`, `video/mp4`).
-  - **Nagłówek `Content-Disposition` (Standard RFC 5987 / RFC 6266):**
-    ```http
-    Content-Disposition: inline; filename="<safe_ascii_name>"; filename*=UTF-8''<url_encoded_utf8_name>
-    ```
-    *Wymuszone użycie `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` z metodą `SetHttpFileName`, gwarantujące brak znaków non-ASCII (eliminacja błędu 0x0118 w Kestrel).*
-  - **Nagłówek `X-Content-Type-Options`:** `nosniff`
-  - **Nagłówek `Content-Security-Policy`:** `sandbox; default-src 'none'`
-  - **Nagłówek `Cache-Control`:** `no-store, no-cache, must-revalidate`
-  - **Obsługa Range:** `enableRangeProcessing: true` (umożliwia przewijanie wideo, audio oraz stronicowanie PDF ze statusem `HTTP 206 Partial Content`).
-- **Kontrakt dla Plików Poza Białą Listą:**
-  - Wymuszone bezpieczne pobieranie jako załącznik (`Content-Disposition: attachment; filename=...`, typ `application/octet-stream`).
+### 4.2. `GET /api/fs/search?path={path}&query={query}&limit={limit}` (Wyszukiwanie Plików SMB)
+- **Uwierzytelnianie:** Wymagane (`__Host-pim` / Bearer token).
+- **Parametry Query:**
+  - `path` (string, opcjonalny) — ścieżka początkowa wyszukiwania (np. `\VALVEX` lub pusta dla całego zasobu).
+  - `query` (string, wymagany, min. 1 znak, max. 128 znaków) — poszukiwana nazwa pliku lub katalogu.
+  - `limit` (int, opcjonalny, domyślnie `500`, maksymalnie `1000`).
+- **Ochrona Bezpieczeństwa (S-01):** Odrzucenie znaków `\`, `/`, `:`, `..`, `\0` oraz symboli spoza dozwolonego zestawu znaków nazw plików.
+- **Response HTTP 200 (`DirectoryListResult`):**
+  ```json
+  {
+    "currentPath": "\\VALVEX",
+    "relativePath": "\\VALVEX",
+    "parentPath": "\\VALVEX",
+    "relativeParentPath": "\\VALVEX",
+    "items": [
+      {
+        "name": "2433_DEKLARACJA_CE.pdf",
+        "path": "\\VALVEX\\100234_ZAWOR\\2433_DEKLARACJA_CE.pdf",
+        "relativePath": "\\VALVEX\\100234_ZAWOR\\2433_DEKLARACJA_CE.pdf",
+        "isDirectory": false,
+        "extension": ".pdf",
+        "sizeBytes": 145020,
+        "formattedSize": "141.6 KB",
+        "dateModified": "2026-09-15T10:30:00",
+        "dateCreated": "2026-09-10T08:15:00",
+        "isHidden": false
+      }
+    ],
+    "totalFiles": 1,
+    "totalDirectories": 0,
+    "totalSizeFormatted": "141.6 KB"
+  }
+  ```
 - **Kody błędów:**
-  - `401 Unauthorized` (Brak lub wygaśnięcie sesji).
-  - `403 Forbidden` (Brak uprawnień do pliku, np. katalog `ARCHIWUM` dla zwykłego użytkownika).
-  - `404 Not Found` (Plik nie istnieje — zwrot z obiektem JSON `{"success": false, "message": "Żądany plik nie został odnaleziony."}`).
-  - `500 Internal Server Error` (Awaria odczytu I/O z udziału SMB — logowana z unikalnym 8-znakowym `errorId`).
+  - `400 Bad Request` — próba Path Traversal lub zapytanie złożone z samych znaków `*`.
+  - `401 Unauthorized` — brak sesji.
+  - `403 Forbidden` — próba wyszukiwania w folderze niedozwolonym (np. `ARCHIWUM` dla zwykłego użytkownika).
 
-#### 8. `POST /api/fs/upload`
-- **Dostęp:** Wymaga roli `admin` (zweryfikowanej w tokenie sesji).
-- **Nagłówek CSRF:** Wymagany `X-Requested-With: pim`.
-- **Body:** `multipart/form-data` zawierający: plik, `targetPath`, `fileType`, `folderDepth`.
-- **Pipeline:** Kwarantanna `%TEMP%\PIM_Quarantine` ➔ Skan Defender ➔ Atomowy zapis `FileMode.CreateNew` ➔ Audyt Oracle.
+---
 
-#### 9. `POST /api/fs/archive`
-- **Dostęp:** Wymaga roli `admin`.
-- **Nagłówek CSRF:** Wymagany `X-Requested-With: pim`.
-- **Request Body:** `{"filePath": "\\PRODUCENT_A\\INDEKS_123\\STARY.pdf"}`.
+### 4.3. Zestawienie Wszystkich Punktów Końcowych API PIM
+
+| Metoda | Endpoint | Wymagane Uwierzytelnienie | Ochrona CSRF | Opis / Cel Biznesowy |
+| :---: | :--- | :---: | :---: | :--- |
+| `POST` | `/api/fs/login` | Publiczny (Rate Limiting) | Wymagana | Uwierzytelnienie w Oracle, wydanie ciasteczka `__Host-pim` |
+| `POST` | `/api/fs/logout` | Wymagane | Wymagana | Unieważnienie tokenu (Revocation Cache) i czyszczenie cookie |
+| `GET` | `/api/fs/version` | Publiczny | Nie | Informacja o wersji systemu i limitach rozmiaru pliku |
+| `GET` | `/api/fs/ls` | Wymagane | Nie | Odczyt zawartości katalogu z filtrowaniem BFLA |
+| `GET` | `/api/fs/search` | Wymagane | Nie | Wyszukiwanie plików w podfolderach SMB (limit 500) |
+| `GET` | `/api/fs/products/search`| Wymagane | Nie | Szybkie wyszukiwanie towarów Oracle ERP (limit 25-100) |
+| `GET` | `/api/fs/meta` | Wymagane | Nie | Pobranie metadanych pliku i opisu technicznego z Oracle |
+| `GET` | `/api/fs/text` | Wymagane | Nie | Podgląd zawartości tekstowej pliku (max 500 KB) |
+| `GET` | `/api/fs/raw` | Wymagane | Nie | Bezpieczne strumieniowanie pliku (RFC 5987 / RFC 6266) |
+| `POST` | `/api/fs/upload` | Wymagane (Tylko Admin) | Wymagana | Bezpieczny upload pliku z kwarantanną i skanem Defender |
+| `POST` | `/api/fs/archive` | Wymagane (Tylko Admin) | Wymagana | Przeniesienie pliku do podfolderu ARCHIWUM |
+| `GET` | `/api/fs/upload-types` | Wymagane (Tylko Admin) | Nie | Pobranie dozwolonych typów plików z bazy Oracle |
 
 ---
 
 ## 🛡️ 5. Standardy Bezpieczeństwa Implementacji (Security Guidelines)
 
-### 5.1. Standard Bezpieczeństwa Podglądu Dokumentów PDF i CSP
-1. **Konfiguracja Content-Security-Policy (CSP) w `PIM.Frontend/Program.cs`:**
-   Nagłówek CSP na serwerze brzegowym jawnie dopuszcza ładowanie bloba w ramkach i obsługuje workery:
-   ```csharp
-   context.Response.Headers.Append("Content-Security-Policy", 
-       "default-src 'self'; " +
-       "script-src 'self'; " +
-       "style-src 'self' 'unsafe-inline'; " +
-       "font-src 'self' data:; " +
-       "img-src 'self' blob: data:; " +
-       "media-src 'self' blob:; " +
-       "frame-src 'self' blob:; " +
-       "worker-src 'self' blob:; " +
-       "connect-src 'self'; " +
-       "frame-ancestors 'self'; " +
-       "object-src 'none'; " +
-       "base-uri 'none'; " +
-       "form-action 'self';");
-   ```
-2. **Kliencki Kontrakt Obsługi Bloba i Cyklu Życia Pamięci (`app.js`):**
-   - Jawna asercja stanu odpowiedzi `res.ok`.
-   - Pobieranie bufora binarnego `await res.arrayBuffer()`.
-   - Instancjacja `new Blob([arrayBuffer], { type: 'application/pdf' })`.
-   - Zwolnienie pamięci `URL.revokeObjectURL(activeMediaObjectUrl)` oraz reset `previewPdfFrame.src = 'about:blank'` przy zamykaniu podglądu.
+### 5.1. Bezpieczeństwo Interfejsu i Odporność na Ataki XSS / Layout Breaking
+1. **Sanityzacja Fail-Closed:**
+   Każda treść generowana dynamicznie w drzewie DOM (`renderWordPreview`, `renderExcelPreview`, opisy Oracle) musi bezwzględnie przechodzić przez funkcję `sanitizeOrFail()` korzystającą z biblioteki DOMPurify. W przypadku niedostępności DOMPurify aplikacja rzuca wyjątek i blokuje renderowanie.
+2. **Defensive CSS Grid & Flexbox Layouts:**
+   Wszystkie kontenery tabelaryczne i elastyczne z obcinaniem tekstu (`truncate`) muszą posiadać jawną deklarację `min-w-0` oraz `overflow-hidden`. Żaden element nie może polegać na domyślnym `min-width: auto`, aby nie dopuścić do zniekształcenia układu przy długich ciągach znaków.
+3. **Izolacja Zdarzeń i Bezpieczeństwo Klawiatury:**
+   Zdarzenia klawisza ENTER nie mogą automatycznie zatwierdzać niechcianych akcji bez wyraźnego wyboru użytkownika. Skróty klawiszowe (ESC, ArrowDown, Enter) muszą posiadać precyzyjne `e.preventDefault()` i walidację stanu widoczności kontenerów.
 
-### 5.2. Standard Bezpieczeństwa Podglądu Obrazów i Multimedialnych (Image Preview Hardening)
-1. **Formatowanie Nagłówka `Content-Disposition` (Backend):**
-   - Zakaz jakiejkolwiek bezpośredniej konkatenacji lub interpolacji stringów z surową nazwą pliku w nagłówkach HTTP.
-   - Bezwzględny wymóg używania metody `SetHttpFileName` z biblioteki `Microsoft.Net.Http.Headers`, która generuje format RFC 5987 / RFC 6266:
-     ```csharp
-     var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
-     cd.SetHttpFileName(Path.GetFileName(validatedPath));
-     context.Response.Headers.ContentDisposition = cd.ToString();
-     ```
-2. **Kliencka Odporność Podglądu w `app.js` (Frontend):**
-   - W sekcjach `kind === 'image'`, `kind === 'video'`, `kind === 'audio'` w funkcji `renderFilePreview`:
-     ```javascript
-     const res = await authenticatedFetch(rawUrl);
-     if (!res.ok) {
-         showEmptyPreview(`Błąd podglądu obrazu (status ${res.status})`);
-         return;
-     }
-     const blob = await res.blob();
-     if (activeMediaObjectUrl) URL.revokeObjectURL(activeMediaObjectUrl);
-     activeMediaObjectUrl = URL.createObjectURL(blob);
-     previewImg.src = activeMediaObjectUrl;
-     previewImageContainer.classList.remove('hidden');
-     ```
-   - Rejestracja obsługi błędu dekodowania `previewImg.onerror = () => { showEmptyPreview("Błąd ładowania obrazu"); };`.
-   - Resetowanie `previewImg.src = ''` oraz zwalnianie `URL.revokeObjectURL` w `hideAllPreviews()`.
-
-### 5.3. Standard Niezmienności Ról w Sesji (Brak Przełączania Ról)
-1. **Pojedyncze Źródło Prawdy o Roli:**
-   - Rola użytkownika jest ustalana wyłącznie podczas `POST /api/fs/login` przez `AuthService` w oparciu o zapytanie do tabeli `RLP` w Oracle.
-   - Wartość roli (`admin` lub `user`) jest wpisywana do podpisanego kryptograficznie tokenu JWT jako claim `role`.
-   - Ani klient przeglądarkowy, ani brama DMZ nie mają technicznej możliwości zmiany lub nadpisania tej roli w trakcie trwania sesji.
-2. **Statyczna Prezentacja w Interfejsie (UI):**
-   - Usunięto element `<button id="btn-role-toggle">` oraz powiązane z nim nasłuchiwanie zdarzeń `click`.
-   - Wprowadzono statyczny kontener informacyjny `<div id="user-role-badge">` o klasach wizualnych:
-     - Dla roli `admin`: `border-amber-700/60 bg-amber-950/70 text-amber-300` z ikoną `<i class="fa-solid fa-user-shield text-amber-400"></i> Administrator`.
-     - Dla roli `user`: `border-slate-700 bg-slate-800 text-slate-300` z ikoną `<i class="fa-solid fa-user text-blue-400"></i> Użytkownik`.
-   - Zmienna kliencka `currentUserRole` zostaje usunięta lub zablokowana na stałe jako odzwierciedlenie `currentUser.role`.
-
-### 5.4. Standard Bezpieczeństwa i Wydajności Zapytań Oracle (Search Security)
-1. **Ochrona przed SQL Injection:**
-   - Wszelkie wyszukiwania towarowe w Oracle bezwzględnie wykorzystują parametryzację zapytań ODP.NET (`OracleParameter`).
-   - Pod żadnym pozorem nie stosuje się konkatenacji ciągów ani interpolacji stringów (`$""`) do budowy zapytań SQL.
-2. **Ochrona przed DoS Zapytań z Symbolami Wieloznacznymi:**
-   - Minimalna długość frazy wyszukiwania wynosi 2 znaki (`q.Length >= 2`).
-   - Wyszukiwanie ogranicza maksymalną liczbę zwracanych wierszy klauzulą `FETCH FIRST :limit ROWS ONLY` (domyślnie 25, max 100).
-   - Wartości parametrów podlegają przycięciu do maksymalnie 64 znaków.
-3. **Izolacja Pamięci Podręcznej i Cache Stampede Protection:**
-   - Wyniki wyszukiwania towarów są buforowane w `IMemoryCache` z kluczem partycjonowanym po znormalizowanej frazie zapytania: `product_search_{cleanQuery.ToLowerInvariant()}`.
-   - Zastosowano flagę priorytetu pamięci podręcznej i suwakowy czas wygaśnięcia.
+### 5.2. Zgodność ze Standardami HTTP (RFC 5987 / RFC 6266 / RFC 7230)
+1. Nagłówki odpowiedzi Kestrel nie mogą zawierać znaków spoza US-ASCII (kody > 127).
+2. Formatowanie nagłówka `Content-Disposition` dla plików o polskich nazwach musi korzystać z klasy `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` oraz metody `.SetHttpFileName()`.
+3. Przeglądarka klienta musi weryfikować status `res.ok` przed deserializacją odpowiedzi do Bloba, chroniąc przed błędem interpretacji obiektów JSON jako plików graficznych.
 
 ---
 
-## 🎯 6. Podsumowanie Wdrożenia dla Zespołu Programistycznego
+## 🎯 6. Podsumowanie Wdrożenia dla Zespołu Programistycznego (Sprint v2.4.0)
 
-### 6.1. Zadania dla Backend Developera (Gemini Backend Dev)
-1. **Wdrożenie RFC 5987 / RFC 6266 Header Encoding w `/api/fs/raw` (`BE-IMAGE-PREVIEW-1`):**
-   - W pliku `PIM.Backend/Program.cs` zastąpić linię 480:
-     ```csharp
-     var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
-     cd.SetHttpFileName(Path.GetFileName(validatedPath));
-     context.Response.Headers.ContentDisposition = cd.ToString();
-     ```
-   - Upewnić się, że nagłówek `Content-Disposition` dla plików zawierających polskie znaki diakrytyczne (np. `2433_ZDJĘCIE.png`) nie zawiera bajtów spoza US-ASCII i nie rzuca `InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118`.
-2. **Rozbudowa Zestawu Testów Backendowych (`BE-IMAGE-TEST-1`):**
-   - W `tests/BackendTests/Program.cs` zaktualizować metodę `TestBE_RAW_ObslugaBledowStrumieniowania` oraz dodać asercje testujące:
-     - Poprawne generowanie nagłówka `Content-Disposition` przez `SetHttpFileName` dla nazw zawierających polskie znaki diakrytyczne (`Ę`, `Ó`, `Ą`, `Ś`, `Ł`, `Ż`, `Ź`, `Ć`, `Ń`).
-     - Potwierdzenie, że string nagłówka zawiera wyłącznie znaki z zakresu US-ASCII (brak znaków > 127).
-     - Weryfikację obecności parametru `filename*` z kodowaniem UTF-8 (np. `filename*=UTF-8''...`).
+W bieżącym sprincie v2.4.0 zespół programistyczny realizuje następujące kluczowe zadania:
 
-### 6.2. Zadania dla Frontend Developera (Gemini Frontend Dev)
-1. **Odporność Kliencka Podglądu Mediów w `app.js` (`FE-IMAGE-PREVIEW-1`):**
-   - W `PIM.Frontend/wwwroot/js/app.js` w funkcji `renderFilePreview`:
-     - Dla `kind === 'image'`: dodać sprawdzenie `if (!res.ok) { showEmptyPreview(`Błąd podglądu obrazu (status ${res.status})`); return; }`.
-     - Dla `kind === 'video'` oraz `kind === 'audio'`: dodać identyczne asercje `if (!res.ok)`.
-     - Zarejestrować listener błędu obrazu `previewImg.onerror` zapobiegający wyświetlaniu ikon uszkodzonego pliku.
-     - Zagwarantować czyszczenie `activeMediaObjectUrl` w `hideAllPreviews()`.
-2. **Aktualizacja i Rozszerzenie Testów Frontendowych (`FE-IMAGE-TEST-1`):**
-   - W `tests/FrontendTests/Program.cs` dodać testy weryfikujące:
-     - Obecność sprawdzania `res.ok` dla podglądu obrazów (`kind === 'image'`), audio i wideo.
-     - Prawidłowe zwalnianie zasobów Blob URL przy zamykaniu podglądu.
+### Dla Backend Developera (`PIM.Backend`):
+1. **Obsługa limitu w `/api/fs/search`:** Umożliwienie przekazania opcjonalnego parametru `limit` z bezpiecznym zakresem `Math.Clamp(limit ?? 500, 1, 1000)` w endpointcie `/search`.
+2. **Utrzymanie stabilności limitów:** Gwarancja, że domyślny limit wyników dla wyszukiwania SMB wynosi **500**, a dla wyszukiwania towarów ERP wynosi **25** (z limitem maksymalnym 100).
+3. **Zestaw testów automatycznych:** Aktualizacja `BackendTests` o weryfikację zachowania limitów i odporności na przepełnienie.
 
-### 6.3. Zadania dla Audytora Security & QA (Claude Code QA - READ-ONLY)
-1. **Weryfikacja Podglądu Plików ze Znakami Diakrytycznymi (`QA-AUD-4`):**
-   - Przetestowanie endpointu `/api/fs/raw` ze ścieżkami z pliku `blad_backend.txt` (np. `\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png`).
-   - Potwierdzenie braku błędów `0x0118` w logach serwera Kestrel.
-   - Weryfikacja nagłówków odpowiedzi HTTP (obecność `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: no-store` oraz prawidłowo sformatowanego `Content-Disposition`).
-2. **Weryfikacja Odporności Klienckiej UI:**
-   - Symulacja błędu 404/500 przy odpytywaniu obrazu i potwierdzenie, że UI wyświetla czytelny komunikat błędu zamiast zepsutej ramki obrazu.
+### Dla Frontend Developera (`PIM.Frontend`):
+1. **Stabilizacja siatki wierszy tabeli plików (`renderFileList`):** Wprowadzenie `min-w-0 overflow-hidden` na `col-span-6`, zamknięcie nazwy w wewnętrznym kontenerze z `truncate` oraz ograniczenie szerokości badga producenta `max-w-[130px] truncate`.
+2. **Responsywność paska nawigacji:** Dodanie `min-w-0` do kontenera `address-input` oraz responsywnych reguł szerokości dla pola wyszukiwania (`w-52 sm:w-64 lg:w-72`).
+3. **Pozycjonowanie dropdowna szybkiego wyszukiwania:** Zmiana kotwiczenia na `right-0` oraz dodanie `max-w-[calc(100vw-2rem)]` zapobiegających wypadaniu poza ekran.
+4. **Naprawa zachowania klawisza ENTER:** Klawisz Enter uruchamia przeszukiwanie plików SMB i chowa dropdown; nawigacja do pozycji dropdowna Oracle wymaga celowego przejścia strzałką `ArrowDown`.
+5. **Sygnalizacja limitów rekordów w UI:** Wyświetlanie ostrzeżenia w `#list-status` o osiągnięciu maksymalnego limitu 500 wyników oraz informacja w `#fast-search-count` o limicie bazy danych Oracle.
+6. **Zestaw testów automatycznych:** Aktualizacja `FrontendTests` o testy sprawdzające stabilność układu i logikę wyszukiwania.

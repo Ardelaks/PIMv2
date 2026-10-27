@@ -596,19 +596,17 @@ public class FileSystemService
         else
         {
             string sql = @"
-                SELECT twr.ntwr, twr.nazw towar, prd.nazw producent, twr.nu01 indeks
+                SELECT twr.ntwr, twr.nazw towar, prd.nazw producent
                 FROM twr
                 LEFT JOIN prd ON prd.nprd = twr.nprd
                 WHERE (UPPER(twr.ntwr) LIKE '%' || UPPER(:q) || '%'
-                   OR UPPER(twr.nu01) LIKE '%' || UPPER(:q) || '%'
                    OR UPPER(twr.nazw) LIKE '%' || UPPER(:q) || '%'
                    OR UPPER(prd.nazw) LIKE '%' || UPPER(:q) || '%')
                 ORDER BY 
                   CASE 
                     WHEN UPPER(twr.ntwr) = UPPER(:q) THEN 1
-                    WHEN UPPER(twr.nu01) = UPPER(:q) THEN 2
-                    WHEN UPPER(twr.nazw) LIKE UPPER(:q) || '%' THEN 3
-                    ELSE 4 
+                    WHEN UPPER(twr.nazw) LIKE UPPER(:q) || '%' THEN 2
+                    ELSE 3 
                   END
                 FETCH FIRST :limit ROWS ONLY";
 
@@ -628,7 +626,6 @@ public class FileSystemService
                     string ntwr = reader["NTWR"]?.ToString()?.Trim() ?? "";
                     string name = reader["TOWAR"]?.ToString()?.Trim() ?? "";
                     string producer = reader["PRODUCENT"]?.ToString()?.Trim() ?? "";
-                    string indexCode = reader["INDEKS"]?.ToString()?.Trim() ?? "";
 
                     var (relPath, folderExists) = ResolveProductFolderPath(rootPath, producer, ntwr);
 
@@ -636,7 +633,7 @@ public class FileSystemService
                         Ntwr: ntwr,
                         Name: name,
                         Producer: producer,
-                        IndexCode: indexCode,
+                        IndexCode: "",
                         RelativePath: relPath,
                         FolderExists: folderExists
                     ));
@@ -893,7 +890,7 @@ public class FileSystemService
             return "<div class='text-slate-500 italic p-3 bg-slate-950 rounded border border-slate-800 text-xs font-sans'>Brak aktywnego połączenia z bazą towarową Oracle.</div>";
         }
 
-        string query = _configuration["OracleDb:ProductQuery"] ?? "SELECT twr.ntwr nr_twr, twr.nazw towar, prd.nazw producent, twr.nu01 FROM twr left join prd on prd.nprd = twr.nprd WHERE ntwr = :ntwr";
+        string query = _configuration["OracleDb:ProductQuery"] ?? "SELECT twr.ntwr nr_twr, twr.nazw towar, prd.nazw producent FROM twr left join prd on prd.nprd = twr.nprd WHERE ntwr = :ntwr";
 
         try
         {
@@ -976,10 +973,6 @@ public class FileSystemService
                     <tr class="hover:bg-slate-800/40">
                         <td class="p-1.5 border border-slate-800 text-slate-400 font-semibold">PRODUCENT</td>
                         <td class="p-1.5 border border-slate-800 text-slate-300">PROD-1024</td>
-                    </tr>
-                    <tr class="hover:bg-slate-800/40">
-                        <td class="p-1.5 border border-slate-800 text-slate-400 font-semibold">NU01</td>
-                        <td class="p-1.5 border border-slate-800 text-slate-300">KAT-A/TEST</td>
                     </tr>
                 </tbody>
             </table>
