@@ -200,12 +200,12 @@ async function performFastProductSearch(query) {
         const products = await res.json();
         if (!Array.isArray(products) || products.length === 0) {
             resultsContainer.innerHTML = `<div class="p-3 text-center text-xs text-slate-400 font-sans">Brak pasujących towarów w bazie Oracle dla "${escapeHtml(trimmed)}"</div>`;
-            if (countLabel) countLabel.textContent = '0 wyników';
+            if (countLabel) countLabel.textContent = '0 wyników (max 25 z ERP)';
             dropdown.classList.remove('hidden');
             return;
         }
 
-        if (countLabel) countLabel.textContent = `${products.length} znalezionych`;
+        if (countLabel) countLabel.textContent = `${products.length} znalezionych (max 25 z ERP)`;
         resultsContainer.innerHTML = '';
 
         products.forEach((prod) => {
@@ -256,6 +256,24 @@ async function performFastProductSearch(query) {
                 if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     handleSelect();
+                } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    const next = itemDiv.nextElementSibling;
+                    if (next && next.getAttribute('role') === 'button') {
+                        next.focus();
+                    }
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    const prev = itemDiv.previousElementSibling;
+                    if (prev && prev.getAttribute('role') === 'button') {
+                        prev.focus();
+                    } else if (filterInput) {
+                        filterInput.focus();
+                    }
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    dropdown.classList.add('hidden');
+                    if (filterInput) filterInput.focus();
                 }
             });
 
@@ -849,7 +867,11 @@ async function loadDirectory(path) {
 
         if (listStatus) {
             if (chkSubfolders && chkSubfolders.checked && queryText.length > 0) {
-                listStatus.textContent = `Wyszukiwanie w podfolderach: znaleziono ${filteredItems.length} wyników dla "${queryText}"`;
+                if (filteredItems.length >= 500) {
+                    listStatus.textContent = `Wyszukiwanie w podfolderach: znaleziono 500 wyników (osiągnięto maksymalny limit serwera 500 rekordów — zawęź frazę)`;
+                } else {
+                    listStatus.textContent = `Wyszukiwanie w podfolderach: znaleziono ${filteredItems.length} wyników dla "${queryText}"`;
+                }
             } else {
                 listStatus.textContent = `${currentDirectoryData.totalDirectories} kat, ${currentDirectoryData.totalFiles} plików (${currentDirectoryData.totalSizeFormatted})`;
             }
@@ -955,11 +977,11 @@ function renderFileList() {
         let badgeHtml = '';
         if (currentUser && currentUser.role === 'admin') {
             if (item.isDirectory && item.name.toLowerCase() === 'archiwum') {
-                badgeHtml = '<span class="ml-2 text-[10px] bg-amber-950 text-amber-400 border border-amber-800/60 px-1.5 py-0.5 rounded font-sans font-bold">Archiwum</span>';
+                badgeHtml = '<span class="ml-2 text-[10px] bg-amber-950 text-amber-400 border border-amber-800/60 px-1.5 py-0.5 rounded font-sans font-bold shrink-0">Archiwum</span>';
             } else if (!item.isDirectory) {
                 const parentDepth = getItemDepth(getParentFolderPath(item.path));
                 if (parentDepth <= 1) {
-                    badgeHtml = '<span class="ml-2 text-[10px] bg-blue-950 text-blue-400 border border-blue-800/60 px-1.5 py-0.5 rounded font-sans font-bold">Plik producenta</span>';
+                    badgeHtml = '<span class="ml-2 text-[10px] bg-blue-950 text-blue-400 border border-blue-800/60 px-1.5 py-0.5 rounded font-sans font-bold shrink-0">Plik producenta</span>';
                 }
             }
         }
@@ -971,28 +993,25 @@ function renderFileList() {
         let producerBadgeHtml = '';
         if (parts.length > 1) {
             const producerName = parts[0];
-            producerBadgeHtml = `<span class="ml-auto text-[10px] bg-blue-950/80 text-blue-300 border border-blue-700/60 px-1.5 py-0.5 rounded font-mono shrink-0 flex items-center gap-1 shadow-sm" title="Producent: ${escapeHtml(producerName)}"><i class="fa-solid fa-industry text-blue-400 text-[9px]"></i> ${escapeHtml(producerName)}</span>`;
+            producerBadgeHtml = `<span class="ml-auto text-[10px] bg-blue-950/80 text-blue-300 border border-blue-700/60 px-1.5 py-0.5 rounded font-mono shrink-0 flex items-center gap-1 shadow-sm max-w-[130px] truncate" title="Producent: ${escapeHtml(producerName)}"><i class="fa-solid fa-industry text-blue-400 text-[9px] shrink-0"></i> <span class="truncate">${escapeHtml(producerName)}</span></span>`;
         }
 
         const parsed = parseItemName(item.name);
 
-        let nameHtml = '';
-        if (parsed.codeStr) {
-            nameHtml = `<span class="bg-slate-800 text-amber-300 font-bold border border-slate-700 px-1.5 py-0.5 rounded text-[11px] font-mono mr-1.5 shrink-0 shadow-sm" title="Kod: ${escapeHtml(parsed.codeStr)}">${escapeHtml(parsed.codeStr)}</span><span class="truncate ${item.isDirectory ? 'font-semibold text-slate-100' : 'text-slate-300'}">${escapeHtml(parsed.cleanName)}</span>`;
-        } else {
-            nameHtml = `<span class="truncate ${item.isDirectory ? 'font-semibold text-slate-100' : 'text-slate-300'}">${escapeHtml(item.name)}</span>`;
-        }
-
+        // FE-SEARCH-GRID-1: Defensive CSS Grid & Flexbox - min-w-0, overflow-hidden and truncate isolation
         row.innerHTML = `
-            <div class="col-span-6 flex items-center truncate pr-2" title="${escapeHtml(displayRelPath)}">
-                ${icon}
-                ${nameHtml}
+            <div class="col-span-6 min-w-0 flex items-center gap-1.5 pr-2 overflow-hidden" title="${escapeHtml(displayRelPath)}">
+                <span class="shrink-0 flex items-center">${icon}</span>
+                <div class="min-w-0 flex-1 flex items-center gap-1 overflow-hidden">
+                    ${parsed.codeStr ? `<span class="bg-slate-800 text-amber-300 font-bold border border-slate-700 px-1.5 py-0.5 rounded text-[11px] font-mono shrink-0 shadow-sm" title="Kod: ${escapeHtml(parsed.codeStr)}">${escapeHtml(parsed.codeStr)}</span>` : ''}
+                    <span class="truncate ${item.isDirectory ? 'font-semibold text-slate-100' : 'text-slate-300'}">${escapeHtml(parsed.cleanName)}</span>
+                </div>
                 ${producerBadgeHtml}
                 ${badgeHtml}
             </div>
-            <div class="col-span-2 text-right text-slate-400 uppercase text-[11px] truncate">${item.isDirectory ? 'KATALOG' : escapeHtml(item.extension)}</div>
-            <div class="col-span-2 text-right text-slate-400 text-[11px] font-mono">${item.formattedSize}</div>
-            <div class="col-span-2 text-right text-slate-400 text-[10px] font-mono">${formatDate(item.dateModified)}</div>
+            <div class="col-span-2 min-w-0 text-right text-slate-400 uppercase text-[11px] truncate">${item.isDirectory ? 'KATALOG' : escapeHtml(item.extension)}</div>
+            <div class="col-span-2 min-w-0 text-right text-slate-400 text-[11px] font-mono truncate">${item.formattedSize}</div>
+            <div class="col-span-2 min-w-0 text-right text-slate-400 text-[10px] font-mono truncate">${formatDate(item.dateModified)}</div>
         `;
 
         // FE-3: Czyste addEventListener zamiast row.onclick / row.ondblclick
@@ -1471,20 +1490,16 @@ function setupKeyboardNavigation() {
                     if (fileListContainer) fileListContainer.focus();
                     return;
                 }
+                // FE-SEARCH-INTERACTION-1: Enter initiates SMB file search and hides dropdown (no hijacking by Oracle)
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     const dropdown = document.getElementById('fast-search-dropdown');
-                    if (dropdown && !dropdown.classList.contains('hidden')) {
-                        const firstItem = dropdown.querySelector('[role="button"]');
-                        if (firstItem) {
-                            firstItem.click();
-                            return;
-                        }
-                    }
+                    if (dropdown) dropdown.classList.add('hidden');
                     loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value);
                     if (fileListContainer) fileListContainer.focus();
                     return;
                 }
+                // ArrowDown moves focus to Oracle dropdown suggestions if open, or file list
                 if (e.key === 'ArrowDown') {
                     e.preventDefault();
                     const dropdown = document.getElementById('fast-search-dropdown');
@@ -1501,6 +1516,7 @@ function setupKeyboardNavigation() {
                             setSelectedIndex(selectedIndex >= 0 ? selectedIndex : 0);
                         }
                     }
+                    return;
                 }
             }
             return;
@@ -1689,6 +1705,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btnSearchIcon = document.getElementById('btn-search-icon');
     if (btnSearchIcon) {
         btnSearchIcon.addEventListener('click', () => {
+            const dropdown = document.getElementById('fast-search-dropdown');
+            if (dropdown) dropdown.classList.add('hidden');
             loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : ''));
         });
     }

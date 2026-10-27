@@ -560,7 +560,7 @@
                            {
                                "id":  "FE-SEARCH-GRID-1",
                                "priority":  "High",
-                               "status":  "Pending",
+                               "status":  "Completed",
                                "title":  "Stabilizacja siatki wierszy tabeli plików (Defensive CSS Grid \u0026 Flexbox) w renderFileList",
                                "description":  "Wprowadzenie reguł defensive layout w renderFileList w PIM.Frontend/wwwroot/js/app.js: dodanie klas min-w-0 overflow-hidden na komórce col-span-6, hermetyzacja nazwy i kodu pliku w kontenerze min-w-0 flex-1 z obcinaniem truncate, oraz ograniczenie szerokości badga producenta za pomocą max-w-[130px] truncate. Eliminacja zniekształcania siatki 12-kolumnowej i spójne wyrównanie z nagłówkiem tabeli.",
                                "files":  [
@@ -577,7 +577,7 @@
                            {
                                "id":  "FE-SEARCH-TOPBAR-1",
                                "priority":  "High",
-                               "status":  "Pending",
+                               "status":  "Completed",
                                "title":  "Stabilizacja i responsywność górnego paska nawigacyjnego (Top Navigation Bar)",
                                "description":  "Dodanie klasy min-w-0 do kontenera paska adresu (address-input container) w PIM.Frontend/wwwroot/index.html oraz określenie responsywnych szerokości dla pola wyszukiwania (w-52 sm:w-64 lg:w-72 shrink-0). Zabezpieczenie przed rozpychaniem paska narzędziowego i pojawianiem się poziomego paska przewijania na rozdzielczościach 1280px - 1440px.",
                                "files":  [
@@ -593,7 +593,7 @@
                            {
                                "id":  "FE-SEARCH-DROPDOWN-1",
                                "priority":  "High",
-                               "status":  "Pending",
+                               "status":  "Completed",
                                "title":  "Eliminacja Viewport Bleed i optymalizacja pozycjonowania dropdowna szybkiego wyszukiwania",
                                "description":  "Zmiana zakotwiczenia kontenera fast-search-dropdown w PIM.Frontend/wwwroot/index.html z left-0 na right-0 oraz dodanie ograniczenia szerokości max-w-[calc(100vw-2rem)]. Wyeliminowanie wystawania dropdowna poza prawą krawędź ekranu i zapobieganie poziomemu przesunięciu okna przeglądarki.",
                                "files":  [
@@ -609,7 +609,7 @@
                            {
                                "id":  "FE-SEARCH-INTERACTION-1",
                                "priority":  "High",
-                               "status":  "Pending",
+                               "status":  "Completed",
                                "title":  "Rozdzielenie intencji klawisza Enter i naprawa nawigacji klawiaturą w wyszukiwarce",
                                "description":  "Modyfikacja obsługi klawiatury w PIM.Frontend/wwwroot/js/app.js: naciśnięcie klawisza Enter w polu filterInput wykonuje wyszukiwanie plików SMB (loadDirectory) i chowa dropdown Oracle, zamiast automatycznie klikać w pierwszy towar z bazy ERP. Nawigacja do wyników dropdowna Oracle wymaga celowego użycia klawisza ArrowDown. Dodanie natychmiastowego filtrowania lokalnego, gdy checkbox wyszukiwania w podfolderach jest odznaczony.",
                                "files":  [
@@ -626,7 +626,7 @@
                            {
                                "id":  "FE-SEARCH-STATUS-1",
                                "priority":  "Medium",
-                               "status":  "Pending",
+                               "status":  "Completed",
                                "title":  "Sygnalizacja limitów rekordów w pasku statusu i nagłówku szybkiego wyszukiwania",
                                "description":  "Rozbudowa komunikatów informacyjnych w PIM.Frontend/wwwroot/js/app.js: jeśli liczba zwróconych wyników wyszukiwania SMB wynosi dokładnie 500, pasek list-status wyświetla wyraźne ostrzeżenie o osiągnięciu maksymalnego limitu serwera i sugestię zawężenia frazy. W nagłówku szybkiego wyszukiwania Oracle wyświetlana jest informacja o limicie zwracanych propozycji (np. \u0027pokazano pierwsze 25\u0027).",
                                "files":  [
@@ -641,7 +641,7 @@
                            {
                                "id":  "FE-SEARCH-TEST-1",
                                "priority":  "High",
-                               "status":  "Pending",
+                               "status":  "Completed",
                                "title":  "Aktualizacja testów automatycznych FrontendTests dla interfejsu wyszukiwania i odporności UI",
                                "description":  "Rozszerzenie zestawu testów w tests/FrontendTests/Program.cs o weryfikację: obecności klas min-w-0 i overflow-hidden w siatce renderFileList, kotwiczenia right-0 dla fast-search-dropdown, poprawnej obsługi klawisza Enter (brak hijackingu przez dropdown), oraz sygnalizacji limitu 500 rekordów.",
                                "files":  [

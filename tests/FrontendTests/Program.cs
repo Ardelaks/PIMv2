@@ -66,6 +66,7 @@ class Program
         TestFE_RoleImmutabilityAndBadge(repoRoot);
         TestFE_FastProductSearchAndDebounce(repoRoot);
         TestFE_ImagePreviewResilience(repoRoot);
+        TestFE_SearchLayoutAndInteractionResilience(repoRoot);
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -467,6 +468,60 @@ class Program
         // 5. Sprawdzenie czyszczenia zasobów w hideAllPreviews
         Assert(appJs.Contains("previewImg.src = ''") && appJs.Contains("previewImg.onerror = null"),
             "hideAllPreviews czyści źródło obrazu i derejestruje handler błędu onerror");
+        Console.WriteLine();
+    }
+
+    static void TestFE_SearchLayoutAndInteractionResilience(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-SEARCH-GRID-1, FE-SEARCH-TOPBAR-1, FE-SEARCH-DROPDOWN-1, FE-SEARCH-INTERACTION-1, FE-SEARCH-STATUS-1] Stabilizacja układu wyszukiwania i interakcji UI ---");
+
+        var indexPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "index.html");
+        var indexContent = File.ReadAllText(indexPath);
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        // 1. [FE-SEARCH-GRID-1] Stabilizacja siatki wierszy tabeli plików (Defensive CSS Grid & Flexbox)
+        Assert(jsContent.Contains("col-span-6 min-w-0 flex items-center") && jsContent.Contains("overflow-hidden"),
+            "Komórka siatki col-span-6 w renderFileList posiada klasy min-w-0 oraz overflow-hidden");
+        Assert(jsContent.Contains("min-w-0 flex-1 flex items-center gap-1 overflow-hidden"),
+            "Wewnętrzny kontener nazwy pliku posiada klasy min-w-0 flex-1 i overflow-hidden chroniące przed rozpychaniem wiersza");
+        Assert(jsContent.Contains("max-w-[130px] truncate") && jsContent.Contains("producerBadgeHtml"),
+            "Badge producenta posiada limit szerokości max-w-[130px] oraz klasę truncate zapobiegające zniekształceniu siatki");
+        Assert(jsContent.Contains("col-span-2 min-w-0 text-right"),
+            "Kolumny Typu, Rozmiaru i Daty w wierszu posiadają klasę min-w-0 zapewniającą spójne wyrównanie z nagłówkiem (6/2/2/2)");
+
+        // 2. [FE-SEARCH-TOPBAR-1] Stabilizacja paska nawigacyjnego
+        Assert(indexContent.Contains("flex-1 min-w-0 flex items-center bg-slate-950"),
+            "Kontener paska adresu posiada klasy 'flex-1 min-w-0' zapobiegające rozpychaniu górnego paska");
+        Assert(indexContent.Contains("w-52 sm:w-64 lg:w-72 shrink-0"),
+            "Kontener pola wyszukiwania posiada responsywne klasy szerokości (w-52 sm:w-64 lg:w-72 shrink-0)");
+        Assert(indexContent.Contains("id=\"list-status\" class=\"font-mono min-w-0 truncate\""),
+            "Pasek statusu #list-status posiada klasy min-w-0 i truncate chroniące przed załamaniem wiersza");
+
+        // 3. [FE-SEARCH-DROPDOWN-1] Eliminacja Viewport Bleed w fast-search-dropdown
+        Assert(indexContent.Contains("id=\"fast-search-dropdown\"") && indexContent.Contains("right-0"),
+            "Kontener #fast-search-dropdown jest zakotwiczony z prawej strony (right-0)");
+        Assert(indexContent.Contains("max-w-[calc(100vw-2rem)]"),
+            "Kontener #fast-search-dropdown posiada ograniczenie max-w-[calc(100vw-2rem)] eliminujące poziomy scrollbar");
+        Assert(!indexContent.Contains("left-0 w-96"),
+            "Wyeliminowano pozycjonowanie 'left-0 w-96' z kontenera dropdowna");
+
+        // 4. [FE-SEARCH-INTERACTION-1] Rozdzielenie zdarzenia Enter od klikania propozycji Oracle
+        Assert(jsContent.Contains("e.key === 'Enter'") && !jsContent.Contains("firstItem.click()"),
+            "Klawisz Enter w polu wyszukiwania nie klika automatycznie w pierwszy element dropdowna (brak firstItem.click)");
+        Assert(jsContent.Contains("fast-search-dropdown") && jsContent.Contains("classList.add('hidden')"),
+            "Naciśnięcie klawisza Enter lub kliknięcie lupy natychmiast ukrywa dropdown szybkiego wyszukiwania");
+        Assert(jsContent.Contains("e.key === 'ArrowDown'") && jsContent.Contains("firstItem.focus()"),
+            "Klawisz ArrowDown pozwala na bezpieczne przeniesienie fokusu do podpowiedzi w dropdownie (firstItem.focus)");
+        Assert(jsContent.Contains("isSearchingSubfolders") && jsContent.Contains("baseList = currentDirectoryData.items.filter"),
+            "Odznaczenie checkboxa chkSubfolders natychmiast filtruje listę plików bieżącego katalogu w pamięci");
+
+        // 5. [FE-SEARCH-STATUS-1] Sygnalizacja limitów rekordów w UI
+        Assert(jsContent.Contains("filteredItems.length >= 500") && jsContent.Contains("osiągnięto maksymalny limit serwera 500 rekordów"),
+            "Pasek stanu informuje użytkownika o osiągnięciu twardego limitu 500 rekordów wyszukiwania SMB");
+        Assert(jsContent.Contains("max 25 z ERP"),
+            "Nagłówek dropdowna szybkiego wyszukiwania Oracle informuje o nałożonym limicie (max 25 z ERP)");
         Console.WriteLine();
     }
 }

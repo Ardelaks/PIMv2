@@ -212,22 +212,22 @@
             <i class="fa-solid fa-cloud-arrow-up"></i> Wgraj plik
         </button>
 
-        <div class="flex-1 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition">
-            <i class="fa-solid fa-folder text-slate-500 text-xs mr-2"></i>
-            <input id="address-input" type="text" readonly class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none font-mono cursor-default" placeholder="Ścieżka...">
+        <div class="flex-1 min-w-0 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition">
+            <i class="fa-solid fa-folder text-slate-500 text-xs mr-2 shrink-0"></i>
+            <input id="address-input" type="text" readonly class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none font-mono cursor-default truncate" placeholder="Ścieżka...">
         </div>
 
-        <!-- Search / Filter input with Subfolders Checkbox & Fast Product Search Dropdown (FE-SEARCH-OPT-1) -->
+        <!-- Search / Filter input with Subfolders Checkbox & Fast Product Search Dropdown (FE-SEARCH-OPT-1, FE-SEARCH-TOPBAR-1, FE-SEARCH-DROPDOWN-1) -->
         <div class="flex items-center gap-2 relative">
-            <div class="w-72 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition relative">
+            <div class="w-52 sm:w-64 lg:w-72 shrink-0 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition relative">
                 <i id="btn-search-icon" class="fa-solid fa-magnifying-glass text-blue-400 text-xs mr-2 cursor-pointer hover:text-blue-300 transition" title="Kliknij, aby wyszukać (lub Enter)"></i>
                 <input id="filter-input" type="text" class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none" placeholder="Szukaj towaru (NTWR, nazwa, kod)..." autocomplete="off">
                 <span id="search-spinner" class="hidden text-blue-400 mr-1 text-[11px]"><i class="fa-solid fa-spinner fa-spin"></i></span>
                 <span class="text-[10px] bg-slate-800 text-slate-400 px-1 rounded select-none">ESC</span>
             </div>
 
-            <!-- Fast Product Search Dropdown Container -->
-            <div id="fast-search-dropdown" class="hidden absolute top-full mt-1 left-0 w-96 bg-slate-900/98 backdrop-blur-md border border-slate-700 rounded-lg shadow-2xl z-50 overflow-hidden font-sans">
+            <!-- Fast Product Search Dropdown Container (FE-SEARCH-DROPDOWN-1: right-0 and max-width) -->
+            <div id="fast-search-dropdown" class="hidden absolute top-full mt-1 right-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-slate-900/98 backdrop-blur-md border border-slate-700 rounded-lg shadow-2xl z-50 overflow-hidden font-sans">
                 <div class="bg-slate-950 px-3 py-1.5 border-b border-slate-800 flex justify-between items-center text-[11px] font-semibold text-slate-400">
                     <span class="flex items-center gap-1.5 text-blue-300">
                         <i class="fa-solid fa-bolt text-amber-400 text-xs"></i> Szybkie wyszukiwanie towarów (Oracle ERP)
@@ -239,7 +239,7 @@
                 </div>
             </div>
 
-            <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/80 px-2.5 py-1.5 rounded border border-slate-700 cursor-pointer hover:bg-slate-700 transition">
+            <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/80 px-2.5 py-1.5 rounded border border-slate-700 cursor-pointer hover:bg-slate-700 transition shrink-0">
                 <input id="chk-subfolders" type="checkbox" checked class="rounded border-slate-700 bg-slate-900 text-blue-500 focus:ring-0">
                 <span class="text-[11px] font-semibold text-blue-300">W podfolderach</span>
             </label>
@@ -253,9 +253,9 @@
         <section class="w-1/2 flex flex-col border-r border-slate-800 bg-slate-900/40 overflow-hidden">
             <!-- Top Section: Status Bar & File Table (72% Height) -->
             <div class="h-[72%] flex flex-col overflow-hidden border-b border-slate-800">
-                <div class="bg-slate-950 border-b border-slate-800 px-3 py-1.5 flex justify-between items-center text-xs text-slate-400 shrink-0">
-                    <span id="list-status" class="font-mono">Ładowanie...</span>
-                    <span id="current-dir-display" class="font-mono text-[11px] truncate max-w-md text-slate-500"></span>
+                <div class="bg-slate-950 border-b border-slate-800 px-3 py-1.5 flex justify-between items-center text-xs text-slate-400 shrink-0 min-w-0">
+                    <span id="list-status" class="font-mono min-w-0 truncate">Ładowanie...</span>
+                    <span id="current-dir-display" class="font-mono text-[11px] truncate max-w-md text-slate-500 min-w-0"></span>
                 </div>
 
                 <!-- Table Header with Column Sorting -->

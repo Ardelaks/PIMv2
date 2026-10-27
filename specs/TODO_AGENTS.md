@@ -18,13 +18,13 @@
 | **ARCH-8** | 🏛️ Gemini Architect | **Architektura Interfejsu Wyszukiwania, Stabilizacji Układu UI i Limitów Rekordów** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md §1.3, §1.4, §1.5, §4)` |
 | **BE-SEARCH-LIMIT-1** | ⚙️ Gemini Backend Dev | **Kontrola i obsługa limitów rekordów w wyszukiwaniu SMB (/search) i Oracle (/products/search)** | 🔴 Krytyczny | `[x] Zrealizowane` |
 | **BE-SEARCH-LIMIT-TEST-1** | ⚙️ Gemini Backend Dev | **Testy automatyczne limitów rekordów w BackendTests** | 🟠 Wysoki | `[x] Zrealizowane (107/107 PASS)` |
-| **FE-SEARCH-GRID-1** | 🎨 Gemini Frontend Dev | **Stabilizacja siatki wierszy tabeli plików (Defensive CSS Grid & Flexbox) w renderFileList** | 🔴 Krytyczny | `[ ] Gotowe do implementacji` |
-| **FE-SEARCH-TOPBAR-1** | 🎨 Gemini Frontend Dev | **Stabilizacja i responsywność górnego paska nawigacyjnego (Top Bar min-w-0)** | 🟠 Wysoki | `[ ] Gotowe do implementacji` |
-| **FE-SEARCH-DROPDOWN-1** | 🎨 Gemini Frontend Dev | **Eliminacja Viewport Bleed i pozycjonowanie dropdowna szybkiego wyszukiwania (right-0)** | 🟠 Wysoki | `[ ] Gotowe do implementacji` |
-| **FE-SEARCH-INTERACTION-1**| 🎨 Gemini Frontend Dev | **Rozdzielenie klawisza Enter (wyszukiwanie plików SMB) vs ArrowDown (Oracle) i lokalny filtr** | 🔴 Krytyczny | `[ ] Gotowe do implementacji` |
-| **FE-SEARCH-STATUS-1** | 🎨 Gemini Frontend Dev | **Sygnalizacja limitów rekordów w pasku statusu tabeli (#list-status) i w dropdownie** | 🟡 Średni | `[ ] Gotowe do implementacji` |
-| **FE-SEARCH-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests dla interfejsu wyszukiwania i UI** | 🟠 Wysoki | `[ ] Gotowe do implementacji` |
-| **QA-AUD-5** | 🛡️ Claude Code QA (RO) | Audyt i weryfikacja wdrożenia naprawy wyszukiwania, stabilności UI i limitów rekordów | 🔍 Audyt | `[ ] Oczekuje na realizację BE i FE` |
+| **FE-SEARCH-GRID-1** | 🎨 Gemini Frontend Dev | **Stabilizacja siatki wierszy tabeli plików (Defensive CSS Grid & Flexbox) w renderFileList** | 🔴 Krytyczny | `[x] Zrealizowane` |
+| **FE-SEARCH-TOPBAR-1** | 🎨 Gemini Frontend Dev | **Stabilizacja i responsywność górnego paska nawigacyjnego (Top Bar min-w-0)** | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-SEARCH-DROPDOWN-1** | 🎨 Gemini Frontend Dev | **Eliminacja Viewport Bleed i pozycjonowanie dropdowna szybkiego wyszukiwania (right-0)** | 🟠 Wysoki | `[x] Zrealizowane` |
+| **FE-SEARCH-INTERACTION-1**| 🎨 Gemini Frontend Dev | **Rozdzielenie klawisza Enter (wyszukiwanie plików SMB) vs ArrowDown (Oracle) i lokalny filtr** | 🔴 Krytyczny | `[x] Zrealizowane` |
+| **FE-SEARCH-STATUS-1** | 🎨 Gemini Frontend Dev | **Sygnalizacja limitów rekordów w pasku statusu tabeli (#list-status) i w dropdownie** | 🟡 Średni | `[x] Zrealizowane` |
+| **FE-SEARCH-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests dla interfejsu wyszukiwania i UI** | 🟠 Wysoki | `[x] Zrealizowane (133/133 PASS)` |
+| **QA-AUD-5** | 🛡️ Claude Code QA (RO) | Audyt i weryfikacja wdrożenia naprawy wyszukiwania, stabilności UI i limitów rekordów | 🔍 Audyt | `[ ] Gotowe do audytu (BE i FE zakończone)` |
 
 ---
 
