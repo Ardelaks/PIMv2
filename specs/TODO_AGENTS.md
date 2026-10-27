@@ -16,9 +16,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **ARCH-1..9** | 🏛️ Gemini Architect | Zadania bazowe architektury (DMZ, CSRF, HTTPS, PDF, Role, Szybkie Wyszukiwanie, ORA-01008, Defensive CSS) | 🔴 Krytyczny | `[x] Zrealizowane` |
 | **ARCH-10** | 🏛️ Gemini Architect | **Architektura Dwóch Okien Wyszukiwania oraz Fail-Safe Navigation dla Brakujących Folderów** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md v2.6.0)` |
-| **BE-NAV-PARENT-1** | ⚙️ Gemini Backend Dev | **Gwarancja obliczania ParentPath i RelativeParentPath dla ścieżek nieistniejących/pustych w GetDirectoryContents** | 🔴 Krytyczny | `[ ] Do wykonania (Pending)` |
-| **BE-PROD-PRODUCERPATH-1** | ⚙️ Gemini Backend Dev | **Rozszerzenie ProductSearchResultDto i ResolveProductFolderPath o ProducerPath** | 🟠 Wysoki | `[ ] Do wykonania (Pending)` |
-| **BE-TEST-NAV-1** | ⚙️ Gemini Backend Dev | **Rozbudowa BackendTests o weryfikację ParentPath dla brakujących folderów i ProducerPath** | 🟠 Wysoki | `[ ] Do wykonania (Pending)` |
+| **BE-NAV-PARENT-1** | ⚙️ Gemini Backend Dev | **Gwarancja obliczania ParentPath i RelativeParentPath dla ścieżek nieistniejących/pustych w GetDirectoryContents** | 🔴 Krytyczny | `[x] Zrealizowane` |
+| **BE-PROD-PRODUCERPATH-1** | ⚙️ Gemini Backend Dev | **Rozszerzenie ProductSearchResultDto i ResolveProductFolderPath o ProducerPath** | 🟠 Wysoki | `[x] Zrealizowane` |
+| **BE-TEST-NAV-1** | ⚙️ Gemini Backend Dev | **Rozbudowa BackendTests o weryfikację ParentPath dla brakujących folderów i ProducerPath** | 🟠 Wysoki | `[x] Zrealizowane` |
 | **FE-UI-DUAL-SEARCH-1** | 🎨 Gemini Frontend Dev | **Rozdzielenie paska narzędziowego na dwa osobne okna: Oracle ERP (skrót /) vs Pliki SMB (checkbox podfoldery)** | 🔴 Krytyczny | `[ ] Do wykonania (Pending)` |
 | **FE-NAV-FAILSAFE-1** | 🎨 Gemini Frontend Dev | **Odporna nawigacja w górę (Fail-Safe Navigation) w app.js i odblokowanie przycisku 'W górę'** | 🔴 Krytyczny | `[ ] Do wykonania (Pending)` |
 | **FE-UI-HOME-BTN-1** | 🎨 Gemini Frontend Dev | **Dodanie dedykowanego przycisku powrotu do katalogu głównego (btn-home) w pasku narzędziowym** | 🟠 Wysoki | `[ ] Do wykonania (Pending)` |

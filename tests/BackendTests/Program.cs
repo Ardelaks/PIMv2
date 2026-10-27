@@ -70,6 +70,7 @@ class Program
         TestBE_SEARCH_CACHE1_RamSearchCache();
         TestBE_SEARCH_LIMIT1_RecordLimitsEnforcement();
         TestBE_ORACLE_BindByNameAndFailsafe();
+        TestBE_NAV_ParentAndProducerPath();
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -878,15 +879,15 @@ class Program
             string itemFolder = Path.Combine(prodFolder, "100234_ZAWOR_KULOWY_DN25");
             Directory.CreateDirectory(itemFolder);
 
-            var (relPathExisting, existsTrue) = fs.ResolveProductFolderPath(tempRoot, "VALVEX", "100234");
+            var (relPathExisting, existsTrue, prodPathExisting) = fs.ResolveProductFolderPath(tempRoot, "VALVEX", "100234");
             Assert(existsTrue && relPathExisting.Contains("100234_ZAWOR_KULOWY_DN25"), 
                 "ResolveProductFolderPath błyskawicznie odnajduje istniejący folder towaru na dysku SMB");
 
-            var (relPathMissing, existsFalse) = fs.ResolveProductFolderPath(tempRoot, "VALVEX", "999999");
+            var (relPathMissing, existsFalse, prodPathMissing) = fs.ResolveProductFolderPath(tempRoot, "VALVEX", "999999");
             Assert(!existsFalse, "ResolveProductFolderPath poprawnie oznacza brakujący folder na dysku SMB bez błędu");
 
             // Ochrona przed Path Traversal w parametrach producenta/ntwr
-            var (traversalPath, existsTraversal) = fs.ResolveProductFolderPath(tempRoot, @"..\..\windows", "100234");
+            var (traversalPath, existsTraversal, prodPathTraversal) = fs.ResolveProductFolderPath(tempRoot, @"..\..\windows", "100234");
             Assert(!existsTraversal, "ResolveProductFolderPath neutralizuje próby Path Traversal w nazwie producenta");
 
             // 5. Test metody SearchProducts z mockiem katalogowym
@@ -902,9 +903,9 @@ class Program
 
             Assert(results.Count > 0, "SearchProducts zwraca listę pasujących towarów");
             var item = results.First();
-            Assert(item.Ntwr == "100234" && !string.IsNullOrEmpty(item.Name) && item.FolderExists,
-                "Zwrócony obiekt ProductSearchResultDto zawiera kompletne metadane (NTWR, Nazwa, Producent, RelativePath, FolderExists)");
-            Assert(!item.RelativePath.Contains(tempRoot), "RelativePath w ProductSearchResultDto jest relatywna i nie ujawnia fizycznej ścieżki UNC");
+            Assert(item.Ntwr == "100234" && !string.IsNullOrEmpty(item.Name) && item.FolderExists && !string.IsNullOrEmpty(item.ProducerPath),
+                "Zwrócony obiekt ProductSearchResultDto zawiera kompletne metadane (NTWR, Nazwa, Producent, RelativePath, FolderExists, ProducerPath)");
+            Assert(!item.RelativePath.Contains(tempRoot) && !item.ProducerPath.Contains(tempRoot), "RelativePath i ProducerPath w ProductSearchResultDto są relatywne i nie ujawniają fizycznej ścieżki UNC");
         }
         finally
         {
@@ -1126,6 +1127,89 @@ class Program
         var devResults = fsDev.SearchProducts("cukier", 25);
         Assert(devResults.Count > 0,
             "W środowisku deweloperskim przy braku konfiguracji bazy Oracle działa bezpieczny SearchProductsMock");
+    }
+
+    static void TestBE_NAV_ParentAndProducerPath()
+    {
+        Console.WriteLine("--- [BE-NAV-PARENT-1, BE-PROD-PRODUCERPATH-1] Gwarancja nawigacji ParentPath i ProducerPath ---");
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_NavTest_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            // Utworzenie producenta na dysku, ale brak folderu podrzędnego towaru
+            string prodFolder = Path.Combine(tempRoot, "PRODUCENT_TEST");
+            Directory.CreateDirectory(prodFolder);
+
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot },
+                    { "ConnectionStrings:OracleDb", "" }
+                })
+                .Build();
+
+            var fs = new FileSystemService(config, new OracleConnectionFactory(config), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+
+            // 1. Asercja: GetDirectoryContents(@"\PRODUCENT_TEST\NIEISTNIEJACY_FOLDER") zwraca ParentPath != null oraz RelativeParentPath != null
+            var missingChildResult = fs.GetDirectoryContents(@"\PRODUCENT_TEST\NIEISTNIEJACY_FOLDER");
+            Assert(missingChildResult.ParentPath != null && missingChildResult.RelativeParentPath != null,
+                "GetDirectoryContents dla nieistniejącego folderu towaru zwraca ParentPath != null i RelativeParentPath != null");
+            Assert(missingChildResult.ParentPath == @"\PRODUCENT_TEST" && missingChildResult.RelativeParentPath == @"\PRODUCENT_TEST",
+                @"ParentPath i RelativeParentPath wskazują na logiczny katalog producenta \PRODUCENT_TEST");
+
+            // 2. Asercja: Dla katalogu nieistniejącego pierwszego poziomu GetDirectoryContents(@"\NIEISTNIEJACY_PRODUCENT") pole ParentPath wynosi @"\"
+            var missingProdResult = fs.GetDirectoryContents(@"\NIEISTNIEJACY_PRODUCENT");
+            Assert(missingProdResult.ParentPath == @"\" && missingProdResult.RelativeParentPath == @"\",
+                @"Dla nieistniejącego katalogu pierwszego poziomu ParentPath i RelativeParentPath zwracają katalog główny \");
+
+            // 3. Asercja: Dla katalogu głównego (root) ParentPath i RelativeParentPath wynoszą null
+            var rootResult = fs.GetDirectoryContents(@"\");
+            Assert(rootResult.ParentPath == null && rootResult.RelativeParentPath == null,
+                "Dla katalogu głównego (root) ParentPath i RelativeParentPath przyjmują wartość null (Fail-Safe)");
+
+            // 4. Asercja: Dla głębszych ścieżek nieistniejących ParentPath cofa o jeden poziom
+            var deepMissingResult = fs.GetDirectoryContents(@"\PRODUCENT_TEST\1001_KAT\PODKAT\NIEISTNIEJE");
+            Assert(deepMissingResult.ParentPath == @"\PRODUCENT_TEST\1001_KAT\PODKAT" && deepMissingResult.RelativeParentPath == @"\PRODUCENT_TEST\1001_KAT\PODKAT",
+                "Dla głębokich nieistniejących ścieżek ParentPath poprawnie obcina ostatni segment");
+
+            // 5. Asercja: ResolveProductFolderPath zwraca ProducerPath zarówno dla istniejącego jak i nieistniejącego folderu
+            var (relEx, existsEx, prodPathEx) = fs.ResolveProductFolderPath(tempRoot, "PRODUCENT_TEST", "12345");
+            Assert(prodPathEx == @"\PRODUCENT_TEST",
+                "ResolveProductFolderPath zwraca prawidłowy ProducerPath dla nieistniejącego folderu towaru");
+
+            // 6. Asercja: ProductSearchResultDto posiada wypełnione pole ProducerPath w SearchProducts
+            var searchResults = fs.SearchProducts("PRODUCENT_TEST", 10);
+            Assert(searchResults.Count > 0, "SearchProducts zwraca wyniki");
+            var firstItem = searchResults.First();
+            Assert(!string.IsNullOrEmpty(firstItem.ProducerPath),
+                "ProductSearchResultDto posiada wypełnione pole ProducerPath");
+            Assert(firstItem.ProducerPath.StartsWith(@"\"),
+                "ProducerPath jest ścieżką relatywną (rozpoczyna się od backslasha)");
+            Assert(!firstItem.ProducerPath.Contains(tempRoot),
+                "ProducerPath nie ujawnia fizycznej ścieżki UNC");
+
+            // 7. Asercja: Próba wyjścia poza root (Path Traversal w GetDirectoryContents) jest bezpiecznie neutralizowana
+            bool traversalBlocked = false;
+            try
+            {
+                fs.GetDirectoryContents(@"..\..\..\Windows\System32");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                traversalBlocked = true;
+            }
+            catch (ArgumentException)
+            {
+                traversalBlocked = true;
+            }
+            Assert(traversalBlocked, "Próba Path Traversal w GetDirectoryContents jest natychmiast blokowana");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
     }
 
     private static string Base64UrlEncode(byte[] input)

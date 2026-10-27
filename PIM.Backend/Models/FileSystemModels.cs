@@ -54,7 +54,8 @@ public record ProductSearchResultDto(
     string Producer,
     string IndexCode,
     string RelativePath,
-    bool FolderExists
+    bool FolderExists,
+    string ProducerPath = "" // BE-PROD-PRODUCERPATH-1: Relatywna ścieżka do katalogu producenta
 )
 {
     public string Path => RelativePath;

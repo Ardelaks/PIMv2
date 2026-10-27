@@ -253,7 +253,7 @@
     {
       "id": "BE-NAV-PARENT-1",
       "priority": "Critical",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Gwarancja obliczania ParentPath i RelativeParentPath dla ścieżek nieistniejących i pustych",
       "description": "Modyfikacja FileSystemService.GetDirectoryContents: jeśli requestedPath nie istnieje fizycznie na dysku (!Directory.Exists), metoda nie może zwracać ParentPath=null ani RelativeParentPath=null. Zamiast tego musi wyliczyć logiczny katalog nadrzędny względem rootPath (Directory.GetParent(currentPath)?.FullName lub rootPath) i zwrócić poprawną ścieżkę relatywną, umożliwiając klientowi powrót w górę.",
       "files": [
@@ -268,7 +268,7 @@
     {
       "id": "BE-PROD-PRODUCERPATH-1",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Rozszerzenie ProductSearchResultDto oraz ResolveProductFolderPath o ProducerPath",
       "description": "Dodanie do modelu ProductSearchResultDto pola ProducerPath (względna ścieżka do katalogu producenta na dysku, np. '\\1033_THERMOHAUSER') oraz wyliczanie tej ścieżki w ResolveProductFolderPath, co umożliwia frontendowi inteligentne przekierowanie, gdy podfolder towaru nie istnieje.",
       "files": [
@@ -284,7 +284,7 @@
     {
       "id": "BE-TEST-NAV-1",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Rozbudowa BackendTests o asercje ParentPath dla nieistniejących folderów i ProducerPath",
       "description": "Aktualizacja programu testowego tests/BackendTests/Program.cs o testy weryfikujące: zwracanie niepustego ParentPath dla nieistniejących folderów, wyliczanie ProducerPath w ProductSearchResultDto oraz odporność na traversal w ścieżkach nadrzędnych.",
       "files": [

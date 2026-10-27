@@ -204,27 +204,38 @@ public class FileSystemService
         }
 
         var relCurrent = FormatRelativePath(currentPath, rootPath);
+        string? parentPath = null;
+        string? relParent = null;
 
+        // BE-NAV-PARENT-1: Gwarancja obliczania ParentPath dla ścieżek nieistniejących lub pustych
         if (!Directory.Exists(currentPath))
         {
+            if (!string.Equals(currentPath.TrimEnd('\\', '/'), rootPath.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            {
+                var parentDir = Directory.GetParent(currentPath)?.FullName ?? rootPath;
+                if (!parentDir.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    parentDir = rootPath;
+                }
+                parentPath = parentDir;
+                relParent = FormatRelativePath(parentPath, rootPath);
+            }
+
             return new DirectoryListResult(
                 CurrentPath: relCurrent,
                 RelativePath: relCurrent,
-                ParentPath: null,
-                RelativeParentPath: null,
+                ParentPath: relParent,          // ZAWSZE zwracamy relatywną ścieżkę do katalogu nadrzędnego!
+                RelativeParentPath: relParent,  // ZAWSZE zwracamy relatywną ścieżkę do katalogu nadrzędnego!
                 Items: new List<FileItemDto>(),
                 TotalFiles: 0,
                 TotalDirectories: 0,
-                TotalSizeFormatted: "0 B (Brak dostępu lub folder nie istnieje)"
+                TotalSizeFormatted: "0 B (Brak zawartości lub folder nie istnieje)"
             );
         }
 
         var dirInfo = new DirectoryInfo(currentPath);
 
-        string? parentPath = null;
-        string? relParent = null;
-
-        if (!string.Equals(currentPath.TrimEnd('\\'), rootPath.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(currentPath.TrimEnd('\\', '/'), rootPath.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
         {
             parentPath = dirInfo.Parent?.FullName;
             if (parentPath != null && !parentPath.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase))
@@ -639,7 +650,7 @@ public class FileSystemService
                     string name = reader["TOWAR"]?.ToString()?.Trim() ?? "";
                     string producer = reader["PRODUCENT"]?.ToString()?.Trim() ?? "";
 
-                    var (relPath, folderExists) = ResolveProductFolderPath(rootPath, producer, ntwr);
+                    var (relPath, folderExists, producerPath) = ResolveProductFolderPath(rootPath, producer, ntwr);
 
                     results.Add(new ProductSearchResultDto(
                         Ntwr: ntwr,
@@ -647,7 +658,8 @@ public class FileSystemService
                         Producer: producer,
                         IndexCode: "",
                         RelativePath: relPath,
-                        FolderExists: folderExists
+                        FolderExists: folderExists,
+                        ProducerPath: producerPath
                     ));
                 }
             }
@@ -687,41 +699,44 @@ public class FileSystemService
         return results;
     }
 
-    public (string relativePath, bool exists) ResolveProductFolderPath(string rootPath, string producer, string ntwr)
+    public (string relativePath, bool exists, string producerPath) ResolveProductFolderPath(string rootPath, string producer, string ntwr)
     {
         if (string.IsNullOrWhiteSpace(producer) || string.IsNullOrWhiteSpace(ntwr))
         {
-            return ("\\", false);
+            return ("\\", false, "\\");
         }
 
         // Sanityzacja znaków pod kątem Path Traversal
         if (producer.Contains("..") || producer.Contains('/') || producer.Contains('\\') ||
             ntwr.Contains("..") || ntwr.Contains('/') || ntwr.Contains('\\'))
         {
-            return ("\\", false);
+            return ("\\", false, "\\");
         }
 
+        string relProdPath;
         try
         {
             var prodFolder = Path.Combine(rootPath, producer);
+            relProdPath = FormatRelativePath(prodFolder, rootPath);
             if (Directory.Exists(prodFolder))
             {
                 var matchingDir = Directory.EnumerateDirectories(prodFolder, $"{ntwr}*", SearchOption.TopDirectoryOnly).FirstOrDefault();
                 if (matchingDir != null)
                 {
-                    return (FormatRelativePath(matchingDir, rootPath), true);
+                    return (FormatRelativePath(matchingDir, rootPath), true, relProdPath);
                 }
-                return (FormatRelativePath(Path.Combine(prodFolder, ntwr), rootPath), false);
+                return (FormatRelativePath(Path.Combine(prodFolder, ntwr), rootPath), false, relProdPath);
             }
             else
             {
-                return (FormatRelativePath(Path.Combine(rootPath, producer, ntwr), rootPath), false);
+                return (FormatRelativePath(Path.Combine(rootPath, producer, ntwr), rootPath), false, relProdPath);
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Błąd weryfikacji folderu towaru SMB dla {Producer}/{Ntwr}", producer, ntwr);
-            return (FormatRelativePath(Path.Combine(rootPath, producer, ntwr), rootPath), false);
+            relProdPath = "\\" + producer.Trim('\\', '/');
+            return (FormatRelativePath(Path.Combine(rootPath, producer, ntwr), rootPath), false, relProdPath);
         }
     }
 
@@ -760,13 +775,15 @@ public class FileSystemService
                         {
                             var ntwr = ExtractNtwrCode(itemDir.FullName) ?? itemDir.Name.Split('_')[0];
                             var relPath = FormatRelativePath(itemDir.FullName, rootPath);
+                            var relProdPath = FormatRelativePath(prodDir.FullName, rootPath);
                             results.Add(new ProductSearchResultDto(
                                 Ntwr: ntwr,
                                 Name: itemDir.Name,
                                 Producer: prodDir.Name,
                                 IndexCode: "IND-" + ntwr,
                                 RelativePath: relPath,
-                                FolderExists: true
+                                FolderExists: true,
+                                ProducerPath: relProdPath
                             ));
 
                             if (results.Count >= limit)
@@ -789,7 +806,8 @@ public class FileSystemService
                 Producer: "PROD_TEST",
                 IndexCode: $"IND-{mockNtwr}",
                 RelativePath: $"\\PROD_TEST\\{mockNtwr}_TOWAR",
-                FolderExists: false
+                FolderExists: false,
+                ProducerPath: "\\PROD_TEST"
             ));
         }
 
