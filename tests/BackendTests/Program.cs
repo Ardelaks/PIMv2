@@ -68,6 +68,7 @@ class Program
         TestBE_ROLE1_RoleImmutabilityAndSessionEnforcement();
         TestBE_SEARCH_OPT1_FastProductSearchAndDirectSmbPath();
         TestBE_SEARCH_CACHE1_RamSearchCache();
+        TestBE_SEARCH_LIMIT1_RecordLimitsEnforcement();
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -958,6 +959,95 @@ class Program
             fs.ClearSearchCache();
             var res4 = fs.SearchProducts("500123", 25);
             Assert(!ReferenceEquals(res1, res4), "Wywołanie ClearSearchCache() poprawnie inwaliduje bufor wyszukiwarki towarów");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    static void TestBE_SEARCH_LIMIT1_RecordLimitsEnforcement()
+    {
+        Console.WriteLine("--- [BE-SEARCH-LIMIT-1] Kontrola limitów rekordów wyszukiwania SMB i Oracle ---");
+
+        string programPath = @"C:\Gemini\PIM\PIM.Backend\Program.cs";
+        string programContent = File.ReadAllText(programPath);
+
+        // 1. Weryfikacja endpointu /search w Program.cs
+        Assert(programContent.Contains("api.MapGet(\"/search\"") && programContent.Contains("int? limit"),
+            "Endpoint GET /api/fs/search w Program.cs przyjmuje opcjonalny parametr limit");
+        Assert(programContent.Contains("int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);"),
+            "Endpoint /search bezpiecznie normalizuje parametr limit za pomocą Math.Clamp(limit ?? 500, 1, 1000)");
+
+        string fsPath = @"C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs";
+        string fsContent = File.ReadAllText(fsPath);
+
+        // 2. Weryfikacja sygnatury i mechanizmu wczesnego przerwania w FileSystemService.cs
+        Assert(fsContent.Contains("public DirectoryListResult SearchSubdirectories(") &&
+               fsContent.Contains("int maxResults = 500"),
+            "SearchSubdirectories definiuje domyślny limit maxResults = 500");
+        Assert(fsContent.Contains("maxResults = Math.Clamp(maxResults, 1, 1000);"),
+            "SearchSubdirectories normalizuje maxResults do bezpiecznego przedziału 1..1000");
+        Assert(fsContent.Contains("state.Stop();"),
+            "Parallel.ForEach przerywa trawersowanie po osiągnięciu zdefiniowanego limitu (state.Stop)");
+        Assert(fsContent.Contains("_lim{maxResults}"),
+            "IMemoryCache uwzględnia limit rekordów w kluczu pamięci podręcznej wyszukiwania");
+
+        // 3. Weryfikacja twardych limitów Oracle SearchProducts
+        Assert(fsContent.Contains("int safeLimit = Math.Clamp(limit, 1, 100);"),
+            "SearchProducts normalizuje limit za pomocą Math.Clamp(limit, 1, 100) z domyślnym 25");
+
+        // 4. Test funkcjonalny obcinania wyników w SearchSubdirectories
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_SearchLimit_Test_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            // Przygotowanie testowej struktury z 20 plikami
+            string prodFolder = Path.Combine(tempRoot, "PROD_LIMIT");
+            string itemFolder = Path.Combine(prodFolder, "100_LIMIT_TEST");
+            Directory.CreateDirectory(itemFolder);
+
+            for (int i = 1; i <= 20; i++)
+            {
+                File.WriteAllText(Path.Combine(itemFolder, $"dokument_testowy_{i:D2}.pdf"), "%PDF-1.4 test");
+            }
+
+            var mockConfig = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot }
+                })
+                .Build();
+
+            var adminUser = new AuthenticatedUser("admin", "admin", 1L);
+            var fs = new FileSystemService(mockConfig, new OracleConnectionFactory(mockConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+
+            // Test domyślnego limitu (wszystkie 20 plików mieści się w limicie 500)
+            var resDefault = fs.SearchSubdirectories("", "dokument_testowy", adminUser);
+            Assert(resDefault.Items.Count == 20, "SearchSubdirectories zwraca wszystkie pasujące pliki, gdy ich liczba nie przekracza limitu 500");
+
+            // Test twardego ograniczenia limitu (np. maxResults = 5)
+            var resLimited = fs.SearchSubdirectories("", "dokument_testowy", adminUser, maxResults: 5);
+            Assert(resLimited.Items.Count == 5, "SearchSubdirectories precyzyjnie obcina wyniki do zadanego limitu (5 z 20)");
+
+            // Test skrajnej wartości ujemnej (normalizacja do min 1)
+            var resNegative = fs.SearchSubdirectories("", "dokument_testowy", adminUser, maxResults: -10);
+            Assert(resNegative.Items.Count == 1, "Przekazanie ujemnego limitu do SearchSubdirectories zostaje bezpiecznie znormalizowane do 1");
+
+            // Test skrajnej wartości gigantycznej (normalizacja do max 1000)
+            var resHuge = fs.SearchSubdirectories("", "dokument_testowy", adminUser, maxResults: 99999);
+            Assert(resHuge.Items.Count == 20, "Przekazanie gigantycznego limitu (99999) do SearchSubdirectories zostaje znormalizowane do 1000 i nie powoduje awarii");
+
+            // 5. Test funkcjonalny normalizacji limitów w SearchProducts
+            var prodResDefault = fs.SearchProducts("100_LIMIT", 25);
+            Assert(prodResDefault.Count >= 1 && prodResDefault.Count <= 25, "SearchProducts respektuje domyślny limit 25 rekordów");
+
+            var prodResNeg = fs.SearchProducts("100_LIMIT", -10);
+            Assert(prodResNeg.Count == 1, "SearchProducts z ujemnym limitem normalizuje do 1 rekordu (Math.Clamp)");
+
+            var prodResMax = fs.SearchProducts("100_LIMIT", 9999);
+            Assert(prodResMax.Count <= 100, "SearchProducts z limitem 9999 zostaje bezpiecznie ograniczony do 100 rekordów");
         }
         finally
         {

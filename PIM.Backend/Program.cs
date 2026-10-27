@@ -311,7 +311,7 @@ api.MapGet("/ls", (HttpContext context, FileSystemService fs, string? path) =>
     }
 });
 
-api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, string query) =>
+api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, string query, int? limit) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
@@ -326,7 +326,8 @@ api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, 
             }
         }
 
-        var result = fs.SearchSubdirectories(path, query, currentUser);
+        int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);
+        var result = fs.SearchSubdirectories(path, query, currentUser, safeLimit);
         return Results.Ok(result);
     }
     catch (ArgumentException ex)

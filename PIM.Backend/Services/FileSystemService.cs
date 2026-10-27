@@ -434,6 +434,8 @@ public class FileSystemService
         var rootPath = GetHardcodedRootPath();
         if (!Directory.Exists(currentPath)) return GetDirectoryContents(startPath, user);
 
+        maxResults = Math.Clamp(maxResults, 1, 1000);
+
         if (string.IsNullOrWhiteSpace(query))
         {
             return GetDirectoryContents(startPath, user);
@@ -459,7 +461,7 @@ public class FileSystemService
         }
 
         var userRole = user != null && string.Equals(user.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "user";
-        var cacheKey = $"v{_cacheVersion}_search_{userRole}_{currentPath.ToLowerInvariant()}||{cleanQuery.ToLowerInvariant()}";
+        var cacheKey = $"v{_cacheVersion}_search_{userRole}_{currentPath.ToLowerInvariant()}||{cleanQuery.ToLowerInvariant()}_lim{maxResults}";
 
         if (_cache.TryGetValue(cacheKey, out DirectoryListResult? cached) && cached != null)
         {
@@ -479,8 +481,14 @@ public class FileSystemService
 
             if (subDirs.Count > 0)
             {
-                Parallel.ForEach(subDirs, new ParallelOptions { MaxDegreeOfParallelism = 8 }, subDir =>
+                Parallel.ForEach(subDirs, new ParallelOptions { MaxDegreeOfParallelism = 8 }, (subDir, state) =>
                 {
+                    if (items.Count >= maxResults)
+                    {
+                        state.Stop();
+                        return;
+                    }
+
                     if (subDir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
                         subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
                         subDir.Name.Contains('~'))

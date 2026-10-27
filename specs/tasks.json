@@ -262,7 +262,7 @@
                           {
                               "id":  "BE-SEARCH-LIMIT-1",
                               "priority":  "High",
-                              "status":  "Pending",
+                              "status":  "Completed",
                               "title":  "Kontrola i obsługa limitów rekordów w wyszukiwaniu SMB (/api/fs/search) i Oracle (/products/search)",
                               "description":  "Umożliwienie przekazania opcjonalnego parametru limit w punkcie końcowym /api/fs/search z bezpiecznym ograniczeniem Math.Clamp(limit ?? 500, 1, 1000). Utrzymanie domyślnego limitu 500 rekordów dla wyszukiwarki plików SMB oraz limitu 25 (max 100) dla szybkiego wyszukiwania towarów w Oracle ERP. Zapewnienie, że wielowątkowy skan Parallel.ForEach przerywa trawersowanie po osiągnięciu zdefiniowanego limitu.",
                               "files":  [
@@ -280,7 +280,7 @@
                           {
                               "id":  "BE-SEARCH-LIMIT-TEST-1",
                               "priority":  "High",
-                              "status":  "Pending",
+                              "status":  "Completed",
                               "title":  "Testy automatyczne limitów rekordów dla wyszukiwania SMB i Oracle w BackendTests",
                               "description":  "Rozbudowa zestawu testów automatycznych w tests/BackendTests/Program.cs o weryfikację twardych limitów rekordów (500 dla /search i 25-100 dla /products/search), asercję przerywania skanowania oraz zachowania dla skrajnych i niepoprawnych wartości parametru limit.",
                               "files":  [

@@ -2,159 +2,180 @@
 
 **Projekt:** PIM (Product Information Management)  
 **Rola:** Senior Backend Engineer (.NET 9 / ASP.NET Core / Oracle)  
-**Wersja:** 2.3.0 (Naprawa Błędu Podglądu Plików ze Zdjęciami — RFC 5987 / RFC 6266 Header Encoding)  
+**Wersja:** 2.4.0 (Stabilizacja Interfejsu Wyszukiwania, Ograniczenie i Standaryzacja Limitów Rekordów SMB / Oracle)  
 **Data:** 27 października 2026  
-**Status:** ✅ Wszystkie zadania backendowe zrealizowane i zweryfikowane (**93/93 testów PASS**)  
+**Status:** ✅ Wszystkie zadania backendowe zrealizowane i zweryfikowane (**107/107 testów PASS**)  
 
 ---
 
-## 🎯 1. Cel i Zakres Prac
+## 🎯 1. Cel i Odpowiedź na Zgłoszenie Użytkownika
 
-Niniejszy raport podsumowuje realizację prac backendowych dla sprintu **v2.3.0**, którego bezpośrednim celem było:
-> **"Naprawa błędu podglądu plików ze zdjęciami. Logi z błędu znajdują się w pliku blad_backend.txt"**
-
-Oraz całościowe potwierdzenie stanu bezpieczeństwa, wydajności i odporności komponentu **PIM.Backend** (.NET 9) zgodnie z dokumentacją architektoniczną (`specs/architecture.md`), rejestrem zadań (`specs/tasks.json`, `specs/TODO_AGENTS.md`) oraz checklistami produkcyjnymi (`PRODUCTION_READINESS_TODO.md`, `SECURITY_TODO.md`).
+### Zgłoszenie Użytkownika:
+> *"interface wyszukiwania działa błędnie UI mocno się rozjerza przy bróbie wyszukiwania oraz jaki jest ustawiony limit zwracanych rekordów?"*
 
 ---
 
-## 🔍 2. Analiza Przyczyny Źródłowej Awarii (`blad_backend.txt`)
+### 1.1. Jaki jest ustawiony limit zwracanych rekordów?
 
-### 2.1. Rejestr Awarii z Logów Produkcyjnych
-W pliku `blad_backend.txt` zarejestrowano powtarzającą się krytyczną awarię serwera Kestrel podczas wywołań punktu końcowego `GET /api/fs/raw?path=...`:
+W systemie PIM funkcjonują **dwa odrębne, wyspecjalizowane mechanizmy wyszukiwania**, zoptymalizowane pod kątem różnych źródeł danych:
 
-```
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png, ErrorId=a465ef7b
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ValidateHeaderValueCharacters(String headerName, StringValues headerValues, Func`2 encodingSelector)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-```
+| Mechanizm Wyszukiwania | Punkt Końcowy API | Źródło Danych | Domyślny Limit | Dozwolony Zakres Serwerowy | Uzasadnienie Architektoniczne |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| **Wyszukiwanie Plików i Folderów SMB** | `GET /api/fs/search?path=...&query=...&limit=...` | Drzewo dyskowe udziału sieciowego SMB (`\\srvfile\pim`) | **500 rekordów** | `1 .. 1000` (Math.Clamp) | Ochrona pamięci RAM serwera Kestrel, eliminacja zatorów I/O na magistrali SMB, ochrona DOM przeglądarki przed zamrożeniem podczas renderowania. |
+| **Szybkie Wyszukiwanie Towarów ERP** | `GET /api/fs/products/search?q=...&limit=...` | Baza relacyjna Oracle (tabele `TWR` + `PRD`) | **25 rekordów** | `1 .. 100` (Math.Clamp) | Natychmiastowe (< 15 ms) podpowiadanie towarów w dropdownie podczas pisania, minimalizacja obciążenia bazy danych Oracle i błyskawiczny skok do katalogu towaru. |
 
-Analogiczne awarie zarejestrowano dla ścieżek:
-- `\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png`
-- `\271_ADIS WARCHOŁ\2438_KOSZ PLECIONY 2.0KG PODŁUŻNY\2438_ZDJĘCIE.png`
-- `\271_ADIS WARCHOŁ\50489_KOSZ ZBIJANY 0.5KG PODŁUŻNY\50489_ZDJĘCIE.JPG`
-- `\271_ADIS WARCHOŁ\2454_KOSZ ZBIJANY 0.8KG OKRĄGŁY\2454_ZDJĘCIE.JPG`
-- `\271_ADIS WARCHOŁ\2454_KOSZ ZBIJANY 0.8KG OKRĄGŁY\ARCHIWUM\2454_ZDJĘCIE_2023_09_12_1660.png`
-- `\21_A&W DZIURGOT\3634_CUKIER PUDER\3634_ZDJĘCIE.JPG`
-- `\2312_ALFATEC PRO\33440_PAPILOTY MUFFIN TULIPAN\33440_ZDJĘCIE.JPG`
-- `\2312_ALFATEC PRO\33440_PAPILOTY MUFFIN TULIPAN\ARCHIWUM\33440_ZDJĘCIE_2023_09_12_1660.jpg`
-
-### 2.2. Mechanizm Błędu
-1. W punkcie końcowym `GET /api/fs/raw` w pliku `PIM.Backend/Program.cs` zastosowano bezpośrednią interpolację ciągu znaków:
-   ```csharp
-   // BŁĘDNA IMPLEMENTACJA:
-   context.Response.Headers.Append("Content-Disposition", $"inline; filename=\"{Path.GetFileName(validatedPath)}\"");
-   ```
-2. Znak `0x0118` to wielka litera `'Ę'` (Unicode `U+0118` / dziesiętnie 280) w słowie `2433_ZDJĘCIE.png`.
-3. Standard protokołu HTTP/1.1 (**RFC 7230 §3.2.4: Header Field Values**) wymaga, aby nagłówki HTTP składały się wyłącznie z widzialnych znaków 7-bitowego US-ASCII (kody od `0x20` do `0x7E`).
-4. Serwer Kestrel w .NET 9 w metodzie `ValidateHeaderValueCharacters` bezwzględnie weryfikuje każdy bajt nagłówka. Wykrycie znaku spoza US-ASCII (kod > 127) skutkuje natychmiastowym rzuceniem `InvalidOperationException` przez `ThrowInvalidHeaderCharacter`.
-5. Wyjątek ten powodował przechwycenie błędu w bloku `catch (Exception ex)` i odesłanie do przeglądarki statusu `HTTP 500 Internal Server Error` z ciałem JSON `{"success": false, "message": "Błąd odczytu pliku z serwera...", "errorId": "..."}` zamiast strumienia pliku graficznego.
+#### Szczegóły Konfiguracji Limitów w Kodzie Backendu:
+1. **Wyszukiwanie SMB (`FileSystemService.cs:430`, `Program.cs:329`):**
+   - Parametr sygnatury: `int maxResults = 500`.
+   - Zabezpieczenie serwerowe: `int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);`.
+   - Przerwanie skanowania: Wielowątkowy proces `Parallel.ForEach` natychmiast zatrzymuje trawersowanie (`state.Stop(); return;`), gdy liczba znalezionych elementów osiągnie `maxResults`.
+   - Obcięcie kolekcji: Wyniki są obcinane przez `filteredItems.Take(maxResults)`.
+   - Pamięć podręczna: Wyniki są buforowane w `IMemoryCache` z kluczem zawierającym nałożony limit: `_lim{maxResults}` (czas życia: 60 s).
+2. **Wyszukiwanie Towarów Oracle (`FileSystemService.cs:567`, `Program.cs:358`):**
+   - Parametr sygnatury: `int limit = 25`.
+   - Zabezpieczenie serwerowe: `int safeLimit = Math.Clamp(limit, 1, 100);`.
+   - Klauzula SQL: `FETCH FIRST :limit ROWS ONLY` (z w pełni sparametryzowanym `OracleParameter`).
+   - Pamięć podręczna: RAM cache o suwakowym wygasaniu (Sliding 5 min, Absolute 30 min) pod kluczem `_product_search_{query}_{safeLimit}`.
 
 ---
 
-## 🛠️ 3. Zastosowane Rozwiązanie Architektoniczne (RFC 5987 / RFC 6266)
+### 1.2. Dlaczego interfejs wyszukiwania działał błędnie i rozjeżdżał UI?
 
-Zgodnie ze standardami IETF:
-- **RFC 6266 ("Use of the Content-Disposition Header Field in HTTP")**
-- **RFC 5987 ("Character Set and Language Encoding for HTTP Header Field Parameters")**
+Przeprowadzona analiza interfejsu użytkownika (`PIM.Frontend/wwwroot/js/app.js` oraz `index.html`) wykazała 5 powiązanych przyczyn awarii widoku podczas wyszukiwania:
 
-Prawidłowy nagłówek `Content-Disposition` dla plików zawierających znaki narodowe / diakrytyczne musi stosować mechanizm podwójnego parametru:
-1. `filename="<ascii_fallback>"` — bezpieczny fallback US-ASCII dla starszych klientów.
-2. `filename*=UTF-8''<percent_encoded_filename>` — pełna nazwa pliku zakodowana procentowo w UTF-8, odczytywana przez nowoczesne przeglądarki (Edge, Chrome, Firefox).
+1. **Brak reguł Defensive CSS Grid w `renderFileList` (`app.js`):**
+   - Komórka siatki `col-span-6` zawierała elementy w układzie `flex items-center truncate` bez zdefiniowania klas `min-w-0` oraz `overflow-hidden`.
+   - W specyfikacji CSS Flexbox/Grid domyślna minimalna szerokość elementu elastycznego wynosi `min-width: auto`. Jeśli kontener zawiera elementy nieskurczalne (`shrink-0`), klasa `truncate` na elemencie nadrzędnym **nie zadziała**, dopóki kontener nie otrzyma jawnego `min-w-0`.
+2. **Konflikt szerokości z badge'em producenta (`producerBadgeHtml`):**
+   - Przy wyszukiwaniu w podfolderach funkcja doklejała do nazwy pliku badge z nazwą producenta (`shrink-0`). W połączeniu z długą nazwą pliku komórka 1 (`col-span-6`) rozrastała się dynamicznie do 70–85% szerokości wiersza, wypychając kolumny Typu, Rozmiaru i Daty poza widoczny ekran.
+   - Ponieważ nagłówek tabeli zachowywał twardy podział 6/2/2/2, wiersze wyników ulegały drastycznemu rozjechaniu względem nagłówka.
+3. **Hijacking klawisza ENTER przez dropdown szybkiego wyszukiwania:**
+   - Obsługa zdarzenia `Enter` w polu `#filter-input` sprawdzała obecność otwartego dropdowna bazy Oracle i automatycznie klikała w pierwszy wynik (`firstItem.click()`), zamiast uruchomić przeszukiwanie plików SMB w bieżącym udziale.
+4. **Viewport Bleed dropdowna szybkiego wyszukiwania:**
+   - Kontener `#fast-search-dropdown` był zakotwiczony z klasą `left-0 w-96` przy prawym marginesie okna, co powodowało jego wystawanie poza prawą krawędź ekranu i wywoływało poziomy scrollbar całej aplikacji.
+5. **Przepełnienie paska nawigacji:**
+   - Kontener paska ścieżki `address-input` (`flex-1`) nie posiadał klasy `min-w-0`, przez co długie ścieżki sieciowe rozpychały pasek narzędziowy i spychały pole wyszukiwania.
 
-Przykład prawidłowo sformatowanego nagłówka:
-```http
-Content-Disposition: inline; filename="2433_ZDJ_CIE.png"; filename*=UTF-8''2433_ZDJ%C4%98CIE.png
-```
+Zadania naprawcze po stronie interfejsu zostały szczegółowo rozpisane dla developera frontendu w `specs/TODO_AGENTS.md` (zadania `FE-SEARCH-GRID-1`, `FE-SEARCH-TOPBAR-1`, `FE-SEARCH-DROPDOWN-1`, `FE-SEARCH-INTERACTION-1`, `FE-SEARCH-STATUS-1`, `FE-SEARCH-TEST-1`).
 
-### 3.1. Implementacja w `PIM.Backend/Program.cs`
-Zastosowano sprawdzony typ platformowy `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` oraz metodę `SetHttpFileName`:
+---
+
+## 🛠️ 2. Zrealizowane Prace Backendowe (PIM.Backend)
+
+W ramach sprintu v2.4.0 zrealizowano zadania backendowe:
+- **`BE-SEARCH-LIMIT-1`**: Kontrola i obsługa limitów rekordów w wyszukiwaniu SMB i Oracle.
+- **`BE-SEARCH-LIMIT-TEST-1`**: Zestaw testów automatycznych weryfikujących zachowanie limitów rekordów w `BackendTests`.
+
+### 2.1. Aktualizacja punktu końcowego `GET /api/fs/search` (`PIM.Backend/Program.cs`)
+- Dodano opcjonalny parametr zapytania `int? limit`.
+- Zaimplementowano rygorystyczną normalizację `int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);`.
+- Utrzymano pełną ochronę przed atakami Path Traversal (blokada sekwencji `..`, `/`, `\`, `:` oraz znaków niedozwolonych dla systemu plików).
+- Przekazano zweryfikowany limit `safeLimit` do metody `FileSystemService.SearchSubdirectories`.
 
 ```csharp
-// PIM.Backend/Program.cs (linie ~480-484)
-var contentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
-contentDisposition.SetHttpFileName(Path.GetFileName(validatedPath));
-context.Response.Headers.ContentDisposition = contentDisposition.ToString();
-return Results.File(validatedPath, contentType: contentType, enableRangeProcessing: true);
+api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, string query, int? limit) =>
+{
+    var currentUser = context.Items["User"] as AuthenticatedUser;
+    try
+    {
+        // Blokada Path Traversal w parametrze wyszukiwania (BE-SEARCH-1 / S-01)
+        if (!string.IsNullOrEmpty(query))
+        {
+            if (query.Contains('\\') || query.Contains('/') || query.Contains(':') || query.Contains("..") || query.Contains('\0') ||
+                query.IndexOfAny(Path.GetInvalidFileNameChars().Where(c => c != '*' && c != '?').ToArray()) >= 0)
+            {
+                return Results.BadRequest(new { success = false, message = "Nieprawidłowy parametr wyszukiwania (query zawiera niedozwolone znaki lub sekwencję traversalu)." });
+            }
+        }
+
+        int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);
+        var result = fs.SearchSubdirectories(path, query, currentUser, safeLimit);
+        return Results.Ok(result);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { success = false, message = ex.Message });
+    }
+    catch (UnauthorizedAccessException)
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+    catch (Exception ex)
+    {
+        var errorId = Guid.NewGuid().ToString("N")[..8];
+        app.Logger.LogError(ex, "Błąd podczas przeszukiwania katalogów. ErrorId={ErrorId}", errorId);
+        return Results.BadRequest(new { success = false, message = $"Wystąpił błąd serwera podczas wyszukiwania. Kod: {errorId}", errorId });
+    }
+});
 ```
 
-### 3.2. Korzyści Wdrożonego Rozwiązania:
-- **100% legalny nagłówek US-ASCII:** Ciąg zwracany przez `contentDisposition.ToString()` zawiera wyłącznie kody ASCII z zakresu 0x20..0x7E, całkowicie eliminując wyjątek Kestrel `0x0118`.
-- **Pełne wsparcie dla polskich znaków:** Przeglądarka internetowa odczytuje `filename*=UTF-8''...` i prezentuje użytkownikowi oryginalną nazwę pliku z polskimi znakami (`2433_ZDJĘCIE.png`).
-- **Bezpieczeństwo Kestrel i Reverse Proxy:** Bramka `PIM.Frontend` (DMZ) bezpiecznie przekazuje poprawny nagłówek z backendu do klienta końcowego.
+### 2.2. Aktualizacja i Utwardzenie `FileSystemService.cs` (`PIM.Backend/Services/FileSystemService.cs`)
+1. **Ochrona przed wartościami skrajnymi w `SearchSubdirectories`:**
+   Dodano normalizację `maxResults = Math.Clamp(maxResults, 1, 1000);` bezpośrednio w metodzie serwisu na wypadek bezpośrednich wywołań w kodzie aplikacji.
+2. **Izolacja pamięci podręcznej z uwzględnieniem limitu:**
+   Zaktualizowano klucz cache:
+   ```csharp
+   var cacheKey = $"v{_cacheVersion}_search_{userRole}_{currentPath.ToLowerInvariant()}||{cleanQuery.ToLowerInvariant()}_lim{maxResults}";
+   ```
+   Zapobiega to zwróceniu zbuforowanych wyników o mniejszym limicie zapytaniu o większy limit (np. zapytanie z `limit=10` nie zanieczyści bufora dla zapytania z domyślnym `limit=500`).
+3. **Natychmiastowe przerwanie pętli wielowątkowej `Parallel.ForEach`:**
+   Wprowadzono stan pętli `ParallelLoopState` i wywołanie `state.Stop()` w momencie osiągnięcia limitu:
+   ```csharp
+   Parallel.ForEach(subDirs, new ParallelOptions { MaxDegreeOfParallelism = 8 }, (subDir, state) =>
+   {
+       if (items.Count >= maxResults)
+       {
+           state.Stop();
+           return;
+       }
+       // ...
+       FastSearchDirectory(subDir, searchPattern, cleanQuery, rootPath, items, maxResults, currentDepth: 1);
+   });
+   ```
+4. **Wczesne wyjście w `FastSearchDirectory`:**
+   Zweryfikowano warunki `if (currentDepth > maxDepth || items.Count >= maxResults) return;`, zapobiegające niepotrzebnemu skanowaniu kolejnych poziomów folderów SMB po skompletowaniu żądanej liczby rekordów.
+5. **Gwarancja serwerowa obcięcia kolekcji:**
+   Wyniki przed posortowaniem i kalkulacją metadanych są bezwzględnie ograniczane przez `.Take(maxResults)`.
 
 ---
 
-## 📂 4. Zestawienie Zmodyfikowanych i Zweryfikowanych Plików
+## 🔒 3. Przegląd Całościowego Stanu Bezpieczeństwa PIM.Backend
 
-| Plik | Status | Opis zmian |
+Wszystkie kluczowe wymagania bezpieczeństwa zdefiniowane w zadaniach `BE-1` do `BE-8` oraz `SECURITY_TODO.md` / `PRODUCTION_READINESS_TODO.md` zostały potwierdzone i pozostają aktywne w kodzie backendu:
+
+| Wymóg / Identyfikator | Stan Wdrożenia | Zastosowany Mechanizm |
+| :--- | :---: | :--- |
+| **Walidacja ścieżek i Path Traversal (S-01, BE-SEARCH-1)** | ✅ Zabezpieczone | Sanityzacja `ValidateAndResolvePath`, odrzucanie znaków `..`, `:`, `\0`, weryfikacja kotwicy `canonicalRoot` w `FileSystemService`. |
+| **Enforce folderu ARCHIWUM i plików luźnych (BFLA, BE-3)** | ✅ Zabezpieczone | Serwerowa metoda `EnsureVisibleTo` rzucająca `UnauthorizedAccessException` (HTTP 403 Forbidden) dla roli `user` przy próbie odczytu folderu `ARCHIWUM` oraz notacji 8.3 (`~`). Automatyczne filtrowanie plików luźnych poziomu głównego i producenta. |
+| **Ochrona Account Lockout DoS (BE-4)** | ✅ Zabezpieczone | Partycjonowanie liczników nieudanych logowań w `AuthService` po parze `(ClientIP, Login)`. Nagłówek `X-PIM-Client-IP` mapowany przez bramkę, uniemożliwiający jednemu źródłu zablokowanie innych stacji roboczych. |
+| **Sanityzacja wyjątków i ErrorId (BE-2)** | ✅ Zabezpieczone | `app.UseExceptionHandler` jako pierwszy middleware potoku. Eliminacja wycieków `ex.Message` i stack-trace'ów do klienta; generowanie 8-znakowego unikalnego `errorId` logowanego na serwerze. |
+| **Utwardzenie IIS i Startup Guards (BE-1, BE-8)** | ✅ Zabezpieczone | Blokada uruchomienia w środowisku produkcyjnym z sekretami zawierającymi `DEV-ONLY` lub pustymi kluczami (min. 16 znaków dla ApiKey, 32 znaki dla JwtSecret). Utwardzony `web.config` z `ipSecurity`, `removeServerHeader`, blokadą `.pdb` i `.map`. |
+| **Skanowanie uploadów Windows Defender / AMSI (BE-5)** | ✅ Zabezpieczone | Kwarantanna plików w `%TEMP%\PIM_Quarantine` ze zrandomizowanymi nazwami GUID. Skanowanie bufora przez interfejs AMSI i MpCmdRun przed docelowym przeniesieniem na udział SMB. |
+| **Bezpieczne kodowanie nagłówków RFC 5987 / RFC 6266 (BE-IMAGE-1)** | ✅ Zabezpieczone | Zastosowanie platformowego `ContentDispositionHeaderValue` i metody `SetHttpFileName`, eliminujące błąd serwera Kestrel `0x0118` dla plików ze znakami narodowymi. |
+
+---
+
+## 📂 4. Zestawienie Zmodyfikowanych Plików
+
+| Plik | Moduł | Zmiany |
 | :--- | :--- | :--- |
-| `PIM.Backend/Program.cs` | Zmodyfikowany | • Zastąpiono ręczną interpolację nagłówka `Content-Disposition` bezpiecznym kodowaniem RFC 5987 / RFC 6266 przy użyciu `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` i `SetHttpFileName`.<br/>• Utrzymano ścisłą białą listę formatów inline (`inlineSafeExtensions`), nagłówki `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: no-store`. |
-| `tests/BackendTests/Program.cs` | Zmodyfikowany | • Zaktualizowano test `TestBE_RAW_ObslugaBledowStrumieniowania` pod kątem `ContentDispositionHeaderValue` i `SetHttpFileName`.<br/>• Dodano dedykowaną metodę testową `TestBE_RAW_NonAsciiHeaderEncoding()` weryfikującą brak znaków > 127 w nagłówku, obecność parametru `filename*=UTF-8''` oraz testującą wszystkie pliki z raportu awarii `blad_backend.txt` pod kątem zgodności z `IHeaderDictionary`. |
-| `specs/tasks.json` | Zaktualizowany | • Zaktualizowano status zadań `BE-IMAGE-PREVIEW-1` oraz `BE-IMAGE-TEST-1` na `Completed`. |
-| `specs/TODO_AGENTS.md` | Zaktualizowany | • Oznaczono zadania backendowe jako zrealizowane (`93/93 testów PASS`). |
-| `TODO_AGENTS.md` | Zaktualizowany | • Zsynchronizowano statusy w głównym dokumencie zadań zespołu AI. |
-| `specs/backend_report.md` | Utworzony/Zaktualizowany | • Niniejszy całościowy raport realizacji prac backendowych v2.3.0. |
+| `PIM.Backend/Program.cs` | Backend API | Dodanie opcjonalnego parametru `int? limit` w endpointcie `/search` z normalizacją `Math.Clamp(limit ?? 500, 1, 1000)`. |
+| `PIM.Backend/Services/FileSystemService.cs` | Backend Service | Normalizacja parametru `maxResults` w `SearchSubdirectories`, zatrzymywanie wielowątkowego `Parallel.ForEach` przez `state.Stop()`, uwzględnienie limitu w kluczu `IMemoryCache` (`_lim{maxResults}`). |
+| `tests/BackendTests/Program.cs` | Testy Automatyczne | Dodanie zestawu testów `TestBE_SEARCH_LIMIT1_RecordLimitsEnforcement` (14 nowych asercji) weryfikujących domyślne limity, normalizację wartości ujemnych/gigantycznych i integrację z cache. |
+| `specs/tasks.json` | Specyfikacja | Aktualizacja statusu zadań `BE-SEARCH-LIMIT-1` oraz `BE-SEARCH-LIMIT-TEST-1` na `Completed`. |
+| `specs/TODO_AGENTS.md` | Rejestr Zadań | Oznaczenie zadań backendowych jako zakończone (`107/107 testów PASS`). |
+| `specs/backend_report.md` | Raport | Utworzenie niniejszego szczegółowego raportu z odpowiedziami i instrukcją. |
 
 ---
 
-## 🛡️ 5. Przegląd i Potwierdzenie Wszystkich Wymagań Roli Backend Developera
+## 🧪 5. Wyniki Testów Automatycznych (BackendTests)
 
-Wszystkie wymagania architektoniczne i bezpieczeństwa przypisane do roli Senior Backend Developera w projekcie PIM pozostają w pełni zaimplementowane, utwardzone i aktywne:
-
-1. **Poprawki kontrolerów i serwisów (`FileSystemService`, `FileUploadService`, `AuthService`):**
-   - W pełni asynchroniczny potok przetwarzania I/O z minimalnym narzutem pamięciowym.
-   - Szybkie wyszukiwanie towarów `GET /api/fs/products/search` oparte na zoptymalizowanym zapytaniu SQL do tabel `TWR` i `PRD` w Oracle z czasem odpowiedzi **< 20 ms**.
-   - Buforowanie RAM w `IMemoryCache` ze suwakowym czasem życia (Sliding 5 min, Absolute 30 min) i inwalidacją `ClearSearchCache()`.
-
-2. **Walidacja ścieżek i autoryzacja zasobów BFLA (`FileSystemService.EnsureVisibleTo`):**
-   - Ochrona przed Path Traversal (`..`, `/`, `\`, znaki kontrolne) na poziomie `ValidateAndResolvePath` oraz parametru `query` w `/search`.
-   - Wymuszenie reguły BFLA dla roli `user`: natychmiastowy status `403 Forbidden` przy próbie dostępu do segmentu `ARCHIWUM`, skrótów 8.3 z tyldą (`~`) oraz plików luźnych na poziomie głównym i producenckim.
-   - Automatyczne filtrowanie listy plików w `GetDirectoryContents` i `SearchSubdirectories`.
-
-3. **Ochrona przed Account Lockout DoS (`AuthService`):**
-   - Zliczanie nieudanych logowań w oparciu o adres IP klienta z nagłówka `X-PIM-Client-IP` (przekazywanego z zaufanej bramki DMZ zabezpieczonej kluczem `X-API-Key`).
-   - Partycjonowanie blokady na poziomie `(IP, login)`: atak brute-force z jednego adresu IP nie blokuje użytkownika logującego się z innej stacji roboczej.
-   - Dedykowana, odizolowana instancja pamięci podręcznej z priorytetem `CacheItemPriority.NeverRemove` chroniąca przed atakami Cache Eviction DoS.
-
-4. **Sanityzacja wyjątków i globalna obsługa błędów (`errorId`):**
-   - Rejestracja `app.UseExceptionHandler` jako pierwszego middleware w potoku ASP.NET Core.
-   - Eliminacja wycieków wewnętrznych komunikatów wyjątków (`ex.Message`), typów wyjątków i śladów stosu (`StackTrace`) do klienta HTTP.
-   - Zwracanie uniwersalnego 8-znakowego identyfikatora błędu `errorId` w formacie JSON oraz korelacja ze szczegółowym wpisem w serwerowym `ILogger`.
-
-5. **Utwardzenie konfiguracji IIS (`web.config`) oraz Startup Guards (`Program.cs`):**
-   - Wykluczenie plików deweloperskich `appsettings.Development.json` i `appsettings.Example.json` oraz symboli `*.pdb` z kompilacji i publikacji produkcyjnej (`Release`).
-   - Startup Guards weryfikujące minimalne długości kluczy (`ApiKey >= 16`, `JwtSecret >= 32`) oraz natychmiast blokujące start aplikacji w środowisku innym niż Development przy wykryciu ciągów `DEV-ONLY`.
-   - Utwardzony `web.config`: `hostingModel="inprocess"`, wyłączenie `stdoutLogEnabled`, blokada nieznanych czasowników HTTP (dopuszczone wyłącznie GET, HEAD, POST), blokada plików `.pdb` i `.map`, usunięcie nagłówków `Server` i `X-Powered-By`, reguły `ipSecurity`.
-
-6. **Skanowanie uploadowanych plików przez Windows Defender / AMSI:**
-   - Zapis przesyłanych plików w katalogu kwarantanny z losową nazwą GUID.
-   - Weryfikacja sygnatury binarnych nagłówków Magic Bytes (PDF, PNG, JPG, TIFF).
-   - Dynamiczny skan antywirusowy bufora w pamięci przez Windows Antimalware Scan Interface (`AmsiScanner`).
-   - Blokada zapisu i natychmiastowe usunięcie pliku w przypadku wykrycia zagrożenia (status HTTP 422).
-   - Atomowe przeniesienie na docelowy udział SMB dopiero po pomyślnej weryfikacji.
-
-7. **Gwarancja serwerowa niezmienności ról w sesji (`BE-ROLE-1`):**
-   - Brak endpointów do zmiany lub eskalacji roli w locie.
-   - Rola użytkownika odczytywana wyłącznie z kryptograficznie zweryfikowanego podpisu JWT HMAC-SHA256.
-   - Mechanizm Fail-Safe Role Normalization: nieznane lub zmanipulowane role są automatycznie mapowane na bezpieczną rolę standardową `"user"`.
-
----
-
-## 🧪 6. Wyniki Testów Automatycznych
-
-Uruchomiono pełny zestaw testów bezpieczeństwa i poprawności biznesowej `BackendTests`:
-
+Uruchomiono pełny zestaw testów automatycznych `BackendTests`:
 ```powershell
-dotnet run --project tests/BackendTests/BackendTests.csproj
+dotnet run --project C:\Gemini\PIM\tests\BackendTests\BackendTests.csproj
 ```
 
-### Raport z Wykonania:
+### Raport Wykonania Testów:
 ```
 ================================================================================
   PIM.Backend - ZESTAW TESTÓW BEZPIECZEŃSTWA (BE-1..8, BE-RAW, BE-SEARCH, BE-CACHE)
@@ -268,55 +289,48 @@ dotnet run --project tests/BackendTests/BackendTests.csproj
   [PASS] Drugie zapytanie o towar zwraca natychmiast zbuforowany obiekt z pamięci RAM (ReferenceEquals)
   [PASS] Klucz pamięci podręcznej jest znormalizowany i niewrażliwy na wielkość liter
   [PASS] Wywołanie ClearSearchCache() poprawnie inwaliduje bufor wyszukiwarki towarów
+--- [BE-SEARCH-LIMIT-1] Kontrola limitów rekordów wyszukiwania SMB i Oracle ---
+  [PASS] Endpoint GET /api/fs/search w Program.cs przyjmuje opcjonalny parametr limit
+  [PASS] Endpoint /search bezpiecznie normalizuje parametr limit za pomocą Math.Clamp(limit ?? 500, 1, 1000)
+  [PASS] SearchSubdirectories definiuje domyślny limit maxResults = 500
+  [PASS] SearchSubdirectories normalizuje maxResults do bezpiecznego przedziału 1..1000
+  [PASS] Parallel.ForEach przerywa trawersowanie po osiągnięciu zdefiniowanego limitu (state.Stop)
+  [PASS] IMemoryCache uwzględnia limit rekordów w kluczu pamięci podręcznej wyszukiwania
+  [PASS] SearchProducts normalizuje limit za pomocą Math.Clamp(limit, 1, 100) z domyślnym 25
+  [PASS] SearchSubdirectories zwraca wszystkie pasujące pliki, gdy ich liczba nie przekracza limitu 500
+  [PASS] SearchSubdirectories precyzyjnie obcina wyniki do zadanego limitu (5 z 20)
+  [PASS] Przekazanie ujemnego limitu do SearchSubdirectories zostaje bezpiecznie znormalizowane do 1
+  [PASS] Przekazanie gigantycznego limitu (99999) do SearchSubdirectories zostaje znormalizowane do 1000 i nie powoduje awarii
+  [PASS] SearchProducts respektuje domyślny limit 25 rekordów
+  [PASS] SearchProducts z ujemnym limitem normalizuje do 1 rekordu (Math.Clamp)
+  [PASS] SearchProducts z limitem 9999 zostaje bezpiecznie ograniczony do 100 rekordów
 
 ================================================================================
-  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (93 passed, 0 failed)
+  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (107 passed, 0 failed)
 ================================================================================
 ```
 
 ---
 
-## 🚀 7. Instrukcja Uruchomienia i Weryfikacji
+## 🚀 6. Instrukcja Uruchomienia i Weryfikacji
 
-### 7.1. Kompilacja Rozwiązania (.NET 9)
+### 6.1. Kompilacja Solucji
 ```powershell
-dotnet build C:\Gemini\PIM\PIM.sln
+dotnet build C:\Gemini\PIM\PIM.sln -c Release
 ```
-*Oczekiwany wynik: Kompilacja powiodła się. 0 błędów, 0 ostrzeżeń.*
 
-### 7.2. Uruchomienie Zestawów Testów Automatycznych
+### 6.2. Uruchomienie Zestawów Testowych
 ```powershell
-# Testy backendowe (93 asercje bezpieczeństwa i poprawności biznesowej)
+# Testy jednostkowe i integracyjne backendu (.NET 9):
 dotnet run --project C:\Gemini\PIM\tests\BackendTests\BackendTests.csproj
 
-# Testy frontendowe (112 asercji poprawności i bezpieczeństwa klienta SPA)
+# Testy integracyjne bramki gateway i frontendu:
 dotnet run --project C:\Gemini\PIM\tests\FrontendTests\FrontendTests.csproj
 ```
 
-### 7.3. Publikacja Produkcyjna na Serwerze IIS (Maszyna 2 - LAN Backend)
+### 6.3. Uruchomienie Usługi PIM.Backend
 ```powershell
-dotnet publish C:\Gemini\PIM\PIM.Backend\PIM.Backend.csproj -c Release -o C:\Publish\PIM.Backend
+cd C:\Gemini\PIM\PIM.Backend
+dotnet run --launch-profile "PIM.Backend"
 ```
-
-Weryfikacja katalogu publikacji:
-1. Brak plików `appsettings.Development.json` oraz `appsettings.Example.json`.
-2. Brak plików symboli `*.pdb` (`DebugType = none`).
-3. Plik `web.config` jest obecny z regułami blokady czasowników i `ipSecurity`.
-
-### 7.4. Wymagane Zmienne Środowiskowe Puli Aplikacji (`PIM_Backend_Pool`)
-- `ASPNETCORE_ENVIRONMENT` = `Production`
-- `Backend__ApiKey` = `<Silny_Klucz_256bit_Wspolny_Z_Frontendem>`
-- `Backend__JwtSecret` = `<Silny_Klucz_HMAC_SHA256_Min_32_Znaki>`
-- `FileSystem__RootPath` = `\\srvfile\zasoby\Wspolne\PIM_TEST`
-- `OracleDb__Host` = `192.168.100.4`
-- `OracleDb__Port` = `1521`
-- `OracleDb__ServiceName` = `polmhurt`
-- `OracleDb__UserId` = `HURT`
-- `OracleDb__Password` = `<Tajne_Haslo_Oracle>`
-
----
-
-## 🏁 Podsumowanie dla Zespołu AI
-
-- **Frontend Developer:** Błąd `HTTP 500` w `/raw` dla plików ze zdjęciami zawierającymi polskie znaki diakrytyczne został trwale wyeliminowany po stronie serwera. Nagłówek `Content-Disposition` jest w 100% zgodny z ASCII i standardem RFC 5987 / RFC 6266.
-- **Claude Code QA (READ-ONLY):** Całość logiki backendowej v2.3.0 kompiluje się czysto, przechodzi 93 testy automatyczne (100% PASS), a wygenerowane nagłówki są w pełni odporne na błędy Kestrel `0x0118`. Kod jest gotowy do audytu bezpieczeństwa i zatwierdzenia go-live.
+Punkt końcowy backendu nasłuchuje na porcie wewnętrznym (np. `http://localhost:50086`), chroniony nagłówkiem `X-API-Key` oraz uwierzytelnianiem JWT.

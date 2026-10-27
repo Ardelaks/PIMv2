@@ -16,8 +16,8 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **ARCH-1..7** | 🏛️ Gemini Architect | Zadania bazowe architektury (DMZ, CSRF, HTTPS, PDF, Role, Szybkie Wyszukiwanie, RFC 5987) | 🔴 Krytyczny | `[x] Zrealizowane` |
 | **ARCH-8** | 🏛️ Gemini Architect | **Architektura Interfejsu Wyszukiwania, Stabilizacji Układu UI i Limitów Rekordów** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md §1.3, §1.4, §1.5, §4)` |
-| **BE-SEARCH-LIMIT-1** | ⚙️ Gemini Backend Dev | **Kontrola i obsługa limitów rekordów w wyszukiwaniu SMB (/search) i Oracle (/products/search)** | 🔴 Krytyczny | `[ ] Gotowe do implementacji` |
-| **BE-SEARCH-LIMIT-TEST-1** | ⚙️ Gemini Backend Dev | **Testy automatyczne limitów rekordów w BackendTests** | 🟠 Wysoki | `[ ] Gotowe do implementacji` |
+| **BE-SEARCH-LIMIT-1** | ⚙️ Gemini Backend Dev | **Kontrola i obsługa limitów rekordów w wyszukiwaniu SMB (/search) i Oracle (/products/search)** | 🔴 Krytyczny | `[x] Zrealizowane` |
+| **BE-SEARCH-LIMIT-TEST-1** | ⚙️ Gemini Backend Dev | **Testy automatyczne limitów rekordów w BackendTests** | 🟠 Wysoki | `[x] Zrealizowane (107/107 PASS)` |
 | **FE-SEARCH-GRID-1** | 🎨 Gemini Frontend Dev | **Stabilizacja siatki wierszy tabeli plików (Defensive CSS Grid & Flexbox) w renderFileList** | 🔴 Krytyczny | `[ ] Gotowe do implementacji` |
 | **FE-SEARCH-TOPBAR-1** | 🎨 Gemini Frontend Dev | **Stabilizacja i responsywność górnego paska nawigacyjnego (Top Bar min-w-0)** | 🟠 Wysoki | `[ ] Gotowe do implementacji` |
 | **FE-SEARCH-DROPDOWN-1** | 🎨 Gemini Frontend Dev | **Eliminacja Viewport Bleed i pozycjonowanie dropdowna szybkiego wyszukiwania (right-0)** | 🟠 Wysoki | `[ ] Gotowe do implementacji` |
