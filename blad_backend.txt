@@ -1,81 +1,14 @@
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png, ErrorId=a465ef7b
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ValidateHeaderValueCharacters(String headerName, StringValues headerValues, Func`2 encodingSelector)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2438_KOSZ PLECIONY 2.0KG PODŁUŻNY\2438_ZDJĘCIE.png, ErrorId=79c4d396
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\50489_KOSZ ZBIJANY 0.5KG PODŁUŻNY\50489_ZDJĘCIE.JPG, ErrorId=9d5f5a3e
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2454_KOSZ ZBIJANY 0.8KG OKRĄGŁY\2454_ZDJĘCIE.JPG, ErrorId=380b09f7
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2454_KOSZ ZBIJANY 0.8KG OKRĄGŁY\ARCHIWUM\2454_ZDJĘCIE_2023_09_12_1660.png, ErrorId=08fae5c5
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\21_A&W DZIURGOT\3634_CUKIER PUDER\3634_ZDJĘCIE.JPG, ErrorId=6e7357b8
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\21_A&W DZIURGOT\3634_CUKIER PUDER\3634_ZDJĘCIE.JPG, ErrorId=a42901de
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\21_A&W DZIURGOT\3634_CUKIER PUDER\3634_ZDJĘCIE.JPG, ErrorId=f4c7f10a
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\2312_ALFATEC PRO\33440_PAPILOTY MUFFIN TULIPAN\33440_ZDJĘCIE.JPG, ErrorId=eb6c5720
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
-fail: Program[0]
-      Błąd odczytu/strumieniowania pliku w /raw. Path=\2312_ALFATEC PRO\33440_PAPILOTY MUFFIN TULIPAN\ARCHIWUM\33440_ZDJĘCIE_2023_09_12_1660.jpg, ErrorId=0276e7fc
-      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
-         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
-         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
-         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
+fail: PIMExplorer.Services.FileSystemService[0]
+      Błąd wykonania zapytania wyszukiwania towarów w bazie Oracle. Query=392, ErrorId=cb857936
+      Oracle.ManagedDataAccess.Client.OracleException (0x80004005): ORA-01008: nie wszystkie zmienne zostały związane
+      https://docs.oracle.com/error-help/db/ora-01008/
+         at OracleInternal.ServiceObjects.OracleFailoverMgrImpl.OnError(OracleConnection connection, CallHistoryRecord chr, Object mi, Exception ex, Boolean bTopLevelCall, Boolean& bCanRecordNewCall)
+         at Oracle.ManagedDataAccess.Client.OracleCommand.ExecuteReader()
+         at PIMExplorer.Services.FileSystemService.SearchProducts(String query, Int32 limit) in C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs:line 629
+fail: PIMExplorer.Services.FileSystemService[0]
+      Błąd wykonania zapytania wyszukiwania towarów w bazie Oracle. Query=cukier, ErrorId=476abbec
+      Oracle.ManagedDataAccess.Client.OracleException (0x80004005): ORA-01008: nie wszystkie zmienne zostały związane
+      https://docs.oracle.com/error-help/db/ora-01008/
+         at OracleInternal.ServiceObjects.OracleFailoverMgrImpl.OnError(OracleConnection connection, CallHistoryRecord chr, Object mi, Exception ex, Boolean bTopLevelCall, Boolean& bCanRecordNewCall)
+         at Oracle.ManagedDataAccess.Client.OracleCommand.ExecuteReader()
+         at PIMExplorer.Services.FileSystemService.SearchProducts(String query, Int32 limit) in C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs:line 629

@@ -1,7 +1,7 @@
 # 🏛️ Architektura Techniczna Systemu PIM (System Architecture Specification)
 
 **Projekt:** PIM (Product Information Management)  
-**Wersja dokumentu:** 2.4.0 (Naprawa i Utwardzenie Interfejsu Wyszukiwania, Stabilizacja Układu UI oraz Specyfikacja Limitów Rekordów)  
+**Wersja dokumentu:** 2.5.0 (Naprawa Błędu Wiązania Zmiennych Oracle ORA-01008, Utwardzenie Fallbacku Bazy Danych oraz Żelazna Architektura Defensive CSS Popovera Wyszukiwarki)  
 **Data opracowania:** Październik 2026  
 **Status:** Zatwierdzony do implementacji przez AI Dev Team  
 **Autor:** Główny Architekt Oprogramowania & Tech Lead (Gemini Architect)  
@@ -20,230 +20,98 @@ System **PIM (Product Information Management)** to korporacyjne rozwiązanie ded
 4. **Zasada Fail-Closed:** Każdy błąd konfiguracji (brak klucza, brak zmiennej środowiskowej, wykrycie klucza `DEV-ONLY` na produkcji) skutkuje natychmiastowym przerwaniem uruchomienia procesu (Startup Guard). Wszelkie błędy sanityzacji treści HTML powodują zablokowanie wyświetlania zawartości.
 5. **Zero-Trust w Komunikacji Między-Serwerowej:** Całość ruchu wewnętrznego pomiędzy bramą a API jest szyfrowana (HTTPS), uwierzytelniana kryptograficznym kluczem `X-API-Key` w stałym czasie oraz ograniczona na poziomie reguł IIS `ipSecurity` i Windows Firewall.
 6. **Ochrona Tożsamości i Niezmienność Ról:** Klient przeglądarkowy nie ma bezpośredniego dostępu do surowego tokenu JWT (eliminacja kradzieży tożsamości przez XSS dzięki `HttpOnly` cookie). Rola użytkownika jest ściśle powiązana z kryptograficznie podpisaną tożsamością w JWT i niezmienna w ramach sesji.
-7. **Wydajność Skalowalna (High-Performance Search):** Zapytania o towary nie mogą blokować serwera plików SMB rekurencyjnymi skanami drzewa. Wyszukiwanie towarowe musi bazować na zindeksowanych strukturach relacyjnych bazy Oracle i pamięci podręcznej serwera backendu.
-8. **Ścisła Zgodność ze Standardami HTTP (RFC 7230 / RFC 6266 / RFC 5987):** Wszelkie nagłówki HTTP generowane przez serwer (w szczególności `Content-Disposition` dla plików zawierających polskie znaki diakrytyczne lub znaki międzynarodowe w nazwach) muszą ściśle przestrzegać reguł kodowania ASCII z parametrem `filename*`, zapobiegając awariom serwera Kestrel.
-9. **Odporność Interfejsu Użytkownika (Defensive UI Layout & Predictable Search UX):** Układ interfejsu użytkownika (CSS Grid, Flexbox, paski narzędziowe i dropdowny) musi być w 100% odporny na długie ciągi znaków, skrajne liczby wyników i zmienne rozdzielczości ekranu. Interfejs wyszukiwania musi precyzyjnie rozróżniać intencje wyszukiwania w strukturze dyskowej SMB od szybkiego skoku do kartoteki ERP Oracle oraz jednoznacznie informować użytkownika o nałożonych limitach rekordów.
+7. **Wydajność Skalowalna (High-Performance Search):** Zapytania o towary nie mogą blokować serwera plików SMB rekurencyjnymi skanami drzewa. Wyszukiwanie towarowe bazuje na zindeksowanych strukturach relacyjnych bazy Oracle i pamięci podręcznej serwera backendu.
+8. **Ścisła Zgodność ze Standardami HTTP (RFC 7230 / RFC 6266 / RFC 5987):** Wszelkie nagłówki HTTP generowane przez serwer (w szczególności `Content-Disposition` dla plików zawierających polskie znaki diakrytyczne) muszą ściśle przestrzegać reguł kodowania ASCII z parametrem `filename*`.
+9. **Żelazna Odporność Interfejsu Użytkownika (Defensive CSS & Popover Isolation):** Układ interfejsu użytkownika (CSS Grid, Flexbox, paski narzędziowe i dropdowny) nie może polegać wyłącznie na dynamicznie kompilowanych utility classes. Elementy warstwy popover/dropdown muszą posiadać bezwzględne reguły CSS (`position: absolute !important`, `max-height !important`), uniemożliwiające rozpychanie kontenerów flexbox i zepchnięcie widoku głównego poza ekran.
+10. **Precyzja Wiązania Parametrów w Sterowniku Bazy Danych (ODP.NET BindByName):** Wszelkie sparametryzowane komendy SQL wysyłane do bazy Oracle za pośrednictwem `OracleCommand` muszą bezwzględnie posiadać ustawioną właściwość `BindByName = true`, gwarantując poprawne wiązanie powtarzających się parametrów nazwanych w klauzulach `WHERE` oraz `ORDER BY`.
 
 ---
 
-### 1.3. Specyfikacja Limitów Zwracanych Rekordów (Record Limits Specification)
+### 1.3. Analiza Przyczyn Źródłowych Zgłoszonych Błędów
 
-W systemie PIM funkcjonują **dwa niezależne silniki wyszukiwania**, zoptymalizowane pod kątem odmiennych źródeł danych i przypadków użycia. Każdy z silników posiada precyzyjnie zdefiniowane limity chroniące stabilność serwerów i przeglądarki klienta:
+Użytkownik zgłosił błąd:
+> *"błąd ui przedstawiony na zrzucie ekranu blad_ui_wyszukiwanie.png bład z backend w blad_backend.txt"*
 
-```mermaid
-flowchart TD
-    subgraph ClientUI["Interfejs Użytkownika (PIM.Frontend)"]
-        Input["Pole wyszukiwania (#filter-input)"]
-        Input -->|Wpisanie frazy >= 2 znaki (debounce 300ms)| Dropdown["Szybki Dropdown Oracle (#fast-search-dropdown)"]
-        Input -->|Klawisz Enter lub kliknięcie Lupy| SubfolderSearch["Tabela Plików SMB (#file-list-body)"]
-    end
+Szczegółowy audyt techniczny kodu, logów oraz zrzutu ekranu ujawnił powiązany łańcuch przyczynowo-skutkowy obejmujący zarówno backend ODP.NET, jak i warstwę arkuszy stylów CSS.
 
-    subgraph SearchEngineOracle["1. Silnik Wyszukiwania ERP (Oracle SQL)"]
-        Dropdown -->|GET /api/fs/products/search?q=...&limit=25| EndpointOracle["PIM.Backend: /products/search"]
-        EndpointOracle -->|FETCH FIRST 25 ROWS ONLY (max safeLimit: 100)| DBOracle[(Baza Oracle SQL: TWR + PRD)]
-        EndpointOracle -.->|Wynik: Domyślnie max 25 rekordów| Dropdown
-    end
-
-    subgraph SearchEngineSMB["2. Silnik Przeszukiwania Zasobów Plikowych (SMB Tree)"]
-        SubfolderSearch -->|GET /api/fs/search?path=...&query=...| EndpointSMB["PIM.Backend: /search"]
-        EndpointSMB -->|Parallel.ForEach EnumerateFileSystemInfos| SMBShare["Udział sieciowy SMB (\\srvfile)"]
-        EndpointSMB -->|filteredItems.Take(500)| LimitSMB["Obcięcie do max 500 wyników"]
-        LimitSMB -.->|Wynik: Dokładnie max 500 rekordów (pliki + katalogi)| SubfolderSearch
-    end
-```
-
-#### 1.3.1. Silnik Wyszukiwania Plików i Podfolderów SMB (`GET /api/fs/search`)
-- **Ustawiony limit:** **500 rekordów** (plików i folderów łącznie).
-- **Lokalizacja w kodzie backendu:**
-  - `PIM.Backend/Services/FileSystemService.cs:430`:
-    ```csharp
-    public DirectoryListResult SearchSubdirectories(string? startPath, string query, AuthenticatedUser? user = null, int maxResults = 500)
-    ```
-  - `PIM.Backend/Services/FileSystemService.cs:534`:
-    ```csharp
-    var sortedItems = filteredItems.Take(maxResults)...
-    ```
-- **Uzasadnienie architektoniczne:**
-  1. **Ochrona pamięci operacyjnej serwera Kestrel:** Udział SMB zawiera setki tysięcy plików. Przeszukiwanie bez limitu przy ogólnej frazie (np. `a`, `kat`, `pdf`) alokowałoby gigabajty pamięci w obiekcie `ConcurrentBag<FileItemDto>`.
-  2. **Wydajność sieci i protokołu SMB:** Wielowątkowy skan (`Parallel.ForEach` z `MaxDegreeOfParallelism = 8`) zostaje przerwany natychmiast po zgromadzeniu limitu rekordów (`if (items.Count >= maxResults) return;`), co zapobiega wysyceniu łącza do serwera plików `\\srvfile`.
-  3. **Wydajność przeglądarki (DOM Tree Stability):** Renderowanie powyżej 500 węzłów wirtualnego drzewa HTML w jednym kontenerze bez wirtualizacji powoduje zauważalne zacięcia (UI lag) w silnikach Blink i Gecko.
-- **Wymóg UX i sygnalizacja limitu:**
-  Jeśli liczba znalezionych elementów w wyniku wynosi dokładnie 500, interfejs użytkownika w pasku statusu **bezwzględnie musi poinformować użytkownika**, że osiągnięto maksymalny limit serwera (np. `Znaleziono 500 wyników (osiągnięto limit 500 rekordów — zawęź frazę)`).
-
-#### 1.3.2. Silnik Szybkiego Wyszukiwania Towarów ERP Oracle (`GET /api/fs/products/search`)
-- **Ustawiony limit domyślny:** **25 rekordów**.
-- **Twardy limit serwerowy:** **100 rekordów** (`Math.Clamp(limit ?? 25, 1, 100)`).
-- **Lokalizacja w kodzie backendu:**
-  - `PIM.Backend/Program.cs:358`:
-    ```csharp
-    int safeLimit = Math.Clamp(limit ?? 25, 1, 100);
-    var results = fs.SearchProducts(q.Trim(), safeLimit);
-    ```
-  - `PIM.Backend/Services/FileSystemService.cs:580, 611`:
-    ```csharp
-    int safeLimit = Math.Clamp(limit, 1, 100);
-    // ...
-    cmd.CommandText = @"... FETCH FIRST :limit ROWS ONLY";
-    ```
-  - Wywołanie w frontendzie (`PIM.Frontend/wwwroot/js/app.js:194`):
-    ```javascript
-    const res = await authenticatedFetch(`/api/fs/products/search?q=${encodeURIComponent(trimmed)}&limit=25`);
-    ```
-- **Uzasadnienie architektoniczne:**
-  1. Zapytanie bazodanowe realizowane jest w czasie rzeczywistym (< 15 ms).
-  2. Celem szybkiego dropdowna jest natychmiastowe podpowiedzenie konkretnego towaru (identyfikacja po NTWR, indeksie lub nazwie) i bezpośredni skok do jego folderu.
-  3. Wyświetlanie więcej niż 25 rekordów w rozwijanym dropdownie utrudnia nawigację klawiaturą i powoduje nadmierne przewijanie elementu popover.
-- **Wymóg UX i sygnalizacja limitu:**
-  W nagłówku dropdowna `#fast-search-dropdown` wyświetlana jest informacja: np. `25 znalezionych (pokazano pierwsze 25)` lub `Brak pasujących towarów w bazie Oracle dla "..."`.
+#### 1.3.1. Błąd Backendowy: ORA-01008 w `PIMExplorer.Services.FileSystemService.SearchProducts`
+* **Zarejestrowany log błędu (`blad_backend.txt`):**
+  ```
+  fail: PIMExplorer.Services.FileSystemService[0]
+        Błąd wykonania zapytania wyszukiwania towarów w bazie Oracle. Query=392, ErrorId=cb857936
+        Oracle.ManagedDataAccess.Client.OracleException (0x80004005): ORA-01008: nie wszystkie zmienne zostały związane
+           at Oracle.ManagedDataAccess.Client.OracleCommand.ExecuteReader()
+           at PIMExplorer.Services.FileSystemService.SearchProducts(String query, Int32 limit) in C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs:line 629
+  ```
+* **Mechanizm błędu w kodzie:**
+  W pliku `PIM.Backend/Services/FileSystemService.cs` (linie 606-628) zdefiniowano zapytanie SQL:
+  ```sql
+  SELECT twr.ntwr, twr.nazw towar, prd.nazw producent
+  FROM twr
+  LEFT JOIN prd ON prd.nprd = twr.nprd
+  WHERE (UPPER(twr.ntwr) LIKE '%' || UPPER(:q) || '%'
+     OR UPPER(twr.nazw) LIKE '%' || UPPER(:q) || '%'
+     OR UPPER(prd.nazw) LIKE '%' || UPPER(:q) || '%')
+  ORDER BY 
+    CASE 
+      WHEN UPPER(twr.ntwr) = UPPER(:q) THEN 1
+      WHEN UPPER(twr.nazw) LIKE UPPER(:q) || '%' THEN 2
+      ELSE 3 
+    END
+  FETCH FIRST :limit ROWS ONLY
+  ```
+  W kodzie C# wykonano:
+  ```csharp
+  using var cmd = new OracleCommand(sql, conn);
+  cmd.Parameters.Add(new OracleParameter("q", cleanQuery));
+  cmd.Parameters.Add(new OracleParameter("limit", safeLimit));
+  using var reader = cmd.ExecuteReader();
+  ```
+* **Dlaczego dochodzi do awarii ORA-01008:**
+  1. W sterowniku Oracle Data Provider for .NET (`Oracle.ManagedDataAccess.Client`), właściwość `OracleCommand.BindByName` ma domyślną wartość **`false`**!
+  2. Gdy `BindByName = false`, sterownik ODP.NET wiąże parametry **wyłącznie na podstawie kolejności pozycyjnej** w tekście SQL, całkowicie ignorując nazwy przekazane w parametrach (`"q"`, `"limit"`).
+  3. W powyższym zapytaniu SQL parametr `:q` występuje **5 razy** (3 razy w sekcji `WHERE` oraz 2 razy w sekcji `ORDER BY CASE`), a parametr `:limit` występuje **1 raz**. W tekście SQL występuje łącznie **6 pozycji zmiennych powiązanych**.
+  4. Do kolekcji `cmd.Parameters` dodano jedynie **2 obiekty**.
+  5. Sterownik powiązał 1. pozycję `:q` z parametrem "q", a 2. pozycję `:q` z parametrem "limit"! Dla pozycji 3, 4, 5 oraz 6 zabrakło parametrów powiązania.
+  6. Silnik bazy danych Oracle rzucił natychmiast błąd: `ORA-01008: nie wszystkie zmienne zostały związane` (`not all variables bound`).
+* **Skutek uboczny (Silent Masking Fallback):**
+  Wyjątek wpadł w blok `catch (Exception ex)`, który zapisał błąd w logu serwera, a następnie wywołał metodę rezerwową:
+  `results = SearchProductsMock(cleanQuery, safeLimit);`.
+  Metoda `SearchProductsMock` przeszukała katalogi na dysku lokalnym/SMB i zwróciła do interfejsu listę 25 elementów z dysku, maskując przed użytkownikiem awarię bazy danych Oracle.
 
 ---
 
-### 1.4. Analiza Przyczyn Źródłowych Błędów Interfejsu i Rozjeżdżania się UI
-
-Użytkownik zgłosił:
-> *"interface wyszukiwania działa błędnie UI mocno się rozjerza przy bróbie wyszukiwania oraz jaki jest ustawiony limit zwracanych rekordów?"*
-
-Przeprowadzony audyt kodu frontendowego i stylów CSS ujawnił **5 powiązanych ze sobą wad konstrukcyjnych**:
-
-#### Błąd 1: Rozjeżdżanie się siatki tabeli plików (CSS Grid Column Distortion)
-* **Mechanizm błędu:**
-  Wiersze tabeli plików generowane w `renderFileList()` w pliku `app.js` używają siatki Tailwind `grid grid-cols-12 gap-1`.
-  - Kolumna 1 (Nazwa + Kody): `<div class="col-span-6 flex items-center truncate pr-2">`
-  - Kolumny 2, 3, 4: `<div class="col-span-2 text-right ...">`
-* **Dlaczego dochodzi do rozjechania:**
-  1. Zgodnie ze specyfikacją W3C CSS Grid oraz Flexbox, komórka siatki domyślnie posiada właściwość `min-width: auto`.
-  2. Klasa `truncate` zaaplikowana na elemencie o `display: flex` **nie działa poprawnie** na jego elementach potomnych, jeśli żaden z nich nie ma nadanej właściwości `min-width: 0` (`min-w-0`).
-  3. Podczas wyszukiwania w podfolderach (`chkSubfolders = true`), każdy zwrócony plik pochodzi z głębszej ścieżki (np. `\271_ADIS WARCHOŁ\2433_KOSZ...\plik.pdf`).
-  4. Wówczas w wierszu generowany jest badge producenta:
-     ```javascript
-     producerBadgeHtml = `<span class="ml-auto text-[10px] bg-blue-950/80 ... shrink-0 flex items-center gap-1 shadow-sm">...</span>`;
+#### 1.3.2. Błąd Interfejsu UI (`blad_ui_wyszukiwanie.png`)
+* **Objawy widoczne na zrzucie ekranu:**
+  1. Pasek narzędziowy (`<- W górę`, `SMILEWICZ NOPR: 1660`, `Rola: Administrator`, `Wgraj plik`, `\1033_THERMOHAUSER`, input `cukier`) znajduje się dokładnie w połowie wysokości okna przeglądarki (Y ≈ 500px na 1032px wysokości).
+  2. Nad paskiem narzędziowym oraz pod nim znajduje się całkowita ciemna pustka (brak tabeli z plikami, brak okna podglądu, brak dolnej stopki ze skrótami).
+  3. Po prawej stronie okna (od samej góry Y ≈ 20px aż do dołu Y ≈ 1020px) rozciąga się olbrzymia kolumna wyników: `⚡ Szybkie wyszukiwanie towarów (Oracle ERP) 25 znalezionych (max 25 z ERP)`.
+* **Mechanizm błędu w kodzie i arkuszu stylów CSS:**
+  1. **Brak kluczowych klas pozycjonujących w `tailwind.min.css`:**
+     Plik `tailwind.min.css` w projekcie jest statycznym zminifikowanym plikiem wygenerowanym wcześniej, w którym **nie wygenerowano** klas dodanych podczas rozbudowy dropdowna:
+     - `.absolute` (`position: absolute;`) — **BRAK w CSS**
+     - `.top-full` (`top: 100%;`) — **BRAK w CSS**
+     - `.right-0` (`right: 0px;`) — **BRAK w CSS**
+     - `.max-h-80` (`max-height: 20rem;`) — **BRAK w CSS**
+     - `.h-[72%]` / `.h-[28%]` — **BRAK w CSS**
+  2. **Zachowanie przeglądarki przy braku klasy `.absolute`:**
+     W pliku `index.html` zdefiniowano:
+     ```html
+     <div id="fast-search-dropdown" class="hidden absolute top-full mt-1 right-0 w-80 sm:w-96 ...">
      ```
-  5. Dodatkowo dla administratora generowany jest badge `badgeHtml` ("Plik producenta" / "Archiwum").
-  6. W rezultacie suma szerokości: Ikona + Kod ID (`shrink-0`) + Pełna nazwa pliku + Badge Producenta (`shrink-0`) + Badge Stanu przekracza 50% szerokości tabeli. Komórka `col-span-6` rozpycha siatkę CSS do 70-85% szerokości wiersza!
-  7. Kolumny Typu (`col-span-2`), Rozmiaru (`col-span-2`) i Daty modyfikacji (`col-span-2`) zostają zepchnięte w prawo, wychodzą poza prawy margines panelu lub zawijają się pod spód.
-  8. Jednocześnie nagłówek tabeli (`col-sort-name`, `col-sort-code`, `col-sort-size`, `col-sort-date`) pozostaje w sztywnych proporcjach 6 / 2 / 2 / 2. **Dane wierszy przestają pokrywać się z nagłówkiem tabeli, sprawiając wrażenie całkowicie zniszczonego interfejsu**.
-
-#### Błąd 2: Przepełnienie górnego paska narzędziowego (Top Navigation Bar Overflow)
-* **Mechanizm błędu:**
-  Pasek nawigacyjny (`index.html:192`) zdefiniowano jako:
-  `<div class="bg-slate-900/90 border-b border-slate-800 p-2 flex items-center gap-2 shrink-0">`
-  W jednym poziomym wierszu flexbox bez zawijania (`flex-nowrap`) umieszczono:
-  - Przycisk nawigacji w górę `btn-up` (~95px)
-  - Badge użytkownika `user-info-badge` (~180px, `shrink-0`)
-  - Badge roli `user-role-badge` (~140px, `whitespace-nowrap`)
-  - Przycisk uploadu `btn-upload` (~110px, `whitespace-nowrap`)
-  - Pasek ścieżki bieżącej `div.flex-1` z `address-input`
-  - Kontener wyszukiwania z polem `w-72` (288px) oraz checkboxem "W podfolderach" (~135px)
-* **Dlaczego dochodzi do rozjechania:**
-  Kontener paska adresu ma klasę `flex-1`, ale **nie posiada `min-w-0`**. Przy długiej ścieżce relatywnej w polu adresu, element `flex-1` nie może skurczyć się poniżej minimalnego rozmiaru tekstu.
-  Na monitorach o standardowej szerokości biurowej (1280px, 1366px, 1440px) suma elementów przekracza szerokość okna. Blok wyszukiwania i checkbox zostają wypchnięte poza prawy brzeg ekranu lub wymuszają poziomy pasek przewijania okna.
-
-#### Błąd 3: Wypadanie dropdowna szybkiego wyszukiwania poza krawędź ekranu (Dropdown Viewport Bleed)
-* **Mechanizm błędu:**
-  Kontener `#fast-search-dropdown` posiadał klasy:
-  `class="hidden absolute top-full mt-1 left-0 w-96 ... z-50"`
-* **Dlaczego dochodzi do rozjechania:**
-  Blok wyszukiwania znajduje się przy samej prawej krawędzi paska nawigacji. Pozycjonowanie `left-0` o stałej szerokości `w-96` (384px) sprawia, że prawa połowa dropdowna wychodzi poza prawy krawędź okna przeglądarki (`viewport right margin`), wywołując poziomy scrollbar na całej stronie i ucinając przyciski wyboru towarów.
-
-#### Błąd 4: Przejęcie klawisza ENTER przez Dropdown Oracle (Enter Hijacking Bug)
-* **Mechanizm błędu:**
-  W pliku `app.js` (linie 1474-1487):
-  ```javascript
-  if (e.key === 'Enter') {
-      e.preventDefault();
-      const dropdown = document.getElementById('fast-search-dropdown');
-      if (dropdown && !dropdown.classList.contains('hidden')) {
-          const firstItem = dropdown.querySelector('[role="button"]');
-          if (firstItem) {
-              firstItem.click(); // Przejście do pierwszego towaru z bazy Oracle!
-              return;
-          }
-      }
-      loadDirectory(...);
-  }
-  ```
-* **Dlaczego interfejs działa błędnie z punktu widzenia użytkownika:**
-  1. Użytkownik wpisuje w pole wyszukiwania nazwę szukanego pliku lub dokumentu (np. `deklaracja`).
-  2. Po 300 ms automatycznie otwiera się dropdown z bazy Oracle z propozycjami towarów.
-  3. Użytkownik widzi zaznaczony checkbox "W podfolderach" i naciska klawisz ENTER, oczekując przeszukania dysku SMB pod kątem plików o nazwie "deklaracja".
-  4. Skrypt natychmiast przechwytuje Enter i **klika w pierwszy z brzegu rekord z bazy Oracle**, przenosząc użytkownika do niespodziewanego folderu towaru! Wyszukiwanie plików w podfolderach w ogóle się nie wykonuje!
-
-#### Błąd 5: Niespójność lokalnego filtrowania vs wyszukiwania serwerowego
-* **Mechanizm błędu:**
-  W `app.js` w funkcji `applyFilter()`:
-  ```javascript
-  const isSearchingSubfolders = chkSubfolders && chkSubfolders.checked && queryText.length > 0;
-  if (isSearchingSubfolders) {
-      baseList = currentDirectoryData.items; // BRAK FILTROWANIA!
-  }
-  ```
-* **Dlaczego interfejs działa błędnie:**
-  Checkbox `chkSubfolders` jest domyślnie zaznaczony (`checked`). Wpisywanie znaków w polu wyszukiwania uruchamiało `debouncedSearch -> applyFilter()`, ale `applyFilter()` nie robiło nic z listą plików, ponieważ oczekiwało zapytania sieciowego do `/api/fs/search`. Użytkownik pisał frazę i widział brak jakiejkolwiek reakcji tabeli, co sprawiało wrażenie zawieszonego interfejsu.
-
----
-
-### 1.5. Architektura Naprawy Układu i Obsługi Wyszukiwania (Search UX & Layout Architecture)
-
-W celu wyeliminowania rozjeżdżania się interfejsu i zapewnienia płynnego, przewidywalnego działania wyszukiwarki zatwierdzono następujące zasady konstrukcyjne:
-
-#### 1.5.1. Reguły "Defensive CSS Grid & Flexbox" w Tabeli Plików
-1. **Wymuszenie zerowego minimalnego wymiaru siatki:**
-   Każda komórka siatki w wierszu tabeli otrzymuje klasę `min-w-0` oraz właściwość zapobiegającą rozpychaniu:
-   - Kolumna 1: `<div class="col-span-6 min-w-0 flex items-center pr-2 overflow-hidden" ...>`
-   - Kolumny 2, 3, 4: `<div class="col-span-2 min-w-0 text-right ... truncate">`
-2. **Izolacja kontenera nazwy i tekstu w kolumnie 1:**
-   Wewnątrz kolumny 1 tworzona jest ścisła hierarchia flexbox:
-   ```html
-   <div class="col-span-6 min-w-0 flex items-center gap-1.5 pr-2 overflow-hidden">
-       <!-- Ikona (stała) -->
-       <span class="shrink-0">${icon}</span>
-       
-       <!-- Blok nazwy i kodu z obcinaniem ellipsis -->
-       <div class="min-w-0 flex-1 flex items-center gap-1 overflow-hidden">
-           ${parsed.codeStr ? `<span class="shrink-0 bg-slate-800 ...">${code}</span>` : ''}
-           <span class="truncate font-semibold text-slate-100">${cleanName}</span>
-       </div>
-       
-       <!-- Badge Producenta ze sztywnym limitem szerokości -->
-       ${producerName ? `<span class="shrink-0 max-w-[130px] truncate text-[10px] bg-blue-950/80 text-blue-300 border border-blue-700/60 px-1.5 py-0.5 rounded font-mono" title="Producent: ${producerName}"><i class="fa-solid fa-industry text-[9px]"></i> ${producerName}</span>` : ''}
-       
-       <!-- Ewentualny badge statusu roli -->
-       ${badgeHtml}
-   </div>
-   ```
-3. **Gwarancja spójności z nagłówkiem tabeli:**
-   Dzięki zastosowaniu `min-w-0 flex-1` na elemencie nazwy i `max-w-[130px] truncate` na badge producenta, komórka `col-span-6` **nigdy nie przekroczy 50% szerokości wiersza**. Kolumny Typu, Rozmiaru i Daty pozostają perfekcyjnie wyrównane w pionie z nagłówkami `col-sort-name`, `col-sort-code`, `col-sort-size`, `col-sort-date`.
-
-#### 1.5.2. Responsywna Architektura Górnego Paska Narzędziowego
-1. **Zabezpieczenie paska adresu:** Kontener `address-input` otrzymuje klasę `min-w-0 flex-1`, co pozwala na płynne zmniejszanie pola ścieżki w przypadku braku miejsca.
-2. **Responsywna szerokość pola wyszukiwania:** Kontener pola wyszukiwania otrzymuje klasy szerokości zależne od breakpointów ekranu: `w-52 sm:w-64 lg:w-72 shrink-0`, zapobiegając rozpychaniu sąsiednich kontrolek.
-3. **Elastyczność odznak tożsamości:** Etykiety roli i tożsamości otrzymują `shrink-0` oraz precyzyjne limity maksymalnej szerokości tekstu (`max-w-[120px] truncate`).
-
-#### 1.5.3. Pozycjonowanie i Ograniczenia Dropdowna Szybkiego Wyszukiwania
-1. **Kotwiczenie do prawej krawędzi (`right-0`):** Kontener `#fast-search-dropdown` zostaje zakotwiczony z prawej strony kontrolki wyszukiwania:
-   `class="hidden absolute top-full mt-1 right-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-slate-900/98 backdrop-blur-md border border-slate-700 rounded-lg shadow-2xl z-50 overflow-hidden font-sans"`
-2. **Eliminacja Viewport Bleed:** Dzięki `right-0` oraz `max-w-[calc(100vw-2rem)]` dropdown nigdy nie wystaje poza prawą krawędź ekranu, eliminując niepożądany poziomy scrollbar.
-
-#### 1.5.4. Rozdzielenie Intencji Klawiatury (Enter vs ArrowDown)
-1. **Naciśnięcie ENTER w polu wyszukiwania:**
-   - Wyraża jednoznaczną intencję: **"Przeszukaj zasoby dyskowe / bieżący katalog i podfoldery"**.
-   - Natychmiast ukrywa `#fast-search-dropdown`.
-   - Wywołuje `loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value)`.
-   - Przenosi fokus klawiatury na listę plików (`fileListContainer.focus()`).
-2. **Klawisze Strzałek (`ArrowDown` / `ArrowUp`):**
-   - Jeśli `#fast-search-dropdown` jest otwarty, naciśnięcie `ArrowDown` z pola tekstowego przenosi fokus do listy podpowiedzi Oracle.
-   - Dopiero gdy użytkownik podświetli element z dropdowna i wciśnie Enter, następuje wybór towaru z bazy Oracle.
-3. **Klawisz ESC:**
-   - Natychmiast zamyka `#fast-search-dropdown`, czyści pole wyszukiwania i przywraca pełną listę plików bieżącego katalogu.
-
-#### 1.5.5. Sygnalizacja Limitów i Stanu Wyszukiwania w UI
-1. **Pasek stanu tabeli (`#list-status`):**
-   - Wyszukiwanie zakończone normalnie (< 500 wyników):
-     `Wyszukiwanie w podfolderach: znaleziono 42 wyniki dla "kabel"`
-   - Wyszukiwanie osiągnęło limit serwera (== 500 wyników):
-     `Znaleziono 500 wyników (osiągnięto maksymalny limit 500 rekordów — zawęź zapytanie)`
-2. **Nagłówek Dropdowna Oracle (`#fast-search-count`):**
-   - Wyświetla: np. `25 znalezionych (max 25 z Oracle ERP)`.
+     Gdy skrypt usunął klasę `hidden`, brak klasy `.absolute` w CSS spowodował, że przeglądarka zinterpretowała element zgodnie z domyślną wartością CSS: **`position: static;`**!
+     Element `#fast-search-dropdown` **nie został wyjęty z normalnego strumienia dokumentu (normal flow)**.
+  3. **Katastrofa układu Flexbox w pasku narzędzi:**
+     Kontener dropdowna znajduje się wewnątrz elementu:
+     `<div class="flex items-center gap-2 relative">`, który sam jest elementem elastycznym paska nawigacyjnego:
+     `<div class="bg-slate-900/90 border-b border-slate-800 p-2 flex items-center gap-2 shrink-0">`.
+     - Ponieważ klasa `max-h-80` również nie istniała w CSS, kontener `#fast-search-results` rozrósł się do pełnej wysokości wszystkich 25 wyrenderowanych elementów (~1000px).
+     - Cały pasek nawigacyjny powiększył swoją fizyczną wysokość z 40px do 1000px!
+     - Właściwość flexboxa `items-center` na pasku nawigacyjnym automatycznie **wycentrowała w pionie** wszystkie sąsiednie kontrolki (przyciski nawigacji, badge użytkownika, pole adresu, input wyszukiwania) dokładnie w połowie 1000px — czyli na współrzędnej **Y ≈ 500px**!
+  4. **Zepchnięcie i obcięcie widoku głównego (`<main>` i `<footer>`):**
+     Główny element `<body>` posiada style:
+     `<body class="h-full flex flex-col font-sans overflow-hidden select-none bg-slate-950">`.
+     Gdy pasek nawigacyjny zajął 100% wysokości okna (1000px), kontener `<main class="flex-1 flex overflow-hidden">` (tabela plików, podgląd) oraz `<footer>` zostały zepchnięte poniżej dolnej krawędzi ekranu i obcięte przez właściwość `overflow: hidden;` na elemencie `body`.
 
 ---
 
@@ -254,33 +122,34 @@ W celu wyeliminowania rozjeżdżania się interfejsu i zapewnienia płynnego, pr
 ```mermaid
 flowchart LR
     subgraph Strefa Klienta / DMZ (Maszyna 1 - IIS DMZ Gateway)
-        Browser["Przeglądarka Klienta (SPA)"] -->|HTTPS :443\nCiasteczko __Host-pim\nNagłówek CSRF X-Requested-With| IISDMZ["IIS 10.0 / ASP.NET Core 9 Module\nSite: PIM_Frontend\nPool: PIM_Frontend_Pool (AppPoolIdentity)"]
-        IISDMZ --> Gateway["PIM.Frontend.dll (Kestrel Port 50085)\n- Static Files (wwwroot: HTML, Tailwind, JS)\n- Multi-Tier Rate Limiting\n- Cookie to Bearer JWT Translation\n- CSRF Guard Validation\n- HTTP Reverse Proxy Client"]
+        Browser["Przeglądarka Klienta (SPA HTML/JS)"] -->|HTTPS :443\nCiasteczko __Host-pim\nNagłówek CSRF X-Requested-With| IISDMZ["IIS 10.0 / ASP.NET Core 9 Module\nSite: PIM_Frontend\nPool: PIM_Frontend_Pool (AppPoolIdentity)"]
+        IISDMZ --> Gateway["PIM.Frontend.dll (Kestrel Port 50085)\n- Static Files (wwwroot: HTML, CSS, JS)\n- Multi-Tier Rate Limiting\n- Cookie to Bearer JWT Translation\n- CSRF Guard Validation\n- HTTP Reverse Proxy Client"]
     end
 
     subgraph Wewnętrzna Sieć LAN (Maszyna 2 - IIS Core API)
-        Gateway -->|HTTPS :50086 (mTLS / Internal TLS)\nNagłówek X-API-Key\nNagłówek Authorization: Bearer JWT\nNagłówek X-PIM-Client-IP| IISLAN["IIS 10.0 / ASP.NET Core 9 Module\nSite: PIM_Backend\nPool: PIM_Backend_Pool (gMSA / Domain Account)"]
-        IISLAN --> Backend["PIM.Backend.dll (Kestrel Port 50086)\n- ApiKey Constant-Time Validation\n- JWT Claims & Expiry Verification\n- Path Traversal & Canonical Boundary Guard\n- In-Memory RAM Cache (Sliding & Eviction Protected)\n- Windows Defender / AMSI Quarantine"]
+        Gateway -->|HTTPS :50086 (Internal TLS / mTLS)\nNagłówek X-API-Key\nNagłówek Authorization: Bearer JWT\nNagłówek X-PIM-Client-IP| IISLAN["IIS 10.0 / ASP.NET Core 9 Module\nSite: PIM_Backend\nPool: PIM_Backend_Pool (gMSA / Domain Account)"]
+        IISLAN --> Backend["PIM.Backend.dll (Kestrel Port 50086)\n- ApiKey Constant-Time Validation\n- JWT Claims & Expiry Verification\n- Path Traversal & Canonical Boundary Guard\n- In-Memory RAM Cache\n- Oracle ODP.NET (BindByName = true)\n- Windows Defender / AMSI Quarantine"]
         Backend -->|SMB 2.x / 3.x (Port 445)| SMBShare["\\srvfile\zasoby\Wspolne\PIM_TEST"]
         Backend -->|Oracle SQL (Port 1521)| OracleDB["Oracle DB 19c (SOPR, RLP, SLZ, TWR, PRD)"]
     end
 ```
 
-### 2.2. Izolacja Sekretów i Przypisanie do Pul IIS (H-1)
+### 2.2. Izolacja Sekretów i Przypisanie do Pul IIS
 
-| Sekret / Zmienna | Pula Aplikacji Frontend (`PIM_Frontend_Pool`) | Pula Aplikacji Backend (`PIM_Backend_Pool`) | Uzasadnienie Bezpieczeństwa |
+| Sekret / Parametr Konfiguracyjny | Pula Frontend (`PIM_Frontend_Pool`) | Pula Backend (`PIM_Backend_Pool`) | Mechanizm Izolacji i Zasady Bezpieczeństwa |
 | :--- | :---: | :---: | :--- |
-| `BackendApi__ApiKey` | **TAK** | NIE | Klucz bramki do autoryzacji zapytań w warstwie LAN |
-| `Backend__ApiKey` | NIE | **TAK** | Wzorzec klucza do weryfikacji w Backendzie |
-| `Backend__JwtSecret` | **BRAK DOSTĘPU** | **TAK** | Klucz podpisu sesji HMAC-SHA256 (DMZ nie może fałszować tokenów) |
-| `OracleDb__Password` | **BRAK DOSTĘPU** | **TAK** | Hasło bazy Oracle (brama DMZ nie ma dostępu do bazy ERP) |
-| Uprawnienia NTFS/SMB do udziału | **BRAK UPRAWNIEŃ** | **TAK (gMSA)** | Brama DMZ nie posiada uprawnień sieciowych do dysku `\\srvfile` |
+| `BackendApi__ApiKey` | **TAK** | NIE | Klucz bramki do uwierzytelniania wzajemnego z Maszyną 2 |
+| `Backend__ApiKey` | NIE | **TAK** | Wzorzec klucza do weryfikacji nagłówka `X-API-Key` w stałym czasie |
+| `Backend__JwtSecret` | **BRAK DOSTĘPU** | **TAK** | Klucz kryptograficzny HMAC-SHA256 (min. 32 znaki). DMZ nie ma możliwości generowania tokenów. |
+| `OracleDb__Password` | **BRAK DOSTĘPU** | **TAK** | Hasło techniczne do bazy Oracle. Pula DMZ nie posiada dostępu do bazy ERP. |
+| Dostęp sieciowy do udziału SMB | **BRAK DOSTĘPU** | **TAK (gMSA)** | Pula DMZ nie ma praw NTFS ani sieciowych (port 445 zablokowany). |
+| Czas życia ciasteczka sesyjnego | **1 godzina** | — | Ciasteczko `__Host-pim` z flagami `HttpOnly`, `Secure`, `SameSite=Strict`. |
 
 ---
 
-## 🔄 3. Schematy Przepływu Danych, Uwierzytelniania i Wyszukiwania
+## 🔄 3. Schematy Przepływu Danych i Uwierzytelniania
 
-### 3.1. Przepływ Uwierzytelniania i Wydania Sesji (HttpOnly + CSRF)
+### 3.1. Przepływ Uwierzytelniania i Ochrony Sesji (HttpOnly + CSRF)
 
 ```mermaid
 sequenceDiagram
@@ -291,18 +160,18 @@ sequenceDiagram
     participant DB as Baza Oracle SQL
 
     Użytkownik->>Brama: POST /api/fs/login { login, password }<br/>[X-Requested-With: pim]
-    Brama->>Brama: Weryfikacja CSRF + Rate Limiter (20/min)
+    Brama->>Brama: Weryfikacja nagłówka CSRF + Rate Limiter (20 prób / min)
     Brama->>API: POST /api/fs/login [X-API-Key, X-PIM-Client-IP]
-    API->>API: Weryfikacja Lockout IP (max 5 prób / 5 min)
-    API->>DB: Weryfikacja hasła (SOPR) + ról (RLP: 168=admin, 167=user)
-    DB-->>API: Autoryzacja poprawna (NOPR, role)
+    API->>API: Weryfikacja blokady Account Lockout (max 5 błędów per IP/user)
+    API->>DB: Weryfikacja hasła w SOPR + ról w RLP (168=admin, 167=user)
+    DB-->>API: Prawidłowe poświadczenia (NOPR, Role)
     API->>API: Generowanie JWT (HS256, exp: 60m, jti, nopr, role)
-    API-->>Brama: 200 OK { success, token, username, role, nopr }
-    Brama->>Brama: Usunięcie pola 'token' z JSON response
-    Brama-->>Użytkownik: 200 OK { success, username, role, nopr }<br/>Set-Cookie: __Host-pim=<token>; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600
+    API-->>Brama: 200 OK { success: true, token: "...", username, role, nopr }
+    Brama->>Brama: Wycięcie pola 'token' z obiektu JSON (ochrona przed XSS)
+    Brama-->>Użytkownik: 200 OK { success: true, username, role, nopr }<br/>Set-Cookie: __Host-pim=<token>; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600
 ```
 
-### 3.2. Przepływ Szybkiego Wyszukiwania Towarów ERP (`/api/fs/products/search`)
+### 3.2. Przepływ Szybkiego Wyszukiwania Towarów z Poprawnym Wiązaniem Oracle
 
 ```mermaid
 sequenceDiagram
@@ -313,170 +182,188 @@ sequenceDiagram
     participant DB as Baza Oracle SQL
     participant SMB as Udział SMB (\\srvfile)
 
-    Użytkownik->>Użytkownik: Wprowadzenie frazy "zawór 25" (debounce 300 ms)
-    Użytkownik->>Brama: GET /api/fs/products/search?q=zaw%C3%B3r+25&limit=25<br/>[Cookie: __Host-pim]
-    Brama->>Brama: Rate Limiter (Search Partition) + Weryfikacja ciasteczka
-    Brama->>API: GET /api/fs/products/search?q=zaw%C3%B3r+25&limit=25<br/>[Authorization: Bearer <token>, X-API-Key]
-    API->>API: Sprawdzenie RAM Cache (v{ver}_product_search_zawór 25_25)
-    alt Trafienie w pamięć podręczną (Cache Hit)
-        API-->>Brama: 200 OK [zbuforowana lista max 25 towarów]
-    else Brak w pamięci podręcznej (Cache Miss)
-        API->>DB: SELECT NTWR, NAZW, PRD_NAZW, INDEKS FROM TWR ... FETCH FIRST 25 ROWS ONLY
-        DB-->>API: Lista wyników (rekordy z Oracle)
+    Użytkownik->>Użytkownik: Wprowadzenie frazy "cukier" (debounce 300 ms)
+    Użytkownik->>Brama: GET /api/fs/products/search?q=cukier&limit=25<br/>[Cookie: __Host-pim]
+    Brama->>Brama: Weryfikacja ciasteczka __Host-pim + translacja do Bearer JWT
+    Brama->>API: GET /api/fs/products/search?q=cukier&limit=25<br/>[Authorization: Bearer JWT, X-API-Key]
+    API->>API: Sprawdzenie IMemoryCache (v{ver}_product_search_cukier_25)
+    alt Pamięć podręczna (Cache Hit)
+        API-->>Brama: 200 OK [lista zbuforowana]
+    else Odpytanie bazy Oracle (Cache Miss)
+        API->>API: OracleCommand: cmd.BindByName = true;<br/>cmd.Parameters.Add("q", OracleDbType.Varchar2, "cukier");<br/>cmd.Parameters.Add("limit", OracleDbType.Int32, 25);
+        API->>DB: Wykonanie SQL z wiązaniem po nazwie (Brak błędu ORA-01008!)
+        DB-->>API: Zwrócenie do 25 rekordów towarowych z tabel TWR i PRD
         loop Dla każdego towaru
-            API->>SMB: Weryfikacja istnienia folderu (TopDirectoryOnly, < 1ms)
-            SMB-->>API: Potwierdzenie ścieżki względnej
+            API->>SMB: Szybka weryfikacja istnienia folderu (TopDirectoryOnly)
+            SMB-->>API: (ścieżka relatywna, czy_istnieje)
         end
-        API->>API: Zapis w IMemoryCache (Sliding 5m, Absolute 30m)
-        API-->>Brama: 200 OK [lista ProductSearchResultDto]
+        API->>API: Zapis w buforze RAM (Sliding 5m, Absolute 30m)
+        API-->>Brama: 200 OK [ProductSearchResultDto[]]
     end
-    Brama-->>Użytkownik: 200 OK [JSON z produktami]
-    Użytkownik->>Użytkownik: Prezentacja w #fast-search-dropdown (zakotwiczonym right-0)
-```
-
-### 3.3. Przepływ Wyszukiwania w Podfolderach SMB (`/api/fs/search`)
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Użytkownik as Przeglądarka Klienta
-    participant Brama as PIM.Frontend (DMZ)
-    participant API as PIM.Backend (LAN)
-    participant SMB as Udział SMB (\\srvfile)
-
-    Użytkownik->>Użytkownik: Klawisz ENTER w polu wyszukiwania (lub kliknięcie lupy)
-    Użytkownik->>Użytkownik: Ukrycie #fast-search-dropdown
-    Użytkownik->>Brama: GET /api/fs/search?path=&query=deklaracja<br/>[Cookie: __Host-pim]
-    Brama->>API: GET /api/fs/search?path=&query=deklaracja<br/>[Authorization: Bearer <token>, X-API-Key]
-    API->>API: Walidacja znaków Path Traversal (S-01)
-    API->>SMB: Parallel.ForEach EnumerateFileSystemInfos (maxDepth: 10)
-    Note over API,SMB: Zatrzymanie przeszukiwania natychmiast po zebraniu 500 rekordów
-    API->>API: Filtrowanie BFLA dla roli 'user' (pominięcie ARCHIWUM)
-    API->>API: Posortowanie i obcięcie do max 500 rekordów (Take(500))
-    API-->>Brama: 200 OK DirectoryListResult (Items: max 500, TotalFiles, TotalDirectories)
-    Brama-->>Użytkownik: 200 OK DirectoryListResult
-    Użytkownik->>Użytkownik: renderFileList() z klasami min-w-0 i stabilną siatką 12-kolumnową
-    Użytkownik->>Użytkownik: Sprawdzenie Items.length == 500 -> komunikat o limicie w #list-status
+    Brama-->>Użytkownik: 200 OK [ProductSearchResultDto[]]
+    Użytkownik->>Użytkownik: Renderowanie w #fast-search-dropdown<br/>(Defensive CSS: position: absolute !important, max-height: 20rem !important)<br/>Układ strony pozostaje w 100% stabilny!
 ```
 
 ---
 
 ## 📋 4. Ścisłe Kontrakty Danych i Specyfikacja REST API
 
-### 4.1. `GET /api/fs/products/search?q={query}&limit={limit}` (Szybkie Wyszukiwanie ERP)
-- **Uwierzytelnianie:** Wymagane (`__Host-pim` / Bearer token).
-- **Parametry Query:**
-  - `q` (string, wymagany, min. 2 znaki, max. 128 znaków) — fraza wyszukiwania (NTWR, nazwa towaru, indeks, producent).
-  - `limit` (int, opcjonalny, domyślnie `25`, dozwolony zakres `1..100`).
-- **Ograniczenia Serwerowe:** `Math.Clamp(limit ?? 25, 1, 100)`.
-- **Response HTTP 200:**
+### 4.1. `GET /api/fs/products/search?q={query}&limit={limit}`
+* **Cel:** Błyskawiczne wyszukiwanie kartotek towarowych w bazie relacyjnej Oracle ERP powiązane z bezpośrednią ścieżką do folderu towaru.
+* **Uwierzytelnienie:** Wymagane (`__Host-pim` / Bearer token).
+* **Parametry żądania (Query string):**
+  - `q` (string, wymagany, min. 2 znaki, max. 64 znaki) — kod NTWR, fragment nazwy towaru lub producenta.
+  - `limit` (int, opcjonalny, domyślnie `25`, bezpieczny przedział `1..100`).
+* **Implementacja w bazie Oracle:**
+  - Wymóg: `OracleCommand.BindByName = true`.
+  - Parametry: `:q` (Varchar2), `:limit` (Int32).
+* **Format odpowiedzi (HTTP 200 OK):**
   ```json
   [
     {
-      "ntwr": "100234",
-      "name": "ZAWÓR KULOWY DN25 PN16 Z DŹWIGNIĄ",
-      "producer": "VALVEX",
-      "indexCode": "V-25-KUL",
-      "relativePath": "\\VALVEX\\100234_ZAWOR_KULOWY_DN25",
+      "ntwr": "16090",
+      "name": "16090_WOREK CUKIERNICZY 46CM 13040",
+      "producer": "1033_THERMOHAUSER",
+      "indexCode": "IND-16090",
+      "relativePath": "\\1033_THERMOHAUSER\\16090_WOREK CUKIERNICZY 46CM 13040",
       "folderExists": true
     }
   ]
   ```
-- **Kody błędów:**
-  - `400 Bad Request` — brak parametru `q` lub długość < 2 znaki.
-  - `401 Unauthorized` — brak aktywnej sesji użytkownika.
+* **Kody błędów:**
+  - `400 Bad Request` — `q` < 2 znaki lub zapytanie puste:
+    ```json
+    { "success": false, "message": "Fraza wyszukiwania musi zawierać co najmniej 2 znaki." }
+    ```
+  - `401 Unauthorized` — brak sesji lub wygaśnięcie tokenu.
+  - `500 Internal Server Error` — błąd bazy Oracle (zwracany z unikalnym `errorId`, bez wycieku stack trace).
 
 ---
 
-### 4.2. `GET /api/fs/search?path={path}&query={query}&limit={limit}` (Wyszukiwanie Plików SMB)
-- **Uwierzytelnianie:** Wymagane (`__Host-pim` / Bearer token).
-- **Parametry Query:**
-  - `path` (string, opcjonalny) — ścieżka początkowa wyszukiwania (np. `\VALVEX` lub pusta dla całego zasobu).
-  - `query` (string, wymagany, min. 1 znak, max. 128 znaków) — poszukiwana nazwa pliku lub katalogu.
-  - `limit` (int, opcjonalny, domyślnie `500`, maksymalnie `1000`).
-- **Ochrona Bezpieczeństwa (S-01):** Odrzucenie znaków `\`, `/`, `:`, `..`, `\0` oraz symboli spoza dozwolonego zestawu znaków nazw plików.
-- **Response HTTP 200 (`DirectoryListResult`):**
+### 4.2. `GET /api/fs/search?path={path}&query={query}&limit={limit}`
+* **Cel:** Rekurencyjne wyszukiwanie plików i katalogów w drzewie zasobów sieciowych SMB.
+* **Uwierzytelnienie:** Wymagane (`__Host-pim` / Bearer token).
+* **Parametry żądania:**
+  - `path` (string, opcjonalny) — katalog startowy (względny).
+  - `query` (string, wymagany, min. 1 znak) — nazwa szukanego pliku lub rozszerzenie.
+  - `limit` (int, opcjonalny, domyślnie `500`, max. `1000`).
+* **Format odpowiedzi (HTTP 200 OK):**
   ```json
   {
-    "currentPath": "\\VALVEX",
-    "relativePath": "\\VALVEX",
-    "parentPath": "\\VALVEX",
-    "relativeParentPath": "\\VALVEX",
+    "currentPath": "\\1033_THERMOHAUSER",
+    "relativePath": "\\1033_THERMOHAUSER",
+    "parentPath": "\\1033_THERMOHAUSER",
+    "relativeParentPath": "\\1033_THERMOHAUSER",
     "items": [
       {
-        "name": "2433_DEKLARACJA_CE.pdf",
-        "path": "\\VALVEX\\100234_ZAWOR\\2433_DEKLARACJA_CE.pdf",
-        "relativePath": "\\VALVEX\\100234_ZAWOR\\2433_DEKLARACJA_CE.pdf",
+        "name": "16090_ATEST_PZH.pdf",
+        "path": "\\1033_THERMOHAUSER\\16090_WOREK\\16090_ATEST_PZH.pdf",
+        "relativePath": "\\1033_THERMOHAUSER\\16090_WOREK\\16090_ATEST_PZH.pdf",
         "isDirectory": false,
         "extension": ".pdf",
-        "sizeBytes": 145020,
-        "formattedSize": "141.6 KB",
-        "dateModified": "2026-09-15T10:30:00",
-        "dateCreated": "2026-09-10T08:15:00",
+        "sizeBytes": 204800,
+        "formattedSize": "200.0 KB",
+        "dateModified": "2026-09-15T12:00:00",
+        "dateCreated": "2026-09-10T10:00:00",
         "isHidden": false
       }
     ],
     "totalFiles": 1,
     "totalDirectories": 0,
-    "totalSizeFormatted": "141.6 KB"
+    "totalSizeFormatted": "200.0 KB"
   }
   ```
-- **Kody błędów:**
-  - `400 Bad Request` — próba Path Traversal lub zapytanie złożone z samych znaków `*`.
-  - `401 Unauthorized` — brak sesji.
-  - `403 Forbidden` — próba wyszukiwania w folderze niedozwolonym (np. `ARCHIWUM` dla zwykłego użytkownika).
 
 ---
 
-### 4.3. Zestawienie Wszystkich Punktów Końcowych API PIM
+### 4.3. Zestawienie Wszystkich Endpointów API PIM
 
-| Metoda | Endpoint | Wymagane Uwierzytelnienie | Ochrona CSRF | Opis / Cel Biznesowy |
+| Metoda | Endpoint | Rola / Uprawnienia | Ochrona CSRF | Zabezpieczenia |
 | :---: | :--- | :---: | :---: | :--- |
-| `POST` | `/api/fs/login` | Publiczny (Rate Limiting) | Wymagana | Uwierzytelnienie w Oracle, wydanie ciasteczka `__Host-pim` |
-| `POST` | `/api/fs/logout` | Wymagane | Wymagana | Unieważnienie tokenu (Revocation Cache) i czyszczenie cookie |
-| `GET` | `/api/fs/version` | Publiczny | Nie | Informacja o wersji systemu i limitach rozmiaru pliku |
-| `GET` | `/api/fs/ls` | Wymagane | Nie | Odczyt zawartości katalogu z filtrowaniem BFLA |
-| `GET` | `/api/fs/search` | Wymagane | Nie | Wyszukiwanie plików w podfolderach SMB (limit 500) |
-| `GET` | `/api/fs/products/search`| Wymagane | Nie | Szybkie wyszukiwanie towarów Oracle ERP (limit 25-100) |
-| `GET` | `/api/fs/meta` | Wymagane | Nie | Pobranie metadanych pliku i opisu technicznego z Oracle |
-| `GET` | `/api/fs/text` | Wymagane | Nie | Podgląd zawartości tekstowej pliku (max 500 KB) |
-| `GET` | `/api/fs/raw` | Wymagane | Nie | Bezpieczne strumieniowanie pliku (RFC 5987 / RFC 6266) |
-| `POST` | `/api/fs/upload` | Wymagane (Tylko Admin) | Wymagana | Bezpieczny upload pliku z kwarantanną i skanem Defender |
-| `POST` | `/api/fs/archive` | Wymagane (Tylko Admin) | Wymagana | Przeniesienie pliku do podfolderu ARCHIWUM |
-| `GET` | `/api/fs/upload-types` | Wymagane (Tylko Admin) | Nie | Pobranie dozwolonych typów plików z bazy Oracle |
+| `POST` | `/api/fs/login` | Publiczny | **TAK** | Rate limit 20/min, IP Lockout DoS guard |
+| `POST` | `/api/fs/logout` | Użytkownik / Admin | **TAK** | Wpis na czarną listę unieważnionych tokenów (TTL) |
+| `GET` | `/api/fs/version` | Publiczny | NIE | Brak danych wrażliwych |
+| `GET` | `/api/fs/ls` | Użytkownik / Admin | NIE | Filtrowanie folderu ARCHIWUM dla roli user |
+| `GET` | `/api/fs/search` | Użytkownik / Admin | NIE | Twardy limit 500 rekordów, Path Traversal guard |
+| `GET` | `/api/fs/products/search` | Użytkownik / Admin | NIE | Limit 25-100, ODP.NET BindByName = true |
+| `GET` | `/api/fs/meta` | Użytkownik / Admin | NIE | Sanityzacja HTML opisów z bazy Oracle |
+| `GET` | `/api/fs/text` | Użytkownik / Admin | NIE | Limit rozmiaru 500 KB, kodowanie UTF-8/Win-1250 |
+| `GET` | `/api/fs/raw` | Użytkownik / Admin | NIE | Inline streaming RFC 5987 / RFC 6266 (SetHttpFileName) |
+| `POST` | `/api/fs/upload` | **Tylko Administrator**| **TAK** | Kwarantanna Defender/AMSI, Magic Bytes, limit 100MB |
+| `POST` | `/api/fs/archive` | **Tylko Administrator**| **TAK** | Atomowe przeniesienie do podfolderu ARCHIWUM |
+| `GET` | `/api/fs/upload-types` | **Tylko Administrator**| NIE | Odczyt słownika załączników SLZ z Oracle |
 
 ---
 
-## 🛡️ 5. Standardy Bezpieczeństwa Implementacji (Security Guidelines)
+## 🛡️ 5. Standardy Architektoniczne i Wytyczne Wdrożenia
 
-### 5.1. Bezpieczeństwo Interfejsu i Odporność na Ataki XSS / Layout Breaking
-1. **Sanityzacja Fail-Closed:**
-   Każda treść generowana dynamicznie w drzewie DOM (`renderWordPreview`, `renderExcelPreview`, opisy Oracle) musi bezwzględnie przechodzić przez funkcję `sanitizeOrFail()` korzystającą z biblioteki DOMPurify. W przypadku niedostępności DOMPurify aplikacja rzuca wyjątek i blokuje renderowanie.
-2. **Defensive CSS Grid & Flexbox Layouts:**
-   Wszystkie kontenery tabelaryczne i elastyczne z obcinaniem tekstu (`truncate`) muszą posiadać jawną deklarację `min-w-0` oraz `overflow-hidden`. Żaden element nie może polegać na domyślnym `min-width: auto`, aby nie dopuścić do zniekształcenia układu przy długich ciągach znaków.
-3. **Izolacja Zdarzeń i Bezpieczeństwo Klawiatury:**
-   Zdarzenia klawisza ENTER nie mogą automatycznie zatwierdzać niechcianych akcji bez wyraźnego wyboru użytkownika. Skróty klawiszowe (ESC, ArrowDown, Enter) muszą posiadać precyzyjne `e.preventDefault()` i walidację stanu widoczności kontenerów.
-
-### 5.2. Zgodność ze Standardami HTTP (RFC 5987 / RFC 6266 / RFC 7230)
-1. Nagłówki odpowiedzi Kestrel nie mogą zawierać znaków spoza US-ASCII (kody > 127).
-2. Formatowanie nagłówka `Content-Disposition` dla plików o polskich nazwach musi korzystać z klasy `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` oraz metody `.SetHttpFileName()`.
-3. Przeglądarka klienta musi weryfikować status `res.ok` przed deserializacją odpowiedzi do Bloba, chroniąc przed błędem interpretacji obiektów JSON jako plików graficznych.
+### 5.1. Standard Bazodanowy ODP.NET (Oracle Database)
+1. **Bezwzględny nakaz `cmd.BindByName = true;`:**
+   Każda instancja `OracleCommand` wykonująca sparametryzowane zapytanie SQL musi jawnie ustawiać:
+   ```csharp
+   cmd.BindByName = true;
+   ```
+   Zabrania się polegania na domyślnej wartości `BindByName`, która w ODP.NET wynosi `false` i prowadzi do błędów `ORA-01008`.
+2. **Jawne typowanie parametrów Oracle:**
+   Parametry muszą być dodawane z jawnym typem danych `OracleDbType`:
+   ```csharp
+   cmd.Parameters.Add(new OracleParameter("q", OracleDbType.Varchar2, cleanQuery, ParameterDirection.Input));
+   cmd.Parameters.Add(new OracleParameter("limit", OracleDbType.Int32, safeLimit, ParameterDirection.Input));
+   ```
+3. **Eliminacja cichego maskowania awarii bazy danych:**
+   W metodzie `SearchProducts`: jeśli connection string do bazy Oracle jest skonfigurowany i nie jest atrapą (`!connStr.Contains("DB_USER")`), błąd bazy Oracle musi być zalogowany, a metoda powinna zwrócić pustą listę lub zgłosić błąd, zamiast potajemnie wykonywać fallback do `SearchProductsMock` i prezentować wyniki z dysku jako dane z Oracle ERP.
 
 ---
 
-## 🎯 6. Podsumowanie Wdrożenia dla Zespołu Programistycznego (Sprint v2.4.0)
+### 5.2. Standard Defensive CSS i Izolacji Popovera (Frontend)
+1. **Niezależność od Purge/Build narzędzi CSS:**
+   Kluczowe właściwości pozycjonowania popoverów i wymiarowania siatki nie mogą polegać wyłącznie na arbitralnych klasach generowanych przez kompilator Tailwind. W pliku `index.html` w sekcji `<style>` (lub w arkuszu `search-dropdown.css`) muszą znaleźć się jawne reguły:
+   ```css
+   /* Żelazne reguły Defensive CSS dla kontenera wyszukiwania szybkiego Oracle */
+   #fast-search-dropdown {
+       position: absolute !important;
+       top: calc(100% + 4px) !important;
+       right: 0 !important;
+       width: 26rem !important;
+       max-width: calc(100vw - 2rem) !important;
+       z-index: 100 !important;
+   }
 
-W bieżącym sprincie v2.4.0 zespół programistyczny realizuje następujące kluczowe zadania:
+   #fast-search-results {
+       max-height: 20rem !important;
+       overflow-y: auto !important;
+   }
 
-### Dla Backend Developera (`PIM.Backend`):
-1. **Obsługa limitu w `/api/fs/search`:** Umożliwienie przekazania opcjonalnego parametru `limit` z bezpiecznym zakresem `Math.Clamp(limit ?? 500, 1, 1000)` w endpointcie `/search`.
-2. **Utrzymanie stabilności limitów:** Gwarancja, że domyślny limit wyników dla wyszukiwania SMB wynosi **500**, a dla wyszukiwania towarów ERP wynosi **25** (z limitem maksymalnym 100).
-3. **Zestaw testów automatycznych:** Aktualizacja `BackendTests` o weryfikację zachowania limitów i odporności na przepełnienie.
+   /* Sztywne podziały paneli bocznych */
+   .panel-files-section {
+       height: 72% !important;
+   }
+   .panel-oracle-section {
+       height: 28% !important;
+   }
+   ```
+2. **Synchronizacja `tailwind.min.css`:**
+   Plik `PIM.Frontend/wwwroot/css/tailwind.min.css` musi zostać zaktualizowany o brakujące klasy utility:
+   - `.absolute { position: absolute; }`
+   - `.top-full { top: 100%; }`
+   - `.right-0 { right: 0px; }`
+   - `.max-h-80 { max-height: 20rem; }`
+   - `.h-\[72\%\] { height: 72%; }`
+   - `.h-\[28\%\] { height: 28%; }`
+3. **Odporność Paska Narzędziowego:**
+   Kontener paska narzędziowego `bg-slate-900/90` nie może zmieniać swojej wysokości bazowej przy otwarciu dropdowna. Wymuszenie `position: absolute` na dropdownie gwarantuje, że nie bierze on udziału w obliczaniu geometrii wiersza flexbox, a przyciski nawigacji nie przesuwają się w pionie.
 
-### Dla Frontend Developera (`PIM.Frontend`):
-1. **Stabilizacja siatki wierszy tabeli plików (`renderFileList`):** Wprowadzenie `min-w-0 overflow-hidden` na `col-span-6`, zamknięcie nazwy w wewnętrznym kontenerze z `truncate` oraz ograniczenie szerokości badga producenta `max-w-[130px] truncate`.
-2. **Responsywność paska nawigacji:** Dodanie `min-w-0` do kontenera `address-input` oraz responsywnych reguł szerokości dla pola wyszukiwania (`w-52 sm:w-64 lg:w-72`).
-3. **Pozycjonowanie dropdowna szybkiego wyszukiwania:** Zmiana kotwiczenia na `right-0` oraz dodanie `max-w-[calc(100vw-2rem)]` zapobiegających wypadaniu poza ekran.
-4. **Naprawa zachowania klawisza ENTER:** Klawisz Enter uruchamia przeszukiwanie plików SMB i chowa dropdown; nawigacja do pozycji dropdowna Oracle wymaga celowego przejścia strzałką `ArrowDown`.
-5. **Sygnalizacja limitów rekordów w UI:** Wyświetlanie ostrzeżenia w `#list-status` o osiągnięciu maksymalnego limitu 500 wyników oraz informacja w `#fast-search-count` o limicie bazy danych Oracle.
-6. **Zestaw testów automatycznych:** Aktualizacja `FrontendTests` o testy sprawdzające stabilność układu i logikę wyszukiwania.
+---
+
+## 🎯 6. Plan Wdrożenia dla Zespołu Programistycznego (Sprint v2.5.0)
+
+### Zadania dla Backend Developera (`PIM.Backend`):
+1. **`BE-ORACLE-BIND-1`:** Ustawienie `cmd.BindByName = true` oraz jawne typowanie parametrów w `FileSystemService.SearchProducts`.
+2. **`BE-ORACLE-MOCK-FAILSAFE-1`:** Poprawa obsługi błędów w `SearchProducts` — eliminacja cichego maskowania awarii bazy Oracle w środowisku ze skonfigurowanym połączeniem produkcyjnym.
+3. **`BE-ORACLE-TEST-1`:** Rozbudowa testów w `tests/BackendTests` o weryfikację wiązania parametrów po nazwie w zapytaniach SQL Oracle oraz symulację odporności na błąd ORA-01008.
+
+### Zadania dla Frontend Developera (`PIM.Frontend`):
+1. **`FE-CSS-POPUP-1`:** Wprowadzenie reguł Defensive CSS dla `#fast-search-dropdown` oraz `#fast-search-results` w tagu `<style>` w `index.html`.
+2. **`FE-TAILWIND-SYNC-1`:** Uzupełnienie pliku `PIM.Frontend/wwwroot/css/tailwind.min.css` o brakujące klasy: `.absolute`, `.top-full`, `.right-0`, `.max-h-80`, `.h-[72%]`, `.h-[28%]`.
+3. **`FE-UI-SEARCH-LAYOUT-1`:** Weryfikacja kontenera `relative` i paska narzędziowego w celu zagwarantowania, że otwarcie szybkiego wyszukiwania nie wpływa na pozycję w pionie przycisków nawigacji i tabeli plików.
+4. **`FE-TEST-POPUP-1`:** Rozbudowa testów w `tests/FrontendTests` o asercje sprawdzające obecność klas CSS i reguł `position: absolute !important` dla dropdowna.
