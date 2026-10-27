@@ -62,6 +62,7 @@ class Program
         TestBE7_EliminationOfUncPathLeaks();
         TestBE8_IISWebConfigHardening();
         TestBE_RAW_ObslugaBledowStrumieniowania();
+        TestBE_RAW_NonAsciiHeaderEncoding();
         TestBE_SEARCH_PathTraversalProtection();
         TestBE_CACHE_SecurityIsolationAndNeverRemove();
         TestBE_ROLE1_RoleImmutabilityAndSessionEnforcement();
@@ -536,9 +537,10 @@ class Program
         Assert(programContent.Contains("Cache-Control") && programContent.Contains("no-store, no-cache, must-revalidate"), 
             "Odpowiedź /raw zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate");
 
-        // 2. Weryfikacja nagłówka Content-Disposition: inline
-        Assert(programContent.Contains("Content-Disposition") && programContent.Contains("inline; filename="), 
-            "Strumień pliku inline wysyła nagłówek Content-Disposition z nazwą pliku");
+        // 2. Weryfikacja nagłówka Content-Disposition: inline oraz RFC 5987 SetHttpFileName
+        Assert(programContent.Contains("ContentDispositionHeaderValue(\"inline\")") && 
+               programContent.Contains("SetHttpFileName(Path.GetFileName(validatedPath))"), 
+            "Strumień pliku inline bezpiecznie formatuje Content-Disposition przy użyciu SetHttpFileName (RFC 5987 / RFC 6266)");
 
         // 3. Weryfikacja obsługi FileNotFoundException ze zwróceniem JSON 404
         Assert(programContent.Contains("catch (FileNotFoundException)") && programContent.Contains("Żądany plik nie został odnaleziony."), 
@@ -573,6 +575,73 @@ class Program
             fnfCaught = true;
         }
         Assert(fnfCaught, "ValidateAndResolvePath(..., mustExist: true) rzuca FileNotFoundException na brakującym pliku");
+    }
+
+    static void TestBE_RAW_NonAsciiHeaderEncoding()
+    {
+        Console.WriteLine("--- [BE-IMAGE-1] Bezpieczne kodowanie nagłówka Content-Disposition ze znakami non-ASCII (RFC 5987) ---");
+        
+        string testFileName = "2433_ZDJĘCIE_ŁĄKA_ŻÓŁTY.png";
+        var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        cd.SetHttpFileName(testFileName);
+        string headerValue = cd.ToString();
+
+        // 1. Asercja: W nagłówku nie ma żadnego znaku spoza US-ASCII (char > 127)
+        bool hasNonAscii = headerValue.Any(c => c > 127);
+        Assert(!hasNonAscii, "Wygenerowany nagłówek Content-Disposition nie zawiera znaków spoza US-ASCII (ochrona przed błędem Kestrel 0x0118)");
+
+        // 2. Asercja: Nagłówek zawiera parametr filename*=UTF-8'' ze znakami zakodowanymi procentowo
+        Assert(headerValue.Contains("filename*=UTF-8''") && headerValue.Contains("%C4%98"), 
+            "Nagłówek zawiera poprawny parametr filename*=UTF-8'' z kodowaniem procentowym polskiego znaku 'Ę' (%C4%98)");
+
+        // 3. Asercja: Nagłówek zawiera dyspozycję inline
+        Assert(headerValue.StartsWith("inline"), "Nagłówek definiuje dyspozycję inline");
+
+        // 4. Asercja: Weryfikacja wszystkich plików z raportu błędów produkcyjnych (blad_backend.txt)
+        string[] errorFilenames = new[]
+        {
+            "2433_ZDJĘCIE.png",
+            "2438_ZDJĘCIE.png",
+            "50489_ZDJĘCIE.JPG",
+            "2454_ZDJĘCIE.JPG",
+            "2454_ZDJĘCIE_2023_09_12_1660.png",
+            "3634_ZDJĘCIE.JPG",
+            "33440_ZDJĘCIE.JPG",
+            "33440_ZDJĘCIE_2023_09_12_1660.jpg"
+        };
+
+        bool allAsciiCompliant = true;
+        bool allContainStar = true;
+        bool allHeaderAssignmentSucceeded = true;
+
+        foreach (var fileName in errorFilenames)
+        {
+            var testCd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+            testCd.SetHttpFileName(fileName);
+            string val = testCd.ToString();
+
+            if (val.Any(c => c > 127))
+                allAsciiCompliant = false;
+
+            if (!val.Contains("filename*=UTF-8''"))
+                allContainStar = false;
+
+            try
+            {
+                var httpCtx = new DefaultHttpContext();
+                httpCtx.Response.Headers.ContentDisposition = val;
+                if (httpCtx.Response.Headers.ContentDisposition != val)
+                    allHeaderAssignmentSucceeded = false;
+            }
+            catch
+            {
+                allHeaderAssignmentSucceeded = false;
+            }
+        }
+
+        Assert(allAsciiCompliant, "Wszystkie pliki z blad_backend.txt generują nagłówki w 100% zgodne z US-ASCII (brak char > 127)");
+        Assert(allContainStar, "Wszystkie pliki z blad_backend.txt zawierają parametr RFC 5987 filename*=UTF-8''");
+        Assert(allHeaderAssignmentSucceeded, "Nagłówki dla wszystkich plików z blad_backend.txt są bezpiecznie akceptowane przez IHeaderDictionary");
     }
 
     static void TestBE_SEARCH_PathTraversalProtection()

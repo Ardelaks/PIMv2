@@ -230,7 +230,7 @@
     {
       "id": "BE-IMAGE-PREVIEW-1",
       "priority": "Critical",
-      "status": "ReadyForImplementation",
+      "status": "Completed",
       "title": "Bezpieczne kodowanie nagłówka Content-Disposition (RFC 5987 / RFC 6266) w /api/fs/raw dla plików z polskimi znakami",
       "description": "Zastąpienie interpolacji ciągu w nagłówku Content-Disposition w PIM.Backend/Program.cs (linia ~480) użyciem typu Microsoft.Net.Http.Headers.ContentDispositionHeaderValue oraz metody SetHttpFileName. Rozwiązuje błąd Kestrel 'System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118' dla plików ze znakami narodowymi (np. 2433_ZDJĘCIE.png, 50489_ZDJĘCIE.JPG, KOSZ_ŁĄKA.png).",
       "files": [
@@ -246,7 +246,7 @@
     {
       "id": "BE-IMAGE-TEST-1",
       "priority": "High",
-      "status": "ReadyForImplementation",
+      "status": "Completed",
       "title": "Zestaw testów automatycznych weryfikujących strumieniowanie plików ze znakami diakrytycznymi (BackendTests)",
       "description": "Aktualizacja i rozszerzenie testów w tests/BackendTests/Program.cs (metoda TestBE_RAW_ObslugaBledowStrumieniowania oraz dedykowany test kodowania nagłówka Content-Disposition) o weryfikację, że nazwy plików ze znakami diakrytycznymi są poprawnie kodowane zgodnie ze standardem RFC 5987 / RFC 6266.",
       "files": [

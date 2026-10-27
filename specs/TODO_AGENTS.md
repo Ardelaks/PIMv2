@@ -16,8 +16,8 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **ARCH-1..6** | 🏛️ Gemini Architect | Zadania bazowe architektury (DMZ, CSRF, HTTPS, PDF, Role, Szybkie Wyszukiwanie) | 🔴 Krytyczny | `[x] Zrealizowane` |
 | **ARCH-7** | 🏛️ Gemini Architect | **Architektura Bezpiecznego Strumieniowania Plików Graficznych (RFC 5987 / RFC 6266)** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md §1.5, §3.4, §5.2)` |
-| **BE-IMAGE-PREVIEW-1** | ⚙️ Gemini Backend Dev | **Bezpieczne kodowanie nagłówka Content-Disposition (RFC 5987) w /api/fs/raw** | 🔴 Krytyczny | `[ ] Do wykonania (PIM.Backend/Program.cs)` |
-| **BE-IMAGE-TEST-1** | ⚙️ Gemini Backend Dev | **Zestaw testów automatycznych strumieniowania plików ze znakami diakrytycznymi** | 🟠 Wysoki | `[ ] Do wykonania (tests/BackendTests)` |
+| **BE-IMAGE-PREVIEW-1** | ⚙️ Gemini Backend Dev | **Bezpieczne kodowanie nagłówka Content-Disposition (RFC 5987) w /api/fs/raw** | 🔴 Krytyczny | `[x] Zrealizowane (PIM.Backend/Program.cs)` |
+| **BE-IMAGE-TEST-1** | ⚙️ Gemini Backend Dev | **Zestaw testów automatycznych strumieniowania plików ze znakami diakrytycznymi** | 🟠 Wysoki | `[x] Zrealizowane (tests/BackendTests - 93/93 PASS)` |
 | **FE-IMAGE-PREVIEW-1** | 🎨 Gemini Frontend Dev | **Odporność kliencka podglądu obrazów (weryfikacja res.ok, onerror, revokeObjectURL)** | 🟠 Wysoki | `[ ] Do wykonania (PIM.Frontend/wwwroot/js/app.js)` |
 | **FE-IMAGE-TEST-1** | 🎨 Gemini Frontend Dev | **Aktualizacja testów automatycznych FrontendTests pod kątem odporności podglądu obrazów** | 🟡 Średni | `[ ] Do wykonania (tests/FrontendTests)` |
 | **FE-ROLE-1, FE-SEARCH-OPT-1** | 🎨 Gemini Frontend Dev | Zrealizowane zadania Frontend (brak przełącznika ról, debounced fast search) | 🟠 Wysoki | `[x] Zrealizowane (112/112 testów PASS)` |

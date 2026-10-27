@@ -477,7 +477,9 @@ api.MapGet("/raw", (HttpContext context, FileSystemService fs, ILogger<Program> 
             return Results.File(validatedPath, contentType: "application/octet-stream", fileDownloadName: Path.GetFileName(validatedPath));
         }
 
-        context.Response.Headers.Append("Content-Disposition", $"inline; filename=\"{Path.GetFileName(validatedPath)}\"");
+        var contentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        contentDisposition.SetHttpFileName(Path.GetFileName(validatedPath));
+        context.Response.Headers.ContentDisposition = contentDisposition.ToString();
         return Results.File(validatedPath, contentType: contentType, enableRangeProcessing: true);
     }
     catch (UnauthorizedAccessException)

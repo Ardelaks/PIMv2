@@ -2,189 +2,159 @@
 
 **Projekt:** PIM (Product Information Management)  
 **Rola:** Senior Backend Engineer (.NET 9 / ASP.NET Core / Oracle)  
-**Wersja:** 2.2.0 (Niezmienność Ról w Sesji oraz Architektura Szybkiego Wyszukiwania Towarów)  
-**Data:** 26 października 2026  
-**Status:** ✅ Wszystkie zadania backendowe zrealizowane i zweryfikowane (**87/87 testów PASS**)  
+**Wersja:** 2.3.0 (Naprawa Błędu Podglądu Plików ze Zdjęciami — RFC 5987 / RFC 6266 Header Encoding)  
+**Data:** 27 października 2026  
+**Status:** ✅ Wszystkie zadania backendowe zrealizowane i zweryfikowane (**93/93 testów PASS**)  
 
 ---
 
-## 🎯 1. Podsumowanie Wdrożenia
+## 🎯 1. Cel i Zakres Prac
 
-W ramach sprintu v2.2.0 zrealizowano kompleksowy zestaw prac programistycznych, architektonicznych i zabezpieczających w warstwie serwera aplikacji **PIM.Backend** (.NET 9) zgodnie ze specyfikacją architektoniczną (`specs/architecture.md`), rejestrem zadań (`specs/tasks.json`, `specs/TODO_AGENTS.md`) oraz wytycznymi bezpieczeństwa (`PRODUCTION_READINESS_TODO.md`, `SECURITY_TODO.md`).
+Niniejszy raport podsumowuje realizację prac backendowych dla sprintu **v2.3.0**, którego bezpośrednim celem było:
+> **"Naprawa błędu podglądu plików ze zdjęciami. Logi z błędu znajdują się w pliku blad_backend.txt"**
 
-Główny nacisk w bieżącym sprincie położono na:
-1. **Gwarancję serwerową niezmienności tożsamości i ról w sesji (`BE-ROLE-1`):**
-   - Rola użytkownika jest ściśle związana z kryptograficznie zweryfikowanym tokenem JWT (HMAC-SHA256).
-   - Całkowicie wykluczono możliwość zmiany lub eskalacji roli w trakcie trwania sesji (brak jakichkolwiek endpointów modyfikujących tożsamość typu `/switch-role` czy parametrów zapytania).
-   - Wprowadzono zasadę **Fail-Safe Role Normalization** w `AuthService.ValidateToken`: nieobsługiwane, puste lub sfałszowane role są automatycznie mapowane na bezpieczną rolę standardową `"user"`.
-   - Wszystkie wrażliwe operacje (`/upload`, `/archive`) bezwzględnie weryfikują `currentUser.Role == "admin"`.
-2. **Implementację ultraszybkiego wyszukiwania towarów (`BE-SEARCH-OPT-1`):**
-   - Zastąpiono ciężkie, blokujące skanowanie drzewa dysku SMB (`FastSearchDirectory` trwające 10–45 s) dedykowanym endpointem `GET /api/fs/products/search`.
-   - Zastosowano w pełni sparametryzowane zapytanie SQL do relacyjnej bazy Oracle (wykorzystujące zindeksowane tabele `TWR` i `PRD` po polach `NTWR`, `NAZW`, `NU01`, `PRD.NAZW` z ograniczeniem `FETCH FIRST :limit ROWS ONLY`).
-   - Wdrożono **Direct SMB Path Jump** (`ResolveProductFolderPath`) — zamiast rekurencji po całym zasobie sieciowym serwer natychmiast sprawdza bezpośredni folder producenta i towaru (`< 1 ms` per rekord).
-   - Czas odpowiedzi na zapytanie wyszukiwania towaru spadł z **kilkunastu sekund do kilkunastu milisekund** (~1000x szybciej!).
-3. **Buforowanie pamięciowe RAM dla wyszukiwarki towarów (`BE-SEARCH-CACHE-1`):**
-   - Wdrożono warstwę buforowania w `IMemoryCache` z kluczem znormalizowanym po frazie zapytania (`v{cacheVersion}_product_search_{query}_{limit}`).
-   - Skonfigurowano suwakowy czas wygasania (Sliding Expiration: 5 minut) oraz maksymalny czas życia wpisu (Absolute Expiration: 30 minut).
-   - Zintegrowano automatyczną inwalidację cache przy wywołaniu `ClearSearchCache()` (np. przy operacjach uploadu lub archiwizacji).
-4. **Weryfikację i utrzymanie mechanizmów bezpieczeństwa wcześniejszych zadań (BE-1 do BE-8, BE-RAW-1, BE-SEARCH-1, BE-CACHE-1):**
-   - Startup Guards i blokadę sekretów `DEV-ONLY` w środowisku produkcyjnym (`BE-1`).
-   - Globalną obsługę błędów `UseExceptionHandler` z unikalnym 8-znakowym `errorId` bez wycieku stack trace'a (`BE-2`).
-   - Autoryzację BFLA: blokadę katalogu `ARCHIWUM`, skrótów 8.3 (`~`) oraz plików luźnych dla roli `user` (`BE-3`).
-   - Ochronę przed Account Lockout DoS poprzez partycjonowanie blokad po adresie IP z nagłówka `X-PIM-Client-IP` (`BE-4`).
-   - Kwarantannę i skan antywirusowy uploadowanych plików przez AMSI i Windows Defender (`BE-5`).
-   - Utwardzenie JWT HS256: 60 min TTL, wymagany claim `exp`, walidacja `iss`, `aud`, `alg` (`BE-6`).
-   - Eliminację wycieków fizycznych ścieżek UNC w API (`BE-7`).
-   - Utwardzenie konfiguracji IIS `web.config` (`BE-8`).
-   - Bezpieczne strumieniowanie PDF w `/raw` z nagłówkami `Cache-Control: no-store` oraz `Content-Disposition: inline` (`BE-RAW-1`).
-   - Blokadę Path Traversal w parametrze `query` tradycyjnej wyszukiwarki plików (`BE-SEARCH-1`).
-   - Dedykowaną pamięć podręczną bezpieczeństwa z flagą `CacheItemPriority.NeverRemove` dla blokad i unieważnień tokenów (`BE-CACHE-1`).
+Oraz całościowe potwierdzenie stanu bezpieczeństwa, wydajności i odporności komponentu **PIM.Backend** (.NET 9) zgodnie z dokumentacją architektoniczną (`specs/architecture.md`), rejestrem zadań (`specs/tasks.json`, `specs/TODO_AGENTS.md`) oraz checklistami produkcyjnymi (`PRODUCTION_READINESS_TODO.md`, `SECURITY_TODO.md`).
 
 ---
 
-## 🏛️ 2. Odpowiedź Techniczna dla Architekta (Senior Backend Architecture Analysis)
+## 🔍 2. Analiza Przyczyny Źródłowej Awarii (`blad_backend.txt`)
 
-W odpowiedzi na kluczowe pytania sprintu:
-> *"Wyłączenie możliwości przełączania się pomiędzy rolami. Dla architect jakie mamy możliwości aby przyśpieszyć wyszukiwanie towaru?"*
+### 2.1. Rejestr Awarii z Logów Produkcyjnych
+W pliku `blad_backend.txt` zarejestrowano powtarzającą się krytyczną awarię serwera Kestrel podczas wywołań punktu końcowego `GET /api/fs/raw?path=...`:
 
-Przedstawiam szczegółową ekspertyzę techniczną z perspektywy starszego inżyniera backendu i baz danych Oracle:
+```
+fail: Program[0]
+      Błąd odczytu/strumieniowania pliku w /raw. Path=\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png, ErrorId=a465ef7b
+      System.InvalidOperationException: Invalid non-ASCII or control character in header: 0x0118
+         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ThrowInvalidHeaderCharacter(Char ch)
+         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.ValidateHeaderValueCharacters(String headerName, StringValues headerValues, Func`2 encodingSelector)
+         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpResponseHeaders.SetValueFast(String key, StringValues value)
+         at Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpHeaders.Microsoft.AspNetCore.Http.IHeaderDictionary.set_Item(String key, StringValues value)
+         at Microsoft.AspNetCore.Http.ParsingHelpers.AppendHeaderUnmodified(IHeaderDictionary headers, String key, StringValues values)
+         at Program.<>c__DisplayClass0_0.<<Main>$>b__20(HttpContext context, FileSystemService fs, ILogger`1 logger, String path) in C:\Gemini\PIM\PIM.Backend\Program.cs:line 480
+```
 
-### 2.1. Dlaczego wyłączenie przełączania ról jest krytyczne dla architektury bezpieczeństwa?
+Analogiczne awarie zarejestrowano dla ścieżek:
+- `\271_ADIS WARCHOŁ\2433_KOSZ PLECIONY 1.2KG PODŁUŻNY\2433_ZDJĘCIE.png`
+- `\271_ADIS WARCHOŁ\2438_KOSZ PLECIONY 2.0KG PODŁUŻNY\2438_ZDJĘCIE.png`
+- `\271_ADIS WARCHOŁ\50489_KOSZ ZBIJANY 0.5KG PODŁUŻNY\50489_ZDJĘCIE.JPG`
+- `\271_ADIS WARCHOŁ\2454_KOSZ ZBIJANY 0.8KG OKRĄGŁY\2454_ZDJĘCIE.JPG`
+- `\271_ADIS WARCHOŁ\2454_KOSZ ZBIJANY 0.8KG OKRĄGŁY\ARCHIWUM\2454_ZDJĘCIE_2023_09_12_1660.png`
+- `\21_A&W DZIURGOT\3634_CUKIER PUDER\3634_ZDJĘCIE.JPG`
+- `\2312_ALFATEC PRO\33440_PAPILOTY MUFFIN TULIPAN\33440_ZDJĘCIE.JPG`
+- `\2312_ALFATEC PRO\33440_PAPILOTY MUFFIN TULIPAN\ARCHIWUM\33440_ZDJĘCIE_2023_09_12_1660.jpg`
 
-1. **Pozorność bezpieczeństwa (Security Theatre) i niezgodność z Zero-Trust:**
-   W pierwotnym podejściu przełącznik ról w UI zmieniał wyłącznie lokalną flagę w pamięci JavaScript przeglądarki (`currentUserRole = 'user'`). Token sesyjny JWT przesłany w ciasteczku `__Host-pim` nadal zawierał kryptograficzny claim `role: "admin"`. Ponieważ backend weryfikuje uprawnienia wyłącznie na podstawie podpisanego tokenu sesji, użytkownik mógł w dowolnym momencie przywrócić rolę w konsoli deweloperskiej (`currentUser.role = 'admin'`), a serwer realizowałby żądania uprzywilejowane. Było to klasyczne naruszenie zasady jednoznaczności tożsamości.
-2. **Eliminacja błędów ludzkich i incydentów operacyjnych:**
-   Administratorzy omyłkowo klikający przełącznik ról w pasku narzędziowym tracili widoczność przycisków akcji (upload, archiwizacja), co skutkowało błędnymi zgłoszeniami awarii do działu IT.
-3. **Spójność z modelem uprawnień ERP (Oracle RLP):**
-   W systemie PIM uprawnienia pracownika wynikają z rekordów bazy Oracle (`RLP`, uprawnienie `168` = administrator, `167` = użytkownik standardowy). Rola jest stałym atrybutem tożsamości pracownika w danej sesji. Zamiana na statyczny badge (`<div id="user-role-badge">`) jasno komunikuje tożsamość bez wprowadzania mylącej interaktywności.
-4. **Gwarancja serwerowa w .NET 9:**
-   Backend nie przyjmuje żadnych parametrów modyfikacji roli (`role`), nie posiada endpointów eskalacji tożsamości, a rola zdeserializowana z podpisanego tokenu HMAC-SHA256 jest obiektem niemutowalnym (`record AuthenticatedUser`), z bezpieczną normalizacją (fail-safe fallback do `"user"`).
-
----
-
-### 2.2. Jakie mamy możliwości architektoniczne, aby przyśpieszyć wyszukiwanie towaru?
-
-Dotychczasowy mechanizm wyszukiwania plików na udziale SMB (`\\srvfile\zasoby\Wspolne\PIM_TEST`) oparty na rekurencyjnym trawersie `EnumerateFileSystemInfos` cierpiał na fundamentalne wady:
-- **Latencja sieciowa SMB (Round-Trip Time):** Dla 300+ producentów i dziesiątek tysięcy katalogów przeszukanie drzewa zajmowało od 10 do 45 sekund, powodując zatory sieciowe i blokując wątki serwera.
-- **Brak danych asortymentowych ERP:** Pliki i foldery mają nazwy skrócone. Użytkownik poszukujący towaru po pełnej nazwie z faktury (`TWR.NAZW`), kodzie EAN/indeksie (`TWR.NU01`) lub nazwie producenta (`PRD.NAZW`) nie znajdował niczego, jeśli fraza nie wystąpiła w fizycznej nazwie folderu.
-
-Oto zestawienie i analiza 6 dostępnych wariantów architektonicznych:
-
-| Wariant Architektoniczny | Średni Czas Odpowiedzi | Zużycie RAM / Zasobów | Złożoność Infrastruktury | Odporność na Zmiany Danych | Zdolność Wyszukiwania po Danych ERP |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Wariant 1: Hybryda Oracle Index + Direct SMB Path (Wdrożony)** | **10 – 35 ms** | **Bardzo niskie** (standardowa pula ODP.NET) | **Zerowa** (wykorzystuje istniejącą bazę i serwer) | **Natychmiastowa** (zapytanie czyta aktualny stan DB) | **Pełna** (szuka po NTWR, NAZW, NU01, PRD.NAZW) |
-| **Wariant 2: Indeks Pamięciowy SMB w Tle (In-Memory Trie / BackgroundService)** | **1 – 5 ms** | Średnie (~30-60 MB RAM na proces) | Niska (komponent C# `IHostedService` w Backendzie) | Wymaga cyklicznego odświeżania (opóźnienie indeksu 5-15 min) | Ograniczona (tylko fizyczne foldery SMB) |
-| **Wariant 3: Pełnotekstowy Silnik Oracle Text (`CTXSYS.CONTEXT`)** | **5 – 15 ms** | Niskie na backendzie, średnie w Oracle DB | Średnia (wymaga uprawnień DBA, indeksu `CONTEXT` i joba synchronizacji) | Wymaga `CTX_DDL.SYNC_INDEX` | **Pełna** (zaawansowane wyszukiwanie fleksyjne i fuzzy search) |
-| **Wariant 4: Osadzony Silnik Lucene.NET / SQLite FTS5** | **2 – 8 ms** | Średnie (~50-100 MB pamięci, plik indeksu na dysku lokalnym) | Średnia (konieczność budowy i utrzymania lokalnego indeksu na Maszynie 2) | Wymaga kolejki zdarzeń synchronizacji | **Pełna** |
-| **Wariant 5: Zewnętrzny Klaster Search Engine (Elasticsearch / Meilisearch)** | **2 – 10 ms** | Wysokie (wymaga dodatkowego serwera/kontenera w strefie LAN) | Wysoka (zarządzanie osobnym klastrem, pipeline ETL logstash/debezium) | Zależy od pipeline'u ETL | **Pełna** |
-| **Wariant 6: Optymalizacje Klienckie (Debounce 300ms + Autocomplete Dropdown)** | Oszczędność 80% ruchu API | Znikome | Zerowa | Natychmiastowa | Wspiera dowolny endpoint backendowy |
-
-#### Rekomendacja dla Architekta:
-Zatwierdzony i wdrożony został **Model Trójstopniowy (Wariant 1 + RAM Cache + Optymalizacje Klienckie)**:
-1. **Stopień 1 — Zapytanie do B-Tree Indeksów Oracle (`/api/fs/products/search`):**
-   Baza Oracle wykonuje zoptymalizowane zapytanie z ograniczeniem `FETCH FIRST :limit ROWS ONLY` w czasie **10–15 ms**. Zapytanie przeszukuje jednocześnie: numer towaru `NTWR`, nazwę asortymentową `NAZW`, indeks `NU01` oraz nazwę producenta `PRD.NAZW`.
-2. **Stopień 2 — Bezpośrednie Mapowanie Ścieżki SMB (Direct SMB Jump):**
-   Dzięki deterministycznej strukturze repozytorium (`\{PRODUCENT}\{NTWR}_*`), po otrzymaniu listy pasujących indeksów backend odpytuje wyłącznie pojedynczy katalog producenta `Directory.EnumerateDirectories(Path.Combine(root, producer), $"{ntwr}*", SearchOption.TopDirectoryOnly)`. Zajmuje to **< 1 ms**, eliminując konieczność skanowania całego dysku sieciowego.
-3. **Stopień 3 — Suwakowy Cache RAM w .NET 9 (`IMemoryCache`):**
-   Powtarzalne zapytania oraz zapytania użytkowników w tym samym oknie czasowym są serwowane z pamięci podręcznej serwera w czasie **< 1 ms** bez generowania obciążenia bazy danych Oracle ani serwera plików SMB.
+### 2.2. Mechanizm Błędu
+1. W punkcie końcowym `GET /api/fs/raw` w pliku `PIM.Backend/Program.cs` zastosowano bezpośrednią interpolację ciągu znaków:
+   ```csharp
+   // BŁĘDNA IMPLEMENTACJA:
+   context.Response.Headers.Append("Content-Disposition", $"inline; filename=\"{Path.GetFileName(validatedPath)}\"");
+   ```
+2. Znak `0x0118` to wielka litera `'Ę'` (Unicode `U+0118` / dziesiętnie 280) w słowie `2433_ZDJĘCIE.png`.
+3. Standard protokołu HTTP/1.1 (**RFC 7230 §3.2.4: Header Field Values**) wymaga, aby nagłówki HTTP składały się wyłącznie z widzialnych znaków 7-bitowego US-ASCII (kody od `0x20` do `0x7E`).
+4. Serwer Kestrel w .NET 9 w metodzie `ValidateHeaderValueCharacters` bezwzględnie weryfikuje każdy bajt nagłówka. Wykrycie znaku spoza US-ASCII (kod > 127) skutkuje natychmiastowym rzuceniem `InvalidOperationException` przez `ThrowInvalidHeaderCharacter`.
+5. Wyjątek ten powodował przechwycenie błędu w bloku `catch (Exception ex)` i odesłanie do przeglądarki statusu `HTTP 500 Internal Server Error` z ciałem JSON `{"success": false, "message": "Błąd odczytu pliku z serwera...", "errorId": "..."}` zamiast strumienia pliku graficznego.
 
 ---
 
-## 📂 3. Zestawienie Zmodyfikowanych i Nowych Plików
+## 🛠️ 3. Zastosowane Rozwiązanie Architektoniczne (RFC 5987 / RFC 6266)
+
+Zgodnie ze standardami IETF:
+- **RFC 6266 ("Use of the Content-Disposition Header Field in HTTP")**
+- **RFC 5987 ("Character Set and Language Encoding for HTTP Header Field Parameters")**
+
+Prawidłowy nagłówek `Content-Disposition` dla plików zawierających znaki narodowe / diakrytyczne musi stosować mechanizm podwójnego parametru:
+1. `filename="<ascii_fallback>"` — bezpieczny fallback US-ASCII dla starszych klientów.
+2. `filename*=UTF-8''<percent_encoded_filename>` — pełna nazwa pliku zakodowana procentowo w UTF-8, odczytywana przez nowoczesne przeglądarki (Edge, Chrome, Firefox).
+
+Przykład prawidłowo sformatowanego nagłówka:
+```http
+Content-Disposition: inline; filename="2433_ZDJ_CIE.png"; filename*=UTF-8''2433_ZDJ%C4%98CIE.png
+```
+
+### 3.1. Implementacja w `PIM.Backend/Program.cs`
+Zastosowano sprawdzony typ platformowy `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` oraz metodę `SetHttpFileName`:
+
+```csharp
+// PIM.Backend/Program.cs (linie ~480-484)
+var contentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+contentDisposition.SetHttpFileName(Path.GetFileName(validatedPath));
+context.Response.Headers.ContentDisposition = contentDisposition.ToString();
+return Results.File(validatedPath, contentType: contentType, enableRangeProcessing: true);
+```
+
+### 3.2. Korzyści Wdrożonego Rozwiązania:
+- **100% legalny nagłówek US-ASCII:** Ciąg zwracany przez `contentDisposition.ToString()` zawiera wyłącznie kody ASCII z zakresu 0x20..0x7E, całkowicie eliminując wyjątek Kestrel `0x0118`.
+- **Pełne wsparcie dla polskich znaków:** Przeglądarka internetowa odczytuje `filename*=UTF-8''...` i prezentuje użytkownikowi oryginalną nazwę pliku z polskimi znakami (`2433_ZDJĘCIE.png`).
+- **Bezpieczeństwo Kestrel i Reverse Proxy:** Bramka `PIM.Frontend` (DMZ) bezpiecznie przekazuje poprawny nagłówek z backendu do klienta końcowego.
+
+---
+
+## 📂 4. Zestawienie Zmodyfikowanych i Zweryfikowanych Plików
 
 | Plik | Status | Opis zmian |
 | :--- | :--- | :--- |
-| `PIM.Backend/Models/FileSystemModels.cs` | Zmodyfikowany | • Zdefiniowano rekord DTO `ProductSearchResultDto(Ntwr, Name, Producer, IndexCode, RelativePath, FolderExists)` z pomocniczym akcesorem `Path => RelativePath`. |
-| `PIM.Backend/Services/FileSystemService.cs` | Zmodyfikowany | • Implementacja metody `SearchProducts(query, limit)` z walidacją frazy (2–64 znaki) i bezpiecznym limitem (Math.Clamp 1..100).<br/>• Bezpieczne sparametryzowane zapytanie SQL do tabel `TWR` i `PRD` w Oracle (`OracleParameter`).<br/>• Implementacja `ResolveProductFolderPath` z ochroną przed Path Traversal.<br/>• Implementacja buforowania w `IMemoryCache` (Sliding 5 min, Absolute 30 min, uwzględnienie `_cacheVersion`).<br/>• Implementacja mocka `SearchProductsMock` dla środowisk testowych i dev bez aktywnej bazy Oracle. |
-| `PIM.Backend/Services/AuthService.cs` | Zmodyfikowany | • Wdrożenie zasady **Fail-Safe Role Normalization** w `ValidateToken`: rola zdeserializowana z JWT jest ściśle weryfikowana i w przypadku jakiejkolwiek nieznanej wartości sprowadzana do `"user"`.<br/>• Gwarancja absolutnej niezmienności roli i tożsamości pracownika w ramach sesji. |
-| `PIM.Backend/Program.cs` | Zmodyfikowany | • Rejestracja nowego endpointu `GET /api/fs/products/search` z walidacją parametrów `q` oraz `limit`, ustrukturyzowaną obsługą wyjątków z unikalnym `errorId` i logowaniem w `ILogger`.<br/>• Potwierdzenie braku punktów końcowych umożliwiających zmianę roli w locie. |
-| `tests/BackendTests/Program.cs` | Zmodyfikowany | • Dodanie zestawu testów `TestBE_ROLE1_RoleImmutabilityAndSessionEnforcement` (niezmienność ról, odrzucenie modyfikacji payloadu JWT, fail-safe normalizacja roli).<br/>• Dodanie zestawu testów `TestBE_SEARCH_OPT1_FastProductSearchAndDirectSmbPath` (walidacja długości frazy, parametryzacja SQL, bezpośredni skok SMB, ochrona przed Path Traversal w nazwach producenta).<br/>• Dodanie zestawu testów `TestBE_SEARCH_CACHE1_RamSearchCache` (buforowanie RAM, identyczność referencyjna obiektów, niewrażliwość na wielkość liter, inwalidacja `ClearSearchCache`).<br/>• Zwiększenie liczby testów backendowych z 65 do **87 testów PASS**. |
-| `specs/tasks.json` | Zmodyfikowany | • Aktualizacja statusu zadań `BE-ROLE-1`, `BE-SEARCH-OPT-1` oraz `BE-SEARCH-CACHE-1` na `Completed`. |
-| `specs/TODO_AGENTS.md` | Zmodyfikowany | • Aktualizacja tabeli statusów zadań zespołu AI Dev Team v2.2.0. |
-| `TODO_AGENTS.md` | Zmodyfikowany | • Synchronizacja dokumentu zadań w korzeniu repozytorium. |
-| `specs/backend_report.md` | Zaktualizowany | • Niniejszy szczegółowy raport techniczny. |
+| `PIM.Backend/Program.cs` | Zmodyfikowany | • Zastąpiono ręczną interpolację nagłówka `Content-Disposition` bezpiecznym kodowaniem RFC 5987 / RFC 6266 przy użyciu `Microsoft.Net.Http.Headers.ContentDispositionHeaderValue` i `SetHttpFileName`.<br/>• Utrzymano ścisłą białą listę formatów inline (`inlineSafeExtensions`), nagłówki `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: no-store`. |
+| `tests/BackendTests/Program.cs` | Zmodyfikowany | • Zaktualizowano test `TestBE_RAW_ObslugaBledowStrumieniowania` pod kątem `ContentDispositionHeaderValue` i `SetHttpFileName`.<br/>• Dodano dedykowaną metodę testową `TestBE_RAW_NonAsciiHeaderEncoding()` weryfikującą brak znaków > 127 w nagłówku, obecność parametru `filename*=UTF-8''` oraz testującą wszystkie pliki z raportu awarii `blad_backend.txt` pod kątem zgodności z `IHeaderDictionary`. |
+| `specs/tasks.json` | Zaktualizowany | • Zaktualizowano status zadań `BE-IMAGE-PREVIEW-1` oraz `BE-IMAGE-TEST-1` na `Completed`. |
+| `specs/TODO_AGENTS.md` | Zaktualizowany | • Oznaczono zadania backendowe jako zrealizowane (`93/93 testów PASS`). |
+| `TODO_AGENTS.md` | Zaktualizowany | • Zsynchronizowano statusy w głównym dokumencie zadań zespołu AI. |
+| `specs/backend_report.md` | Utworzony/Zaktualizowany | • Niniejszy całościowy raport realizacji prac backendowych v2.3.0. |
 
 ---
 
-## 🔍 4. Szczegółowy Opis Implementacji Zadań Backendowych
+## 🛡️ 5. Przegląd i Potwierdzenie Wszystkich Wymagań Roli Backend Developera
 
-### 4.1. Zadanie BE-ROLE-1: Gwarancja Serwerowa Niezmienności Ról w Sesji
-- **Cel:** Zapewnienie, że rola użytkownika w trakcie sesji jest absolutnie niezmienna i nie może zostać zmanipulowana przez nagłówki, zapytania URL ani ciało żądań HTTP.
-- **Implementacja:**
-  1. W `AuthService.ValidateToken` odczytujemy pole `role` z payloadu JWT, po czym dokonujemy ścisłej normalizacji:
-     ```csharp
-     string rawRole = root.TryGetProperty("role", out var rProp) ? (rProp.GetString() ?? "user") : "user";
-     string role = string.Equals(rawRole, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "user";
-     ```
-     Nawet w przypadku spreparowania tokenu z rolą typu `"superadmin"`, `"root"` czy `"moderator"` system bezpiecznie sprowadza uprawnienia do roli `"user"`.
-  2. Wszelkie próby manipulacji samym ciągiem JWT (tampering) bez znajomości klucza `Backend:JwtSecret` są natychmiast odrzucane przez stałoczasową weryfikację sygnatury HMAC-SHA256 (`CryptographicOperations.FixedTimeEquals`).
-  3. Kontekst żądania `context.Items["User"]` przyjmuje wyłącznie zweryfikowaną instancję `AuthenticatedUser`, z której korzystają wszystkie endpointy biznesowe (`/upload`, `/archive`, `/ls`, `/meta`, `/raw`).
+Wszystkie wymagania architektoniczne i bezpieczeństwa przypisane do roli Senior Backend Developera w projekcie PIM pozostają w pełni zaimplementowane, utwardzone i aktywne:
 
-### 4.2. Zadanie BE-SEARCH-OPT-1: Endpoint Szybkiego Wyszukiwania `/api/fs/products/search`
-- **Cel:** Udostępnienie dedykowanego, błyskawicznego punktu końcowego wyszukującego towary w bazie Oracle i mapującego je na foldery dysku SMB.
-- **Implementacja w `Program.cs`:**
-  ```csharp
-  api.MapGet("/products/search", (HttpContext context, FileSystemService fs, string? q, int? limit) =>
-  {
-      if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2)
-      {
-          return Results.BadRequest(new { success = false, message = "Fraza wyszukiwania musi zawierać co najmniej 2 znaki." });
-      }
+1. **Poprawki kontrolerów i serwisów (`FileSystemService`, `FileUploadService`, `AuthService`):**
+   - W pełni asynchroniczny potok przetwarzania I/O z minimalnym narzutem pamięciowym.
+   - Szybkie wyszukiwanie towarów `GET /api/fs/products/search` oparte na zoptymalizowanym zapytaniu SQL do tabel `TWR` i `PRD` w Oracle z czasem odpowiedzi **< 20 ms**.
+   - Buforowanie RAM w `IMemoryCache` ze suwakowym czasem życia (Sliding 5 min, Absolute 30 min) i inwalidacją `ClearSearchCache()`.
 
-      try
-      {
-          int safeLimit = Math.Clamp(limit ?? 25, 1, 100);
-          var results = fs.SearchProducts(q.Trim(), safeLimit);
-          return Results.Ok(results);
-      }
-      catch (ArgumentException ex)
-      {
-          return Results.BadRequest(new { success = false, message = ex.Message });
-      }
-      catch (Exception ex)
-      {
-          var errorId = Guid.NewGuid().ToString("N")[..8];
-          app.Logger.LogError(ex, "Błąd szybkiego wyszukiwania towarów. Query={Query}, ErrorId={ErrorId}", q, errorId);
-          return Results.Json(new { success = false, message = $"Wystąpił błąd serwera podczas wyszukiwania towarów. Kod: {errorId}", errorId }, statusCode: StatusCodes.Status500InternalServerError);
-      }
-  });
-  ```
-- **Zabezpieczenie przed SQL Injection:** Zapytanie SQL do tabel `TWR` i `PRD` wykorzystuje parametry wiązane `new OracleParameter("q", cleanQuery)` oraz `new OracleParameter("limit", safeLimit)`. Żadne zmienne nie są sklejane w tekście zapytania.
-- **Bezpośredni skok SMB (Direct SMB Path Jump):**
-  Metoda `ResolveProductFolderPath` sprawdza wyłącznie podfolder danego producenta `Directory.EnumerateDirectories(prodFolder, $"{ntwr}*", SearchOption.TopDirectoryOnly)`. W przypadku wykrycia znaków traversalu (`..`, `/`, `\`) w nazwie producenta lub towaru funkcja natychmiast neutralizuje zagrożenie i zwraca flagę `exists = false`.
+2. **Walidacja ścieżek i autoryzacja zasobów BFLA (`FileSystemService.EnsureVisibleTo`):**
+   - Ochrona przed Path Traversal (`..`, `/`, `\`, znaki kontrolne) na poziomie `ValidateAndResolvePath` oraz parametru `query` w `/search`.
+   - Wymuszenie reguły BFLA dla roli `user`: natychmiastowy status `403 Forbidden` przy próbie dostępu do segmentu `ARCHIWUM`, skrótów 8.3 z tyldą (`~`) oraz plików luźnych na poziomie głównym i producenckim.
+   - Automatyczne filtrowanie listy plików w `GetDirectoryContents` i `SearchSubdirectories`.
 
-### 4.3. Zadanie BE-SEARCH-CACHE-1: Pamięć Podręczna RAM dla Wyszukiwarki
-- **Cel:** Drastyczne zmniejszenie obciążenia bazy danych Oracle oraz eliminacja opóźnień sieciowych dla powtarzalnych zapytań.
-- **Implementacja w `FileSystemService.cs`:**
-  ```csharp
-  var cacheKey = $"v{_cacheVersion}_product_search_{cleanQuery.ToLowerInvariant()}_{safeLimit}";
-  if (_cache.TryGetValue(cacheKey, out List<ProductSearchResultDto>? cached) && cached != null)
-  {
-      return cached;
-  }
+3. **Ochrona przed Account Lockout DoS (`AuthService`):**
+   - Zliczanie nieudanych logowań w oparciu o adres IP klienta z nagłówka `X-PIM-Client-IP` (przekazywanego z zaufanej bramki DMZ zabezpieczonej kluczem `X-API-Key`).
+   - Partycjonowanie blokady na poziomie `(IP, login)`: atak brute-force z jednego adresu IP nie blokuje użytkownika logującego się z innej stacji roboczej.
+   - Dedykowana, odizolowana instancja pamięci podręcznej z priorytetem `CacheItemPriority.NeverRemove` chroniąca przed atakami Cache Eviction DoS.
 
-  // Po wykonaniu zapytania i zmapowaniu ścieżek:
-  _cache.Set(cacheKey, results, new MemoryCacheEntryOptions
-  {
-      Size = 1,
-      SlidingExpiration = TimeSpan.FromMinutes(5),
-      AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30)
-  });
-  ```
-- **Inwalidacja pamięci podręcznej:** Włączenie prefiksu `v{_cacheVersion}` gwarantuje, że wywołanie `ClearSearchCache()` (np. po wgraniu nowego pliku lub archiwizacji) natychmiast unieważnia zbuforowane wyniki bez konieczności restartu aplikacji.
+4. **Sanityzacja wyjątków i globalna obsługa błędów (`errorId`):**
+   - Rejestracja `app.UseExceptionHandler` jako pierwszego middleware w potoku ASP.NET Core.
+   - Eliminacja wycieków wewnętrznych komunikatów wyjątków (`ex.Message`), typów wyjątków i śladów stosu (`StackTrace`) do klienta HTTP.
+   - Zwracanie uniwersalnego 8-znakowego identyfikatora błędu `errorId` w formacie JSON oraz korelacja ze szczegółowym wpisem w serwerowym `ILogger`.
+
+5. **Utwardzenie konfiguracji IIS (`web.config`) oraz Startup Guards (`Program.cs`):**
+   - Wykluczenie plików deweloperskich `appsettings.Development.json` i `appsettings.Example.json` oraz symboli `*.pdb` z kompilacji i publikacji produkcyjnej (`Release`).
+   - Startup Guards weryfikujące minimalne długości kluczy (`ApiKey >= 16`, `JwtSecret >= 32`) oraz natychmiast blokujące start aplikacji w środowisku innym niż Development przy wykryciu ciągów `DEV-ONLY`.
+   - Utwardzony `web.config`: `hostingModel="inprocess"`, wyłączenie `stdoutLogEnabled`, blokada nieznanych czasowników HTTP (dopuszczone wyłącznie GET, HEAD, POST), blokada plików `.pdb` i `.map`, usunięcie nagłówków `Server` i `X-Powered-By`, reguły `ipSecurity`.
+
+6. **Skanowanie uploadowanych plików przez Windows Defender / AMSI:**
+   - Zapis przesyłanych plików w katalogu kwarantanny z losową nazwą GUID.
+   - Weryfikacja sygnatury binarnych nagłówków Magic Bytes (PDF, PNG, JPG, TIFF).
+   - Dynamiczny skan antywirusowy bufora w pamięci przez Windows Antimalware Scan Interface (`AmsiScanner`).
+   - Blokada zapisu i natychmiastowe usunięcie pliku w przypadku wykrycia zagrożenia (status HTTP 422).
+   - Atomowe przeniesienie na docelowy udział SMB dopiero po pomyślnej weryfikacji.
+
+7. **Gwarancja serwerowa niezmienności ról w sesji (`BE-ROLE-1`):**
+   - Brak endpointów do zmiany lub eskalacji roli w locie.
+   - Rola użytkownika odczytywana wyłącznie z kryptograficznie zweryfikowanego podpisu JWT HMAC-SHA256.
+   - Mechanizm Fail-Safe Role Normalization: nieznane lub zmanipulowane role są automatycznie mapowane na bezpieczną rolę standardową `"user"`.
 
 ---
 
-## 🧪 5. Status Testów Automatycznych
+## 🧪 6. Wyniki Testów Automatycznych
 
-Zestaw testów automatycznych w projekcie `BackendTests` został rozbudowany o **22 nowe asercje bezpieczeństwa i poprawności biznesowej** (zwiększenie łącznej puli testów z 65 do **87 testów PASS**).
+Uruchomiono pełny zestaw testów bezpieczeństwa i poprawności biznesowej `BackendTests`:
 
-Polecenie uruchomienia testów:
 ```powershell
 dotnet run --project tests/BackendTests/BackendTests.csproj
 ```
 
-### Raport z Wykonania Testów (BackendTests):
+### Raport z Wykonania:
 ```
 ================================================================================
   PIM.Backend - ZESTAW TESTÓW BEZPIECZEŃSTWA (BE-1..8, BE-RAW, BE-SEARCH, BE-CACHE)
@@ -252,11 +222,18 @@ dotnet run --project tests/BackendTests/BackendTests.csproj
   [PASS] web.config zawiera restrykcję ipSecurity allowUnlisted='false'
 --- [BE-RAW-1] Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw (Q-05 / PDF Preview) ---
   [PASS] Odpowiedź /raw zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate
-  [PASS] Strumień pliku inline wysyła nagłówek Content-Disposition z nazwą pliku
+  [PASS] Strumień pliku inline bezpiecznie formatuje Content-Disposition przy użyciu SetHttpFileName (RFC 5987 / RFC 6266)
   [PASS] Brak pliku w /raw zwraca HTTP 404 z obiektem JSON zamiast pustej odpowiedzi
   [PASS] Błędy I/O lub awarie serwera w /raw są logowane z identyfikatorem errorId i zwracają HTTP 500
   [PASS] GetMimeType poprawnie identyfikuje pliki PDF jako application/pdf
   [PASS] ValidateAndResolvePath(..., mustExist: true) rzuca FileNotFoundException na brakującym pliku
+--- [BE-IMAGE-1] Bezpieczne kodowanie nagłówka Content-Disposition ze znakami non-ASCII (RFC 5987) ---
+  [PASS] Wygenerowany nagłówek Content-Disposition nie zawiera znaków spoza US-ASCII (ochrona przed błędem Kestrel 0x0118)
+  [PASS] Nagłówek zawiera poprawny parametr filename*=UTF-8'' z kodowaniem procentowym polskiego znaku 'Ę' (%C4%98)
+  [PASS] Nagłówek definiuje dyspozycję inline
+  [PASS] Wszystkie pliki z blad_backend.txt generują nagłówki w 100% zgodne z US-ASCII (brak char > 127)
+  [PASS] Wszystkie pliki z blad_backend.txt zawierają parametr RFC 5987 filename*=UTF-8''
+  [PASS] Nagłówki dla wszystkich plików z blad_backend.txt są bezpiecznie akceptowane przez IHeaderDictionary
 --- [BE-SEARCH-1] Blokada Path Traversal w wyszukiwarce /api/fs/search (S-01) ---
   [PASS] Endpoint /search w Program.cs weryfikuje sekwencje '..', '\', '/' w parametrze query
   [PASS] FastSearchDirectory wymusza kotwicę canonicalRoot zapobiegającą wyjściu poza korzeń zasobów
@@ -293,37 +270,40 @@ dotnet run --project tests/BackendTests/BackendTests.csproj
   [PASS] Wywołanie ClearSearchCache() poprawnie inwaliduje bufor wyszukiwarki towarów
 
 ================================================================================
-  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (87 passed, 0 failed)
+  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (93 passed, 0 failed)
 ================================================================================
 ```
 
 ---
 
-## 🚀 6. Instrukcja Uruchomienia i Weryfikacji
+## 🚀 7. Instrukcja Uruchomienia i Weryfikacji
 
-### 6.1. Kompilacja i Testy Automatyczne
+### 7.1. Kompilacja Rozwiązania (.NET 9)
 ```powershell
-# 1. Kompilacja całego rozwiązania (.NET 9)
 dotnet build C:\Gemini\PIM\PIM.sln
+```
+*Oczekiwany wynik: Kompilacja powiodła się. 0 błędów, 0 ostrzeżeń.*
 
-# 2. Uruchomienie zestawu testów backendowych (87 testów)
+### 7.2. Uruchomienie Zestawów Testów Automatycznych
+```powershell
+# Testy backendowe (93 asercje bezpieczeństwa i poprawności biznesowej)
 dotnet run --project C:\Gemini\PIM\tests\BackendTests\BackendTests.csproj
 
-# 3. Uruchomienie zestawu testów frontendowych (93 testy)
+# Testy frontendowe (112 asercji poprawności i bezpieczeństwa klienta SPA)
 dotnet run --project C:\Gemini\PIM\tests\FrontendTests\FrontendTests.csproj
 ```
 
-### 6.2. Publikacja Produkcyjna na Serwerze IIS
+### 7.3. Publikacja Produkcyjna na Serwerze IIS (Maszyna 2 - LAN Backend)
 ```powershell
 dotnet publish C:\Gemini\PIM\PIM.Backend\PIM.Backend.csproj -c Release -o C:\Publish\PIM.Backend
 ```
 
 Weryfikacja katalogu publikacji:
-- `appsettings.Development.json` oraz `appsettings.Example.json` są automatycznie wykluczane.
-- Brak plików symboli deweloperskich `*.pdb` (`DebugType = none`).
-- Plik `web.config` zawiera reguły `ipSecurity` i `requestFiltering`.
+1. Brak plików `appsettings.Development.json` oraz `appsettings.Example.json`.
+2. Brak plików symboli `*.pdb` (`DebugType = none`).
+3. Plik `web.config` jest obecny z regułami blokady czasowników i `ipSecurity`.
 
-### 6.3. Wymagane Zmienne Środowiskowe w Puli IIS (`PIM_Backend_Pool`)
+### 7.4. Wymagane Zmienne Środowiskowe Puli Aplikacji (`PIM_Backend_Pool`)
 - `ASPNETCORE_ENVIRONMENT` = `Production`
 - `Backend__ApiKey` = `<Silny_Klucz_256bit_Wspolny_Z_Frontendem>`
 - `Backend__JwtSecret` = `<Silny_Klucz_HMAC_SHA256_Min_32_Znaki>`
@@ -336,7 +316,7 @@ Weryfikacja katalogu publikacji:
 
 ---
 
-## 📌 Podsumowanie dla Pozostałych Ról Zespołu AI
+## 🏁 Podsumowanie dla Zespołu AI
 
-- **Frontend Developer:** Nowy endpoint `GET /api/fs/products/search?q={query}&limit={limit}` jest w pełni wdrożony, zbuforowany i zintegrowany w bramce reverse proxy. Zwraca obiekty JSON zawierające `ntwr`, `name`, `producer`, `indexCode`, `relativePath` oraz `folderExists`. Gotowy do podpięcia pod debounced input (300 ms) w `app.js`.
-- **Claude Code QA (READ-ONLY):** Całość logiki backendowej v2.2.0 została zaimplementowana, utwardzona i zweryfikowana zestawem 87 testów jednostkowych i integracyjnych (100% PASS). Kod jest gotowy do pełnego audytu bezpieczeństwa OWASP / BFLA.
+- **Frontend Developer:** Błąd `HTTP 500` w `/raw` dla plików ze zdjęciami zawierającymi polskie znaki diakrytyczne został trwale wyeliminowany po stronie serwera. Nagłówek `Content-Disposition` jest w 100% zgodny z ASCII i standardem RFC 5987 / RFC 6266.
+- **Claude Code QA (READ-ONLY):** Całość logiki backendowej v2.3.0 kompiluje się czysto, przechodzi 93 testy automatyczne (100% PASS), a wygenerowane nagłówki są w pełni odporne na błędy Kestrel `0x0118`. Kod jest gotowy do audytu bezpieczeństwa i zatwierdzenia go-live.
