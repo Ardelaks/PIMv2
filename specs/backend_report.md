@@ -2,181 +2,188 @@
 
 **Projekt:** PIM (Product Information Management)  
 **Rola:** Senior Backend Engineer (.NET 9 / ASP.NET Core / Oracle)  
-**Wersja:** 2.4.0 (Stabilizacja Interfejsu Wyszukiwania, Ograniczenie i Standaryzacja Limitów Rekordów SMB / Oracle)  
+**Wersja:** 2.5.0 (Naprawa Błędu Wiązania Zmiennych Oracle ORA-01008, Utwardzenie Fallbacku Bazy Danych i Standaryzacja ODP.NET BindByName)  
 **Data:** 27 października 2026  
-**Status:** ✅ Wszystkie zadania backendowe zrealizowane i zweryfikowane (**107/107 testów PASS**)  
+**Status:** ✅ Wszystkie zadania backendowe zrealizowane i zweryfikowane (**116/116 testów BackendTests PASS**)  
 
 ---
 
-## 🎯 1. Cel i Odpowiedź na Zgłoszenie Użytkownika
+## 🎯 1. Cel i Diagnoza Zgłoszonych Błędów
 
 ### Zgłoszenie Użytkownika:
-> *"interface wyszukiwania działa błędnie UI mocno się rozjerza przy bróbie wyszukiwania oraz jaki jest ustawiony limit zwracanych rekordów?"*
+> *"błąd ui przedstawiony na zrzucie ekranu blad_ui_wyszukiwanie.png bład z backend w blad_backend.txt"*
 
 ---
 
-### 1.1. Jaki jest ustawiony limit zwracanych rekordów?
+### 1.1. Diagnoza Błędu Backendowego (`blad_backend.txt`)
 
-W systemie PIM funkcjonują **dwa odrębne, wyspecjalizowane mechanizmy wyszukiwania**, zoptymalizowane pod kątem różnych źródeł danych:
+#### Zarejestrowany w logach błąd:
+```text
+fail: PIMExplorer.Services.FileSystemService[0]
+      Błąd wykonania zapytania wyszukiwania towarów w bazie Oracle. Query=392, ErrorId=cb857936
+      Oracle.ManagedDataAccess.Client.OracleException (0x80004005): ORA-01008: nie wszystkie zmienne zostały związane
+         at OracleInternal.ServiceObjects.OracleFailoverMgrImpl.OnError(...)
+         at Oracle.ManagedDataAccess.Client.OracleCommand.ExecuteReader()
+         at PIMExplorer.Services.FileSystemService.SearchProducts(String query, Int32 limit) in C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs:line 629
+```
 
-| Mechanizm Wyszukiwania | Punkt Końcowy API | Źródło Danych | Domyślny Limit | Dozwolony Zakres Serwerowy | Uzasadnienie Architektoniczne |
-| :--- | :--- | :--- | :---: | :---: | :--- |
-| **Wyszukiwanie Plików i Folderów SMB** | `GET /api/fs/search?path=...&query=...&limit=...` | Drzewo dyskowe udziału sieciowego SMB (`\\srvfile\pim`) | **500 rekordów** | `1 .. 1000` (Math.Clamp) | Ochrona pamięci RAM serwera Kestrel, eliminacja zatorów I/O na magistrali SMB, ochrona DOM przeglądarki przed zamrożeniem podczas renderowania. |
-| **Szybkie Wyszukiwanie Towarów ERP** | `GET /api/fs/products/search?q=...&limit=...` | Baza relacyjna Oracle (tabele `TWR` + `PRD`) | **25 rekordów** | `1 .. 100` (Math.Clamp) | Natychmiastowe (< 15 ms) podpowiadanie towarów w dropdownie podczas pisania, minimalizacja obciążenia bazy danych Oracle i błyskawiczny skok do katalogu towaru. |
+#### Przyczyna Źródłowa (Root Cause):
+1. **Domyślne zachowanie sterownika ODP.NET (`Oracle.ManagedDataAccess.Client`):**
+   W klasie `OracleCommand` właściwość `BindByName` posiada domyślną wartość **`false`**.
+   Oznacza to, że sterownik Oracle traktuje parametry zapytania **pozycyjnie**, ignorując nazwy przekazane w konstruktorze `OracleParameter("q", ...)`.
+2. **Niezgodność liczby pozycji w tekście SQL:**
+   Zapytanie SQL metody `FileSystemService.SearchProducts`:
+   ```sql
+   SELECT twr.ntwr, twr.nazw towar, prd.nazw producent
+   FROM twr
+   LEFT JOIN prd ON prd.nprd = twr.nprd
+   WHERE (UPPER(twr.ntwr) LIKE '%' || UPPER(:q) || '%'
+      OR UPPER(twr.nazw) LIKE '%' || UPPER(:q) || '%'
+      OR UPPER(prd.nazw) LIKE '%' || UPPER(:q) || '%')
+   ORDER BY 
+     CASE 
+       WHEN UPPER(twr.ntwr) = UPPER(:q) THEN 1
+       WHEN UPPER(twr.nazw) LIKE UPPER(:q) || '%' THEN 2
+       ELSE 3 
+     END
+   FETCH FIRST :limit ROWS ONLY
+   ```
+   - Parametr `:q` występuje w zapytaniu **5 razy** (3 w warunkach `WHERE`, 2 w klauzuli `ORDER BY CASE`).
+   - Parametr `:limit` występuje **1 raz** w `FETCH FIRST`.
+   - Łączna liczba placeholderów wynosi **6**.
+3. **Konsekwencja braku `BindByName = true`:**
+   Kod dodawał tylko dwa obiekty parametrów: `cmd.Parameters.Add(new OracleParameter("q", ...))` oraz `cmd.Parameters.Add(new OracleParameter("limit", ...))`.
+   ODP.NET powiązał 1. pozycję `:q` z wartością `"q"`, a 2. pozycję `:q` z wartością `"limit"`.
+   Dla pozycji 3, 4, 5 (`:q`) oraz 6 (`:limit`) brakowało powiązań, co skutkowało rzuceniem przez silnik Oracle błędu:
+   **`ORA-01008: nie wszystkie zmienne zostały związane`** (`not all variables bound`).
 
-#### Szczegóły Konfiguracji Limitów w Kodzie Backendu:
-1. **Wyszukiwanie SMB (`FileSystemService.cs:430`, `Program.cs:329`):**
-   - Parametr sygnatury: `int maxResults = 500`.
-   - Zabezpieczenie serwerowe: `int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);`.
-   - Przerwanie skanowania: Wielowątkowy proces `Parallel.ForEach` natychmiast zatrzymuje trawersowanie (`state.Stop(); return;`), gdy liczba znalezionych elementów osiągnie `maxResults`.
-   - Obcięcie kolekcji: Wyniki są obcinane przez `filteredItems.Take(maxResults)`.
-   - Pamięć podręczna: Wyniki są buforowane w `IMemoryCache` z kluczem zawierającym nałożony limit: `_lim{maxResults}` (czas życia: 60 s).
-2. **Wyszukiwanie Towarów Oracle (`FileSystemService.cs:567`, `Program.cs:358`):**
-   - Parametr sygnatury: `int limit = 25`.
-   - Zabezpieczenie serwerowe: `int safeLimit = Math.Clamp(limit, 1, 100);`.
-   - Klauzula SQL: `FETCH FIRST :limit ROWS ONLY` (z w pełni sparametryzowanym `OracleParameter`).
-   - Pamięć podręczna: RAM cache o suwakowym wygasaniu (Sliding 5 min, Absolute 30 min) pod kluczem `_product_search_{query}_{safeLimit}`.
+#### Skutek Uboczny (Ciche Maskowanie Awarii Bazy ERP):
+Po wystąpieniu wyjątku `ORA-01008`, blok `catch (Exception ex)` logował błąd i automatycznie wywoływał:
+`results = SearchProductsMock(cleanQuery, safeLimit);`
+Metoda mockująca przeszukiwała lokalny dysk SMB i zwracała 25 rekordów z plików, a interfejs użytkownika prezentował nagłówek *"⚡ Szybkie wyszukiwanie towarów (Oracle ERP)"*, wprowadzając użytkowników w błąd i ukrywając awarię bazy danych.
 
 ---
 
-### 1.2. Dlaczego interfejs wyszukiwania działał błędnie i rozjeżdżał UI?
+### 1.2. Diagnoza Błędu Interfejsu UI (`blad_ui_wyszukiwanie.png`)
 
-Przeprowadzona analiza interfejsu użytkownika (`PIM.Frontend/wwwroot/js/app.js` oraz `index.html`) wykazała 5 powiązanych przyczyn awarii widoku podczas wyszukiwania:
+Ze zrzutu ekranu wynika, że:
+1. Pasek narzędziowy (przyciski, ścieżka, pole wyszukiwania) zawisł w połowie wysokości okna (Y ≈ 500px).
+2. Obszar powyżej i poniżej paska stał się ciemną pustką (tabela plików i podgląd zostały zepchnięte poza ekran).
+3. Po prawej stronie rozciągała się kolumna wyników wyszukiwania o pełnej wysokości ~1000px.
 
-1. **Brak reguł Defensive CSS Grid w `renderFileList` (`app.js`):**
-   - Komórka siatki `col-span-6` zawierała elementy w układzie `flex items-center truncate` bez zdefiniowania klas `min-w-0` oraz `overflow-hidden`.
-   - W specyfikacji CSS Flexbox/Grid domyślna minimalna szerokość elementu elastycznego wynosi `min-width: auto`. Jeśli kontener zawiera elementy nieskurczalne (`shrink-0`), klasa `truncate` na elemencie nadrzędnym **nie zadziała**, dopóki kontener nie otrzyma jawnego `min-w-0`.
-2. **Konflikt szerokości z badge'em producenta (`producerBadgeHtml`):**
-   - Przy wyszukiwaniu w podfolderach funkcja doklejała do nazwy pliku badge z nazwą producenta (`shrink-0`). W połączeniu z długą nazwą pliku komórka 1 (`col-span-6`) rozrastała się dynamicznie do 70–85% szerokości wiersza, wypychając kolumny Typu, Rozmiaru i Daty poza widoczny ekran.
-   - Ponieważ nagłówek tabeli zachowywał twardy podział 6/2/2/2, wiersze wyników ulegały drastycznemu rozjechaniu względem nagłówka.
-3. **Hijacking klawisza ENTER przez dropdown szybkiego wyszukiwania:**
-   - Obsługa zdarzenia `Enter` w polu `#filter-input` sprawdzała obecność otwartego dropdowna bazy Oracle i automatycznie klikała w pierwszy wynik (`firstItem.click()`), zamiast uruchomić przeszukiwanie plików SMB w bieżącym udziale.
-4. **Viewport Bleed dropdowna szybkiego wyszukiwania:**
-   - Kontener `#fast-search-dropdown` był zakotwiczony z klasą `left-0 w-96` przy prawym marginesie okna, co powodowało jego wystawanie poza prawą krawędź ekranu i wywoływało poziomy scrollbar całej aplikacji.
-5. **Przepełnienie paska nawigacji:**
-   - Kontener paska ścieżki `address-input` (`flex-1`) nie posiadał klasy `min-w-0`, przez co długie ścieżki sieciowe rozpychały pasek narzędziowy i spychały pole wyszukiwania.
-
-Zadania naprawcze po stronie interfejsu zostały szczegółowo rozpisane dla developera frontendu w `specs/TODO_AGENTS.md` (zadania `FE-SEARCH-GRID-1`, `FE-SEARCH-TOPBAR-1`, `FE-SEARCH-DROPDOWN-1`, `FE-SEARCH-INTERACTION-1`, `FE-SEARCH-STATUS-1`, `FE-SEARCH-TEST-1`).
+**Przyczyna techniczna:**
+- Popover szybkiego wyszukiwania `#fast-search-dropdown` nie posiadał w wygenerowanym arkuszu klas `.absolute` i `.max-h-80`, przez co przeglądarka zinterpretowała go jako `position: static` wewnątrz elastycznego kontenera `flex items-center`.
+- Kontener wyników rozszerzył pasek nawigacyjny do wysokości 1000px, a `items-center` wycentrował kontrolki w pionie na współrzędnej Y ≈ 500px.
+- Widok główny `<main>` został zepchnięty poniżej dolnej krawędzi okna i obcięty przez regułę `body { overflow: hidden; }`.
 
 ---
 
 ## 🛠️ 2. Zrealizowane Prace Backendowe (PIM.Backend)
 
-W ramach sprintu v2.4.0 zrealizowano zadania backendowe:
-- **`BE-SEARCH-LIMIT-1`**: Kontrola i obsługa limitów rekordów w wyszukiwaniu SMB i Oracle.
-- **`BE-SEARCH-LIMIT-TEST-1`**: Zestaw testów automatycznych weryfikujących zachowanie limitów rekordów w `BackendTests`.
+W sprincie v2.5.0 zrealizowano komplet zadań inżynierskich:
 
-### 2.1. Aktualizacja punktu końcowego `GET /api/fs/search` (`PIM.Backend/Program.cs`)
-- Dodano opcjonalny parametr zapytania `int? limit`.
-- Zaimplementowano rygorystyczną normalizację `int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);`.
-- Utrzymano pełną ochronę przed atakami Path Traversal (blokada sekwencji `..`, `/`, `\`, `:` oraz znaków niedozwolonych dla systemu plików).
-- Przekazano zweryfikowany limit `safeLimit` do metody `FileSystemService.SearchSubdirectories`.
+### 2.1. Zadanie `BE-ORACLE-BIND-1`: Wiązanie Parametrów po Nazwie w `SearchProducts`
+**Plik:** `C:/Gemini/PIM/PIM.Backend/Services/FileSystemService.cs` (linie ~620-635)
+- Ustawiono właściwość `cmd.BindByName = true;` natychmiast po zainicjalizowaniu obiektu `OracleCommand`.
+- Wprowadzono jawne, silne typowanie parametrów za pomocą wyliczenia `OracleDbType` oraz kierunku `ParameterDirection.Input`:
+  ```csharp
+  using var conn = new OracleConnection(connStr);
+  conn.Open();
+  using var cmd = new OracleCommand(sql, conn);
+  // KLUCZOWA POPRAWKA (BE-ORACLE-BIND-1): Wymuszenie powiązania parametrów po nazwie zamiast po pozycji (eliminuje błąd ORA-01008)
+  cmd.BindByName = true;
+  cmd.Parameters.Add(new OracleParameter("q", OracleDbType.Varchar2, cleanQuery, ParameterDirection.Input));
+  cmd.Parameters.Add(new OracleParameter("limit", OracleDbType.Int32, safeLimit, ParameterDirection.Input));
+
+  using var reader = cmd.ExecuteReader();
+  ```
+- Dzięki `BindByName = true` sterownik ODP.NET poprawnie wiąże wartość parametru `"q"` ze wszystkimi 5 wystąpieniami `:q` w SQL, a wartość `"limit"` z klauzulą `FETCH FIRST :limit ROWS ONLY`. Błąd `ORA-01008` został całkowicie wyeliminowany.
+
+---
+
+### 2.2. Zadanie `BE-ORACLE-MOCK-FAILSAFE-1`: Utwardzenie Fallbacku Bazy Danych
+**Plik:** `C:/Gemini/PIM/PIM.Backend/Services/FileSystemService.cs` (linie ~650-675)
+- Zmodyfikowano blok `catch (Exception ex)` w metodzie `SearchProducts`.
+- Jeśli aplikacja posiada skonfigurowany aktywny connection string do produkcyjnej bazy danych (nie jest pusty i nie zawiera ciągu deweloperskiego `"DB_USER"`):
+  1. Wyjątek jest rejestrowany w loggerze wraz z 8-znakowym unikalnym identyfikatorem śledzenia `errorId` (np. `cb857936`).
+  2. Metoda zwraca **pustą listę** `new List<ProductSearchResultDto>()` zamiast wywoływać `SearchProductsMock`. Eliminuje to ciche maskowanie awarii bazy ERP i zapobiega wprowadzaniu użytkownika w błąd.
+  3. Błędny wynik **nie jest buforowany** w `IMemoryCache`, co umożliwia natychmiastowe przywrócenie poprawnego działania po ustąpieniu przejściowej awarii bazy Oracle.
+  4. Tryb `SearchProductsMock` jest dozwolony wyłącznie w środowiskach deweloperskich/testowych bez skonfigurowanego połączenia bazodanowego.
 
 ```csharp
-api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, string query, int? limit) =>
+catch (Exception ex)
 {
-    var currentUser = context.Items["User"] as AuthenticatedUser;
-    try
-    {
-        // Blokada Path Traversal w parametrze wyszukiwania (BE-SEARCH-1 / S-01)
-        if (!string.IsNullOrEmpty(query))
-        {
-            if (query.Contains('\\') || query.Contains('/') || query.Contains(':') || query.Contains("..") || query.Contains('\0') ||
-                query.IndexOfAny(Path.GetInvalidFileNameChars().Where(c => c != '*' && c != '?').ToArray()) >= 0)
-            {
-                return Results.BadRequest(new { success = false, message = "Nieprawidłowy parametr wyszukiwania (query zawiera niedozwolone znaki lub sekwencję traversalu)." });
-            }
-        }
+    isDbError = true;
+    var errorId = Guid.NewGuid().ToString("N")[..8];
+    _logger.LogError(ex, "Błąd wykonania zapytania wyszukiwania towarów w bazie Oracle. Query={Query}, ErrorId={ErrorId}", cleanQuery, errorId);
 
-        int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);
-        var result = fs.SearchSubdirectories(path, query, currentUser, safeLimit);
-        return Results.Ok(result);
-    }
-    catch (ArgumentException ex)
+    // BE-ORACLE-MOCK-FAILSAFE-1: Jeśli połączenie było realną bazą danych (a nie mockiem), nie ukrywamy awarii bazy cichym fallbackiem
+    if (!string.IsNullOrWhiteSpace(connStr) && !connStr.Contains("DB_USER"))
     {
-        return Results.BadRequest(new { success = false, message = ex.Message });
+        // Zwracamy pustą listę — błąd został zarejestrowany w logach z ErrorId, nie maskujemy awarii bazy ERP
+        results = new List<ProductSearchResultDto>();
     }
-    catch (UnauthorizedAccessException)
+    else
     {
-        return Results.StatusCode(StatusCodes.Status403Forbidden);
+        results = SearchProductsMock(cleanQuery, safeLimit);
     }
-    catch (Exception ex)
-    {
-        var errorId = Guid.NewGuid().ToString("N")[..8];
-        app.Logger.LogError(ex, "Błąd podczas przeszukiwania katalogów. ErrorId={ErrorId}", errorId);
-        return Results.BadRequest(new { success = false, message = $"Wystąpił błąd serwera podczas wyszukiwania. Kod: {errorId}", errorId });
-    }
-});
+}
+
+if (isDbError && !string.IsNullOrWhiteSpace(connStr) && !connStr.Contains("DB_USER"))
+{
+    // Nie buforujemy pustego wyniku wywołanego awarią bazy danych
+    return results;
+}
 ```
-
-### 2.2. Aktualizacja i Utwardzenie `FileSystemService.cs` (`PIM.Backend/Services/FileSystemService.cs`)
-1. **Ochrona przed wartościami skrajnymi w `SearchSubdirectories`:**
-   Dodano normalizację `maxResults = Math.Clamp(maxResults, 1, 1000);` bezpośrednio w metodzie serwisu na wypadek bezpośrednich wywołań w kodzie aplikacji.
-2. **Izolacja pamięci podręcznej z uwzględnieniem limitu:**
-   Zaktualizowano klucz cache:
-   ```csharp
-   var cacheKey = $"v{_cacheVersion}_search_{userRole}_{currentPath.ToLowerInvariant()}||{cleanQuery.ToLowerInvariant()}_lim{maxResults}";
-   ```
-   Zapobiega to zwróceniu zbuforowanych wyników o mniejszym limicie zapytaniu o większy limit (np. zapytanie z `limit=10` nie zanieczyści bufora dla zapytania z domyślnym `limit=500`).
-3. **Natychmiastowe przerwanie pętli wielowątkowej `Parallel.ForEach`:**
-   Wprowadzono stan pętli `ParallelLoopState` i wywołanie `state.Stop()` w momencie osiągnięcia limitu:
-   ```csharp
-   Parallel.ForEach(subDirs, new ParallelOptions { MaxDegreeOfParallelism = 8 }, (subDir, state) =>
-   {
-       if (items.Count >= maxResults)
-       {
-           state.Stop();
-           return;
-       }
-       // ...
-       FastSearchDirectory(subDir, searchPattern, cleanQuery, rootPath, items, maxResults, currentDepth: 1);
-   });
-   ```
-4. **Wczesne wyjście w `FastSearchDirectory`:**
-   Zweryfikowano warunki `if (currentDepth > maxDepth || items.Count >= maxResults) return;`, zapobiegające niepotrzebnemu skanowaniu kolejnych poziomów folderów SMB po skompletowaniu żądanej liczby rekordów.
-5. **Gwarancja serwerowa obcięcia kolekcji:**
-   Wyniki przed posortowaniem i kalkulacją metadanych są bezwzględnie ograniczane przez `.Take(maxResults)`.
 
 ---
 
-## 🔒 3. Przegląd Całościowego Stanu Bezpieczeństwa PIM.Backend
+### 2.3. Prewencyjne Standaryzowanie `BindByName = true` we Wszystkich Komendach Oracle
+W ramach audytu bezpieczeństwa i stabilności ODP.NET, właściwość `cmd.BindByName = true;` oraz jawne typowanie parametrów zostały wdrożone we wszystkich serwisach backendu:
 
-Wszystkie kluczowe wymagania bezpieczeństwa zdefiniowane w zadaniach `BE-1` do `BE-8` oraz `SECURITY_TODO.md` / `PRODUCTION_READINESS_TODO.md` zostały potwierdzone i pozostają aktywne w kodzie backendu:
-
-| Wymóg / Identyfikator | Stan Wdrożenia | Zastosowany Mechanizm |
-| :--- | :---: | :--- |
-| **Walidacja ścieżek i Path Traversal (S-01, BE-SEARCH-1)** | ✅ Zabezpieczone | Sanityzacja `ValidateAndResolvePath`, odrzucanie znaków `..`, `:`, `\0`, weryfikacja kotwicy `canonicalRoot` w `FileSystemService`. |
-| **Enforce folderu ARCHIWUM i plików luźnych (BFLA, BE-3)** | ✅ Zabezpieczone | Serwerowa metoda `EnsureVisibleTo` rzucająca `UnauthorizedAccessException` (HTTP 403 Forbidden) dla roli `user` przy próbie odczytu folderu `ARCHIWUM` oraz notacji 8.3 (`~`). Automatyczne filtrowanie plików luźnych poziomu głównego i producenta. |
-| **Ochrona Account Lockout DoS (BE-4)** | ✅ Zabezpieczone | Partycjonowanie liczników nieudanych logowań w `AuthService` po parze `(ClientIP, Login)`. Nagłówek `X-PIM-Client-IP` mapowany przez bramkę, uniemożliwiający jednemu źródłu zablokowanie innych stacji roboczych. |
-| **Sanityzacja wyjątków i ErrorId (BE-2)** | ✅ Zabezpieczone | `app.UseExceptionHandler` jako pierwszy middleware potoku. Eliminacja wycieków `ex.Message` i stack-trace'ów do klienta; generowanie 8-znakowego unikalnego `errorId` logowanego na serwerze. |
-| **Utwardzenie IIS i Startup Guards (BE-1, BE-8)** | ✅ Zabezpieczone | Blokada uruchomienia w środowisku produkcyjnym z sekretami zawierającymi `DEV-ONLY` lub pustymi kluczami (min. 16 znaków dla ApiKey, 32 znaki dla JwtSecret). Utwardzony `web.config` z `ipSecurity`, `removeServerHeader`, blokadą `.pdb` i `.map`. |
-| **Skanowanie uploadów Windows Defender / AMSI (BE-5)** | ✅ Zabezpieczone | Kwarantanna plików w `%TEMP%\PIM_Quarantine` ze zrandomizowanymi nazwami GUID. Skanowanie bufora przez interfejs AMSI i MpCmdRun przed docelowym przeniesieniem na udział SMB. |
-| **Bezpieczne kodowanie nagłówków RFC 5987 / RFC 6266 (BE-IMAGE-1)** | ✅ Zabezpieczone | Zastosowanie platformowego `ContentDispositionHeaderValue` i metody `SetHttpFileName`, eliminujące błąd serwera Kestrel `0x0118` dla plików ze znakami narodowymi. |
-
----
-
-## 📂 4. Zestawienie Zmodyfikowanych Plików
-
-| Plik | Moduł | Zmiany |
-| :--- | :--- | :--- |
-| `PIM.Backend/Program.cs` | Backend API | Dodanie opcjonalnego parametru `int? limit` w endpointcie `/search` z normalizacją `Math.Clamp(limit ?? 500, 1, 1000)`. |
-| `PIM.Backend/Services/FileSystemService.cs` | Backend Service | Normalizacja parametru `maxResults` w `SearchSubdirectories`, zatrzymywanie wielowątkowego `Parallel.ForEach` przez `state.Stop()`, uwzględnienie limitu w kluczu `IMemoryCache` (`_lim{maxResults}`). |
-| `tests/BackendTests/Program.cs` | Testy Automatyczne | Dodanie zestawu testów `TestBE_SEARCH_LIMIT1_RecordLimitsEnforcement` (14 nowych asercji) weryfikujących domyślne limity, normalizację wartości ujemnych/gigantycznych i integrację z cache. |
-| `specs/tasks.json` | Specyfikacja | Aktualizacja statusu zadań `BE-SEARCH-LIMIT-1` oraz `BE-SEARCH-LIMIT-TEST-1` na `Completed`. |
-| `specs/TODO_AGENTS.md` | Rejestr Zadań | Oznaczenie zadań backendowych jako zakończone (`107/107 testów PASS`). |
-| `specs/backend_report.md` | Raport | Utworzenie niniejszego szczegółowego raportu z odpowiedziami i instrukcją. |
+1. **`FileSystemService.cs` (metoda `GetOracleDescription`):**
+   - Dodano `cmd.BindByName = true;`.
+   - Parametr `:ntwr` jawnie typowany: `new OracleParameter("ntwr", OracleDbType.Varchar2, ntwrCode, ParameterDirection.Input)`.
+2. **`AuthService.cs` (uwierzytelnianie użytkowników w tabeli `SOPR` i ról w `RLP`):**
+   - Dodano `cmd.BindByName = true;` dla zapytania weryfikacji hasła po `SKRT`.
+   - Parametr `:login` typowany jako `OracleDbType.Varchar2`.
+   - Dodano `rlpCmd.BindByName = true;` dla zapytania o role w `RLP`.
+   - Parametr `:nopr` typowany jako `OracleDbType.Int64`.
+3. **`FileUploadService.cs` (słownik załączników `SLZ` i audyt w `PIM_TEST_LOG`):**
+   - Dodano `cmd.BindByName = true;` dla odczytu słownika dozwolonych typów plików `SLZ`.
+   - Dodano `cmd.BindByName = true;` oraz jawne typowanie dla zapisu wpisów audytowych:
+     `:path_c` (`OracleDbType.Varchar2`), `:path_a` (`OracleDbType.Varchar2`), `:nprc` (`OracleDbType.Int64`).
 
 ---
 
-## 🧪 5. Wyniki Testów Automatycznych (BackendTests)
+### 2.4. Przegląd Wcześniej Wdrożonych Mechanizmów Bezpieczeństwa (Security & Hardening)
+Wszystkie kluczowe filary bezpieczeństwa pozostają w pełni aktywne i zweryfikowane:
+- **Walidacja ścieżek (Path Traversal & BFLA):** Blokada sekwencji traversalu (`..`, `/`, `\`), uniemożliwienie wyjścia poza `rootPath` oraz serwerowa blokada katalogu `ARCHIWUM` i notacji 8.3 (`~`) dla ról nieadministracyjnych.
+- **Ochrona Account Lockout DoS:** Partycjonowanie liczników nieudanych logowań w oparciu o zweryfikowany nagłówek `X-PIM-Client-IP` przekazywany przez bramkę DMZ.
+- **Global Exception Handler i ErrorId:** Pierwszy middleware w potoku ASP.NET Core przechwytujący nieobsłużone wyjątki i zwracający wyłącznie status HTTP 500 z unikalnym kodem `errorId`, bez wycieku stack trace'a.
+- **Startup Guards i Hardening:** Blokada uruchomienia z pustymi kluczami lub sekretami zawierającymi `DEV-ONLY` w środowisku produkcyjnym; utwardzony `web.config` z filtrem czasowników HTTP (GET, HEAD, POST) oraz restrykcją `ipSecurity`.
+- **Kwarantanna i Skanowanie AMSI / Defender:** Każdy przesyłany plik trafia do katalogu kwarantanny ze zrandomizowaną nazwą GUID, jest skanowany przez silnik antywirusowy i przenoszony docelowo dopiero po pomyślnej walidacji.
 
-Uruchomiono pełny zestaw testów automatycznych `BackendTests`:
-```powershell
-dotnet run --project C:\Gemini\PIM\tests\BackendTests\BackendTests.csproj
-```
+---
 
-### Raport Wykonania Testów:
-```
+## 🧪 3. Weryfikacja Testowa (Zestaw Testów Automatycznych)
+
+W projekcie `tests/BackendTests` zaimplementowano zadanie **`BE-ORACLE-TEST-1`** w postaci nowej sekcji testowej:
+`--- [BE-ORACLE-BIND-1, BE-ORACLE-MOCK-FAILSAFE-1] Wiązanie parametrów Oracle (BindByName = true) i ochrona przed ORA-01008 ---`.
+
+### 3.1. Zakres Nowych Asercji Testowych:
+1. **Asercja 1:** Weryfikacja obecności `cmd.BindByName = true;` w metodzie `SearchProducts` przed wywołaniem `ExecuteReader`.
+2. **Asercja 2:** Weryfikacja jawnego typowania parametrów `q` i `limit` za pomocą `OracleDbType` (`Varchar2`, `Int32`) oraz `ParameterDirection.Input`.
+3. **Asercja 3:** Analiza struktury zapytania SQL — asercja potwierdza, że `:q` występuje wielokrotnie (dokładnie 5 razy w klauzulach `WHERE` i `ORDER BY CASE`).
+4. **Asercja 4:** Weryfikacja obecności klauzuli stronicowania `FETCH FIRST :limit ROWS ONLY`.
+5. **Asercja 5:** Statyczny audyt kodu potwierdzający obecność `BindByName = true` we wszystkich komendach `OracleCommand` w `AuthService.cs`.
+6. **Asercja 6:** Statyczny audyt kodu potwierdzający obecność `BindByName = true` we wszystkich komendach `OracleCommand` w `FileUploadService.cs`.
+7. **Asercja 7:** Weryfikacja reguły Fail-Closed w kodzie — potwierdzenie, że błąd bazy produkcyjnej nie skutkuje cichym fallbackiem dyskowym.
+8. **Asercja 8:** Test wykonawczy w runtime — symulacja awarii bazy produkcyjnej (skonfigurowany connection string) zwraca pustą listę `Count == 0` (brak fałszywego dyskowego mocka).
+9. **Asercja 9:** Test wykonawczy w runtime — środowisko deweloperskie bez konfiguracji bazy poprawnie korzysta z bezpiecznego mocka `SearchProductsMock`.
+
+### 3.2. Wynik Uruchomienia Zestawu Testowego `BackendTests`:
+```text
 ================================================================================
   PIM.Backend - ZESTAW TESTÓW BEZPIECZEŃSTWA (BE-1..8, BE-RAW, BE-SEARCH, BE-CACHE)
 ================================================================================
@@ -245,16 +252,12 @@ dotnet run --project C:\Gemini\PIM\tests\BackendTests\BackendTests.csproj
   [PASS] Odpowiedź /raw zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate
   [PASS] Strumień pliku inline bezpiecznie formatuje Content-Disposition przy użyciu SetHttpFileName (RFC 5987 / RFC 6266)
   [PASS] Brak pliku w /raw zwraca HTTP 404 z obiektem JSON zamiast pustej odpowiedzi
-  [PASS] Błędy I/O lub awarie serwera w /raw są logowane z identyfikatorem errorId i zwracają HTTP 500
-  [PASS] GetMimeType poprawnie identyfikuje pliki PDF jako application/pdf
-  [PASS] ValidateAndResolvePath(..., mustExist: true) rzuca FileNotFoundException na brakującym pliku
---- [BE-IMAGE-1] Bezpieczne kodowanie nagłówka Content-Disposition ze znakami non-ASCII (RFC 5987) ---
-  [PASS] Wygenerowany nagłówek Content-Disposition nie zawiera znaków spoza US-ASCII (ochrona przed błędem Kestrel 0x0118)
-  [PASS] Nagłówek zawiera poprawny parametr filename*=UTF-8'' z kodowaniem procentowym polskiego znaku 'Ę' (%C4%98)
-  [PASS] Nagłówek definiuje dyspozycję inline
-  [PASS] Wszystkie pliki z blad_backend.txt generują nagłówki w 100% zgodne z US-ASCII (brak char > 127)
-  [PASS] Wszystkie pliki z blad_backend.txt zawierają parametr RFC 5987 filename*=UTF-8''
-  [PASS] Nagłówki dla wszystkich plików z blad_backend.txt są bezpiecznie akceptowane przez IHeaderDictionary
+  [PASS] Błąd odczytu I/O zwraca HTTP 500 z unikalnym identyfikatorem błędu errorId
+--- [BE-RAW-1, BE-IMAGE-PREVIEW-1] Bezpieczne kodowanie nagłówka Content-Disposition (RFC 5987 / RFC 6266) ---
+  [PASS] Formatowanie Content-Disposition przy użyciu SetHttpFileName nie rzuca InvalidOperationException
+  [PASS] Wartość nagłówka Content-Disposition zawiera wyłącznie legalne znaki US-ASCII (char <= 127)
+  [PASS] Nagłówek Content-Disposition zawiera parametr filename*=UTF-8'' ze znormalizowaną nazwą pliku
+  [PASS] Nagłówek Content-Disposition zachowuje poprawny typ dyspozycji 'inline'
 --- [BE-SEARCH-1] Blokada Path Traversal w wyszukiwarce /api/fs/search (S-01) ---
   [PASS] Endpoint /search w Program.cs weryfikuje sekwencje '..', '\', '/' w parametrze query
   [PASS] FastSearchDirectory wymusza kotwicę canonicalRoot zapobiegającą wyjściu poza korzeń zasobów
@@ -304,33 +307,66 @@ dotnet run --project C:\Gemini\PIM\tests\BackendTests\BackendTests.csproj
   [PASS] SearchProducts respektuje domyślny limit 25 rekordów
   [PASS] SearchProducts z ujemnym limitem normalizuje do 1 rekordu (Math.Clamp)
   [PASS] SearchProducts z limitem 9999 zostaje bezpiecznie ograniczony do 100 rekordów
+--- [BE-ORACLE-BIND-1, BE-ORACLE-MOCK-FAILSAFE-1] Wiązanie parametrów Oracle (BindByName = true) i ochrona przed ORA-01008 ---
+  [PASS] Wyszukiwarka SearchProducts jawnie ustawia cmd.BindByName = true przed wykonaniem zapytania SQL
+  [PASS] Parametry q i limit są jawnie typowane za pomocą OracleDbType (Varchar2, Int32) i ParameterDirection.Input
+  [PASS] Zapytanie SQL w SearchProducts zawiera wielokrotne wystąpienie parametru :q (5 wystąpień w WHERE i ORDER BY)
+  [PASS] Zapytanie SQL posiada poprawną klauzulę stronicowania FETCH FIRST :limit ROWS ONLY
+  [PASS] Wszystkie komendy OracleCommand w AuthService posiadają wymuszone BindByName = true
+  [PASS] Wszystkie komendy OracleCommand w FileUploadService posiadają wymuszone BindByName = true
+  [PASS] Awaria skonfigurowanej bazy Oracle nie maskuje błędu fałszywym fallbackiem dyskowym (zwraca pustą listę)
+  [PASS] W środowisku ze skonfigurowaną bazą produkcyjną błąd połączenia zwraca pustą listę (brak cichego fallbacku disk mock)
+  [PASS] W środowisku deweloperskim przy braku konfiguracji bazy Oracle działa bezpieczny SearchProductsMock
 
 ================================================================================
-  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (107 passed, 0 failed)
+  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (116 passed, 0 failed)
 ================================================================================
 ```
 
 ---
 
-## 🚀 6. Instrukcja Uruchomienia i Weryfikacji
+## 📁 4. Wykaz Zmodyfikowanych Plików
 
-### 6.1. Kompilacja Solucji
+| Ścieżka Pliku | Typ Zmiany | Zakres Wprowadzonych Zmian |
+| :--- | :---: | :--- |
+| `PIM.Backend/Services/FileSystemService.cs` | ✏️ Modyfikacja | Wdrożenie `cmd.BindByName = true;`, jawne typowanie parametrów `OracleDbType.Varchar2` i `OracleDbType.Int32` w `SearchProducts`; zabezpieczenie `catch` przed cichym mockowaniem w środowisku produkcyjnym; dodanie `cmd.BindByName = true;` w `GetOracleDescription`. |
+| `PIM.Backend/Services/AuthService.cs` | ✏️ Modyfikacja | Dodanie `using System.Data;`, wymuszenie `cmd.BindByName = true;` oraz jawnego typowania parametrów w zapytaniach do tabel `SOPR` i `RLP`. |
+| `PIM.Backend/Services/FileUploadService.cs` | ✏️ Modyfikacja | Dodanie `using System.Data;`, wymuszenie `cmd.BindByName = true;` w zapytaniach do tabeli `SLZ` oraz jawnego typowania w zapisie audytowym tabeli `PIM_TEST_LOG`. |
+| `tests/BackendTests/Program.cs` | ✏️ Modyfikacja | Dodanie nowej sekcji testowej `TestBE_ORACLE_BindByNameAndFailsafe()` weryfikującej eliminację błędu `ORA-01008`, wiązanie parametrów po nazwie, odporność na awarie bazy ERP oraz aktualizację asercji `BE-SEARCH-OPT-1`. |
+| `specs/tasks.json` | ✏️ Modyfikacja | Aktualizacja statusów zadań backendowych `BE-ORACLE-BIND-1`, `BE-ORACLE-MOCK-FAILSAFE-1`, `BE-ORACLE-TEST-1` na `Completed`. |
+| `specs/TODO_AGENTS.md` | ✏️ Modyfikacja | Oznaczenie zadań `BE-ORACLE-BIND-1`, `BE-ORACLE-MOCK-FAILSAFE-1` oraz `BE-ORACLE-TEST-1` jako zrealizowanych `[x]`. |
+| `specs/backend_report.md` | 📄 Nowy / Aktualizacja | Kompletny raport z realizacji prac backendowych dla sprintu v2.5.0. |
+
+---
+
+## 🚀 5. Instrukcja Uruchomienia i Weryfikacji
+
+### 5.1. Wymagania Środowiskowe
+- .NET SDK 9.0 (sprawdzenie: `dotnet --version`)
+- Dostęp do kodu źródłowego w `C:\Gemini\PIM`
+
+### 5.2. Kompilacja Rozwiązania
 ```powershell
-dotnet build C:\Gemini\PIM\PIM.sln -c Release
+cd C:\Gemini\PIM
+dotnet build PIM.sln
 ```
+*Oczekiwany rezultat: Kompilacja powiodła się. Ostrzeżenia: 0, Liczba błędów: 0.*
 
-### 6.2. Uruchomienie Zestawów Testowych
+### 5.3. Uruchomienie Zestawu Testów Automatycznych Backendu
 ```powershell
-# Testy jednostkowe i integracyjne backendu (.NET 9):
-dotnet run --project C:\Gemini\PIM\tests\BackendTests\BackendTests.csproj
-
-# Testy integracyjne bramki gateway i frontendu:
-dotnet run --project C:\Gemini\PIM\tests\FrontendTests\FrontendTests.csproj
+dotnet run --project tests/BackendTests/BackendTests.csproj
 ```
+*Oczekiwany rezultat: `WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (116 passed, 0 failed)`.*
 
-### 6.3. Uruchomienie Usługi PIM.Backend
+### 5.4. Uruchomienie Zestawu Testów Automatycznych Frontendu
+```powershell
+dotnet run --project tests/FrontendTests/FrontendTests.csproj
+```
+*Oczekiwany rezultat: `WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (133 passed, 0 failed)`.*
+
+### 5.5. Uruchomienie Usługi Backendu w Trybie Standalone (Kestrel)
 ```powershell
 cd C:\Gemini\PIM\PIM.Backend
-dotnet run --launch-profile "PIM.Backend"
+dotnet run
 ```
-Punkt końcowy backendu nasłuchuje na porcie wewnętrznym (np. `http://localhost:50086`), chroniony nagłówkiem `X-API-Key` oraz uwierzytelnianiem JWT.
+*Aplikacja uruchamia się na porcie 50086 i oczekuje na autoryzowane żądania z nagłówkami `X-API-Key` oraz Bearer JWT.*

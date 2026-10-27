@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -61,6 +62,7 @@ public class FileUploadService
 
                 string query = "SELECT NAZW FROM SLZ WHERE KLCZ = 'ZLNGRTWR'";
                 using var cmd = new OracleCommand(query, conn);
+                cmd.BindByName = true;
                 using var reader = cmd.ExecuteReader();
 
                 while (reader.Read())
@@ -653,9 +655,10 @@ public class FileUploadService
 
             string query = $"INSERT INTO {auditTable}(DATA, PATH_C, PATH_A, NPRC) VALUES (SYSDATE, :path_c, :path_a, :nprc)";
             using var cmd = new OracleCommand(query, conn);
-            cmd.Parameters.Add(new OracleParameter("path_c", pathC));
-            cmd.Parameters.Add(new OracleParameter("path_a", pathA));
-            cmd.Parameters.Add(new OracleParameter("nprc", nprc));
+            cmd.BindByName = true;
+            cmd.Parameters.Add(new OracleParameter("path_c", OracleDbType.Varchar2, pathC, ParameterDirection.Input));
+            cmd.Parameters.Add(new OracleParameter("path_a", OracleDbType.Varchar2, pathA, ParameterDirection.Input));
+            cmd.Parameters.Add(new OracleParameter("nprc", OracleDbType.Int64, nprc, ParameterDirection.Input));
 
             cmd.ExecuteNonQuery();
             _logger.LogInformation("Zapisano wpis audytowy w tabeli Oracle {AuditTable}: PATH_C={PathC}, PATH_A={PathA}, NPRC={Nprc}", auditTable, pathC, pathA, nprc);

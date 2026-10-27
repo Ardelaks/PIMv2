@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -314,7 +315,8 @@ public class AuthService
 
             string query = "SELECT SKRT, STRN, NOPR FROM SOPR WHERE UPPER(SKRT) = UPPER(:login)";
             using var cmd = new OracleCommand(query, conn);
-            cmd.Parameters.Add(new OracleParameter("login", login.Trim()));
+            cmd.BindByName = true;
+            cmd.Parameters.Add(new OracleParameter("login", OracleDbType.Varchar2, login.Trim(), ParameterDirection.Input));
 
             using var reader = cmd.ExecuteReader();
             if (reader.Read())
@@ -338,7 +340,8 @@ public class AuthService
                     // Pobieramy konkretne role (NRLE) użytkownika zamiast COUNT(*) (F-22)
                     string rlpQuery = "SELECT DISTINCT NRLE FROM RLP WHERE NPRC = :nopr AND NRLE IN (168, 167)";
                     using var rlpCmd = new OracleCommand(rlpQuery, conn);
-                    rlpCmd.Parameters.Add(new OracleParameter("nopr", noprValue));
+                    rlpCmd.BindByName = true;
+                    rlpCmd.Parameters.Add(new OracleParameter("nopr", OracleDbType.Int64, noprValue, ParameterDirection.Input));
 
                     var assignedRoles = new HashSet<int>();
                     using (var rlpReader = rlpCmd.ExecuteReader())

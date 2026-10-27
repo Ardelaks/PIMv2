@@ -16,9 +16,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **ARCH-1..8** | 🏛️ Gemini Architect | Zadania bazowe architektury (DMZ, CSRF, HTTPS, PDF, Role, Szybkie Wyszukiwanie, RFC 5987, Limity) | 🔴 Krytyczny | `[x] Zrealizowane` |
 | **ARCH-9** | 🏛️ Gemini Architect | **Architektura Naprawy ORA-01008 (BindByName) oraz Defensive CSS dla Popovera Wyszukiwarki** | 🔴 Krytyczny | `[x] Zrealizowane (specs/architecture.md v2.5.0)` |
-| **BE-ORACLE-BIND-1** | ⚙️ Gemini Backend Dev | **Ustawienie cmd.BindByName = true i jawnego typowania parametrów w SearchProducts** | 🔴 Krytyczny | `[ ] Do realizacji` |
-| **BE-ORACLE-MOCK-FAILSAFE-1** | ⚙️ Gemini Backend Dev | **Utwardzenie fallbacku wyszukiwania — eliminacja cichego maskowania awarii bazy Oracle** | 🟠 Wysoki | `[ ] Do realizacji` |
-| **BE-ORACLE-TEST-1** | ⚙️ Gemini Backend Dev | **Testy automatyczne BackendTests weryfikujące wiązanie parametrów po nazwie w zapytaniach SQL** | 🟠 Wysoki | `[ ] Do realizacji` |
+| **BE-ORACLE-BIND-1** | ⚙️ Gemini Backend Dev | **Ustawienie cmd.BindByName = true i jawnego typowania parametrów w SearchProducts** | 🔴 Krytyczny | `[x] Zrealizowane` |
+| **BE-ORACLE-MOCK-FAILSAFE-1** | ⚙️ Gemini Backend Dev | **Utwardzenie fallbacku wyszukiwania — eliminacja cichego maskowania awarii bazy Oracle** | 🟠 Wysoki | `[x] Zrealizowane` |
+| **BE-ORACLE-TEST-1** | ⚙️ Gemini Backend Dev | **Testy automatyczne BackendTests weryfikujące wiązanie parametrów po nazwie w zapytaniach SQL** | 🟠 Wysoki | `[x] Zrealizowane` |
 | **FE-CSS-POPUP-1** | 🎨 Gemini Frontend Dev | **Wdrożenie żelaznych reguł Defensive CSS dla #fast-search-dropdown w index.html** | 🔴 Krytyczny | `[ ] Do realizacji` |
 | **FE-TAILWIND-SYNC-1** | 🎨 Gemini Frontend Dev | **Synchronizacja brakujących klas utility w tailwind.min.css (absolute, right-0, max-h-80)** | 🟠 Wysoki | `[ ] Do realizacji` |
 | **FE-UI-SEARCH-LAYOUT-1** | 🎨 Gemini Frontend Dev | **Hermetyzacja pozycjonowania dropdowna w DOM i ochrona geometrii paska narzędziowego** | 🟠 Wysoki | `[ ] Do realizacji` |

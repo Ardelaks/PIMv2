@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -618,13 +619,16 @@ public class FileSystemService
                   END
                 FETCH FIRST :limit ROWS ONLY";
 
+            bool isDbError = false;
             try
             {
                 using var conn = new OracleConnection(connStr);
                 conn.Open();
                 using var cmd = new OracleCommand(sql, conn);
-                cmd.Parameters.Add(new OracleParameter("q", cleanQuery));
-                cmd.Parameters.Add(new OracleParameter("limit", safeLimit));
+                // KLUCZOWA POPRAWKA (BE-ORACLE-BIND-1): Wymuszenie powiązania parametrów po nazwie zamiast po pozycji (eliminuje błąd ORA-01008)
+                cmd.BindByName = true;
+                cmd.Parameters.Add(new OracleParameter("q", OracleDbType.Varchar2, cleanQuery, ParameterDirection.Input));
+                cmd.Parameters.Add(new OracleParameter("limit", OracleDbType.Int32, safeLimit, ParameterDirection.Input));
 
                 using var reader = cmd.ExecuteReader();
                 var rootPath = GetHardcodedRootPath();
@@ -649,9 +653,26 @@ public class FileSystemService
             }
             catch (Exception ex)
             {
+                isDbError = true;
                 var errorId = Guid.NewGuid().ToString("N")[..8];
                 _logger.LogError(ex, "Błąd wykonania zapytania wyszukiwania towarów w bazie Oracle. Query={Query}, ErrorId={ErrorId}", cleanQuery, errorId);
-                results = SearchProductsMock(cleanQuery, safeLimit);
+
+                // BE-ORACLE-MOCK-FAILSAFE-1: Jeśli połączenie było realną bazą danych (a nie mockiem), nie ukrywamy awarii bazy cichym fallbackiem
+                if (!string.IsNullOrWhiteSpace(connStr) && !connStr.Contains("DB_USER"))
+                {
+                    // Zwracamy pustą listę — błąd został zarejestrowany w logach z ErrorId, nie maskujemy awarii bazy ERP
+                    results = new List<ProductSearchResultDto>();
+                }
+                else
+                {
+                    results = SearchProductsMock(cleanQuery, safeLimit);
+                }
+            }
+
+            if (isDbError && !string.IsNullOrWhiteSpace(connStr) && !connStr.Contains("DB_USER"))
+            {
+                // Nie buforujemy pustego wyniku wywołanego awarią bazy danych
+                return results;
             }
         }
 
@@ -906,7 +927,8 @@ public class FileSystemService
             conn.Open();
 
             using var cmd = new OracleCommand(query, conn);
-            cmd.Parameters.Add(new OracleParameter("ntwr", ntwrCode));
+            cmd.BindByName = true;
+            cmd.Parameters.Add(new OracleParameter("ntwr", OracleDbType.Varchar2, ntwrCode, ParameterDirection.Input));
 
             using var reader = cmd.ExecuteReader();
             if (reader.Read())

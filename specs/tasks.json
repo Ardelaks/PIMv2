@@ -296,7 +296,7 @@
         {
             "id": "BE-ORACLE-BIND-1",
             "priority": "Critical",
-            "status": "Pending",
+            "status": "Completed",
             "title": "Naprawa wiązania nazwanych zmiennych Oracle (cmd.BindByName = true) w SearchProducts",
             "description": "Wymuszenie cmd.BindByName = true oraz jawnego typowania parametrów (OracleDbType.Varchar2, OracleDbType.Int32) w FileSystemService.SearchProducts. Eliminacja błędu ORA-01008 wynikającego z domyślnego wiązania pozycyjnego ODP.NET przy wielokrotnym wystąpieniu parametru :q w zapytaniu SQL.",
             "files": [
@@ -312,7 +312,7 @@
         {
             "id": "BE-ORACLE-MOCK-FAILSAFE-1",
             "priority": "High",
-            "status": "Pending",
+            "status": "Completed",
             "title": "Utwardzenie logiki fallbacku wyszukiwania i eliminacja cichego maskowania awarii bazy Oracle",
             "description": "Modyfikacja obsługi błędów w FileSystemService.SearchProducts: jeśli connection string do bazy Oracle jest skonfigurowany i nie jest mockiem, awaria bazy danych jest logowana z unikalnym errorId, a metoda nie zwraca fałszywych wyników ze skanowania dysku udających bazę ERP, lecz zwraca pustą listę lub informuje o niedostępności bazy.",
             "files": [
@@ -327,7 +327,7 @@
         {
             "id": "BE-ORACLE-TEST-1",
             "priority": "High",
-            "status": "Pending",
+            "status": "Completed",
             "title": "Rozszerzenie testów automatycznych BackendTests o weryfikację wiązania parametrów Oracle i odporności na ORA-01008",
             "description": "Dodanie testów jednostkowych i symulacji w tests/BackendTests/Program.cs sprawdzających: obecność cmd.BindByName = true w kodzie FileSystemService.cs, analizę zapytań SQL z powtórzonymi parametrami pod kątem wiązania nazwanego oraz zachowanie dla fraz z polskimi znakami i znakami specjalnymi.",
             "files": [

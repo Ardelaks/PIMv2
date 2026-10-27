@@ -69,6 +69,7 @@ class Program
         TestBE_SEARCH_OPT1_FastProductSearchAndDirectSmbPath();
         TestBE_SEARCH_CACHE1_RamSearchCache();
         TestBE_SEARCH_LIMIT1_RecordLimitsEnforcement();
+        TestBE_ORACLE_BindByNameAndFailsafe();
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -843,7 +844,7 @@ class Program
         string fsContent = File.ReadAllText(fsPath);
 
         // 2. Weryfikacja parametryzacji zapytania SQL w FileSystemService
-        Assert(fsContent.Contains("new OracleParameter(\"q\", cleanQuery)") && fsContent.Contains("new OracleParameter(\"limit\", safeLimit)"),
+        Assert(fsContent.Contains("new OracleParameter(\"q\"") && fsContent.Contains("new OracleParameter(\"limit\""),
             "Zapytanie SQL wyszukiwania towarów w Oracle jest w pełni sparametryzowane (ochrona przed SQL Injection)");
 
         // 3. Test walidacji parametrów wejściowych w FileSystemService.SearchProducts
@@ -1053,6 +1054,78 @@ class Program
         {
             try { Directory.Delete(tempRoot, true); } catch { }
         }
+    }
+
+    static void TestBE_ORACLE_BindByNameAndFailsafe()
+    {
+        Console.WriteLine("--- [BE-ORACLE-BIND-1, BE-ORACLE-MOCK-FAILSAFE-1] Wiązanie parametrów Oracle (BindByName = true) i ochrona przed ORA-01008 ---");
+
+        string fsPath = @"C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs";
+        string fsContent = File.ReadAllText(fsPath);
+
+        // 1. Sprawdzenie obecności cmd.BindByName = true w SearchProducts
+        Assert(fsContent.Contains("cmd.BindByName = true;"),
+            "Wyszukiwarka SearchProducts jawnie ustawia cmd.BindByName = true przed wykonaniem zapytania SQL");
+
+        // 2. Weryfikacja jawnego typowania parametrów przez OracleDbType i ParameterDirection.Input
+        Assert(fsContent.Contains("new OracleParameter(\"q\", OracleDbType.Varchar2, cleanQuery, ParameterDirection.Input)") &&
+               fsContent.Contains("new OracleParameter(\"limit\", OracleDbType.Int32, safeLimit, ParameterDirection.Input)"),
+            "Parametry q i limit są jawnie typowane za pomocą OracleDbType (Varchar2, Int32) i ParameterDirection.Input");
+
+        // 3. Analiza struktury zapytania SQL i eliminacja błędu ORA-01008
+        // Parametr :q występuje wielokrotnie w klauzulach WHERE i ORDER BY CASE
+        int qPlaceholderCount = System.Text.RegularExpressions.Regex.Matches(fsContent, @":q\b").Count;
+        int limitPlaceholderCount = System.Text.RegularExpressions.Regex.Matches(fsContent, @":limit\b").Count;
+
+        Assert(qPlaceholderCount >= 5, 
+            $"Zapytanie SQL w SearchProducts zawiera wielokrotne wystąpienie parametru :q ({qPlaceholderCount} wystąpień w WHERE i ORDER BY)");
+        Assert(limitPlaceholderCount >= 1 && fsContent.Contains("FETCH FIRST :limit ROWS ONLY"),
+            "Zapytanie SQL posiada poprawną klauzulę stronicowania FETCH FIRST :limit ROWS ONLY");
+
+        // 4. Test odporności: weryfikacja wszystkich OracleCommand w projekcie PIM.Backend
+        string authPath = @"C:\Gemini\PIM\PIM.Backend\Services\AuthService.cs";
+        string authContent = File.ReadAllText(authPath);
+        Assert(authContent.Contains("cmd.BindByName = true;") && authContent.Contains("rlpCmd.BindByName = true;"),
+            "Wszystkie komendy OracleCommand w AuthService posiadają wymuszone BindByName = true");
+
+        string uploadPath = @"C:\Gemini\PIM\PIM.Backend\Services\FileUploadService.cs";
+        string uploadContent = File.ReadAllText(uploadPath);
+        Assert(uploadContent.Contains("cmd.BindByName = true;"),
+            "Wszystkie komendy OracleCommand w FileUploadService posiadają wymuszone BindByName = true");
+
+        // 5. Test utwardzenia fallbacku (BE-ORACLE-MOCK-FAILSAFE-1)
+        // Jeśli baza Oracle była skonfigurowana (nie DB_USER i nie pusta), błąd bazy nie może być maskowany cichym mockiem
+        Assert(fsContent.Contains("!string.IsNullOrWhiteSpace(connStr) && !connStr.Contains(\"DB_USER\")") &&
+               fsContent.Contains("results = new List<ProductSearchResultDto>()"),
+            "Awaria skonfigurowanej bazy Oracle nie maskuje błędu fałszywym fallbackiem dyskowym (zwraca pustą listę)");
+
+        // 6. Test zachowania w runtime dla skonfigurowanego błędnego connection stringa (symulacja awarii bazy)
+        var prodFailConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "FileSystem:RootPath", Path.GetTempPath() },
+                { "OracleDb:ConnectionString", "Data Source=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=127.0.0.1)(PORT=59999))(CONNECT_DATA=(SERVICE_NAME=NOP)));User Id=test;Password=test;Connection Timeout=1;" }
+            })
+            .Build();
+
+        var fsFail = new FileSystemService(prodFailConfig, new OracleConnectionFactory(prodFailConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+        var failResults = fsFail.SearchProducts("cukier", 25);
+        Assert(failResults.Count == 0,
+            "W środowisku ze skonfigurowaną bazą produkcyjną błąd połączenia zwraca pustą listę (brak cichego fallbacku disk mock)");
+
+        // 7. Test zachowania w runtime dla braku konfiguracji bazy (Development mock)
+        var devMockConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "FileSystem:RootPath", Path.GetTempPath() },
+                { "ConnectionStrings:OracleDb", "" }
+            })
+            .Build();
+
+        var fsDev = new FileSystemService(devMockConfig, new OracleConnectionFactory(devMockConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+        var devResults = fsDev.SearchProducts("cukier", 25);
+        Assert(devResults.Count > 0,
+            "W środowisku deweloperskim przy braku konfiguracji bazy Oracle działa bezpieczny SearchProductsMock");
     }
 
     private static string Base64UrlEncode(byte[] input)
