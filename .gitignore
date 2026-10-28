@@ -372,8 +372,16 @@ appsettings.*.local.json
 
 # Python / AI Dev Team
 __pycache__/
+specs/
+tests/
+core/
+logs/
 *.pyc
 *.pyo
+*.md
+*.py
 logs/*.log
 venv/
 .venv/
+
+
