@@ -1,8 +1,8 @@
 {
   "project_name": "PIM (Product Information Management)",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "architecture_model": "Two-Tier IIS Deployment (DMZ Gateway + Internal LAN API)",
-  "target_objective": "Separacja dwóch trybów wyszukiwania (dedykowane okno Oracle ERP pod przyciskiem / vs klasyczne wyszukiwanie plików SMB) oraz naprawa błędu nawigacji i zablokowanego przycisku 'W górę' dla brakujących folderów towarowych z inteligentnym przekierowaniem do producenta",
+  "target_objective": "Przywrócenie pełnej spójności kodu i funkcjonalności Dual-Search po awarii Git, integracja BackendTests w solucji PIM.sln, domknięcie ochrony NTFS Alternate Data Streams (S-03), naprawa wyszukiwania w katalogu startowym (Q-08), naprawa startu Frontendu na IIS/loopback (Q-07) oraz wzmocnienie bezpieczeństwa i testów behawioralnych",
   "security_qa_mode": "READ_ONLY",
   "backend_tasks": [
     {
@@ -98,202 +98,232 @@
       ],
       "acceptance_criteria": [
         "Tokeny bez claimu 'exp' lub z podrobionym podpisem są bezwzględnie odrzucane",
-        "Czas ważności tokenu wynosi dokładnie 60 minut",
-        "Wylogowany token trafia na serwerową czarną listę w IMemoryCache"
+        "Czas ważności tokenu exp wynosi dokładnie 60 minut",
+        "Tokeny unieważnione w /api/fs/logout trafiają na czarną listę z priorytetem NeverRemove"
       ]
     },
     {
       "id": "BE-7",
       "priority": "High",
       "status": "Completed",
-      "title": "Eliminacja wycieków pełnych ścieżek fizycznych UNC",
-      "description": "Maskowanie fizycznej ścieżki udziału sieciowego za pomocą FormatRelativePath we wszystkich modelach DTO oraz usunięcie pola rootPath z odpowiedzi endpointu /version.",
+      "title": "Eliminacja wycieków pełnych ścieżek fizycznych UNC w API",
+      "description": "Zastąpienie zwracania pełnych ścieżek fizycznych sieciowego udziału dyskowego SMB ścieżkami relatywnymi w modelach FileItemDto, DirectoryListResult oraz UploadResult.",
       "files": [
         "PIM.Backend/Services/FileSystemService.cs",
         "PIM.Backend/Services/FileUploadService.cs",
-        "PIM.Backend/Program.cs"
+        "PIM.Backend/Models/FileSystemModels.cs"
       ],
       "acceptance_criteria": [
-        "Żadna odpowiedź API nie zawiera prefiksu fizycznego \\\\srvfile\\zasoby...",
-        "Endpoint /version zwraca wersję, datę budowania i limity bez fizycznej ścieżki rootPath"
+        "Żadna odpowiedź API nie zawiera prefiksu fizycznego \\\\srvfile\\zasoby\\...",
+        "Wszystkie ścieżki w JSON rozpoczynają się od backslasha i są relatywne do RootPath"
       ]
     },
     {
       "id": "BE-8",
       "priority": "High",
       "status": "Completed",
-      "title": "Utwardzenie konfiguracji IIS web.config",
-      "description": "Wdrożenie reguł requestFiltering (blokada czasowników innych niż GET, HEAD, POST, blokada plików .pdb i .map), usunięcie nagłówków serwera oraz restrykcja ipSecurity.",
+      "title": "Utwardzenie konfiguracji IIS web.config dla PIM.Backend",
+      "description": "Konfiguracja web.config z restrykcją czasowników HTTP (wyłącznie GET, HEAD, POST), blokadą rozszerzeń niebezpiecznych (.pdb, .map, .json), wyłączeniem nagłówków Server i X-Powered-By oraz regułą ipSecurity.",
       "files": [
         "PIM.Backend/web.config"
       ],
       "acceptance_criteria": [
-        "web.config blokuje nieznane metody HTTP (allowUnlisted='false')",
-        "web.config usuwa nagłówki Server i X-Powered-By",
-        "web.config zawiera restrykcję ipSecurity zezwalającą wyłącznie na komunikację z bramki"
+        "web.config blokuje czasowniki PUT, DELETE, TRACE, OPTIONS z kodem 405/403",
+        "Żądania do plików *.pdb są blokowane przez security filtering",
+        "Nagłówki identyfikujące serwer są usuwane z odpowiedzi"
       ]
     },
     {
       "id": "BE-RAW-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Obsługa błędów, nagłówki bezpieczeństwa i RFC 5987 w /api/fs/raw",
-      "description": "Zwracanie nagłówków Cache-Control: no-store, bezpieczne kodowanie Content-Disposition wg RFC 5987 / RFC 6266 oraz eliminacja pustych odpowiedzi przy braku pliku.",
+      "title": "Bezpieczne nagłówki i obsługa błędów podglądu w /api/fs/raw",
+      "description": "Zabezpieczenie serwowania plików inline nagłówkami no-store, nosniff, sandbox CSP, kodowaniem RFC 5987 dla znaków narodowych oraz logowaniem błędów z identyfikatorem errorId.",
       "files": [
         "PIM.Backend/Program.cs",
         "PIM.Backend/Services/FileSystemService.cs"
       ],
       "acceptance_criteria": [
-        "Endpoint /raw zwraca Cache-Control: no-store, no-cache, must-revalidate",
-        "Polskie znaki w nazwach plików są kodowane w nagłówku jako UTF-8 filename*",
-        "Brak pliku zwraca HTTP 404 z obiektem JSON z unikalnym errorId"
-      ]
-    },
-    {
-      "id": "BE-AUTH-ROLE-1",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Wymuszenie weryfikacji roli w tokenie JWT dla operacji modyfikujących",
-      "description": "Endpointy /upload i /archive pobierają rolę wyłącznie z kryptograficznie zweryfikowanego tokenu w HttpContext.Items['User'], odrzucając próby eskalacji uprawnień.",
-      "files": [
-        "PIM.Backend/Program.cs"
-      ],
-      "acceptance_criteria": [
-        "Operacje uploadu i archiwizacji wymagają roli 'admin' zweryfikowanej z tokenu",
-        "Użytkownik o roli 'user' otrzymuje bezwzględny status HTTP 403 Forbidden"
-      ]
-    },
-    {
-      "id": "BE-SEARCH-OPT-1",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Endpoint szybkiego wyszukiwania towarów /api/fs/products/search",
-      "description": "Rejestracja endpointu wyszukiwania towarów w bazie Oracle ERP z łączeniem tabel twr i prd oraz weryfikacją folderu SMB przez ResolveProductFolderPath.",
-      "files": [
-        "PIM.Backend/Program.cs",
-        "PIM.Backend/Services/FileSystemService.cs"
-      ],
-      "acceptance_criteria": [
-        "GET /api/fs/products/search przyjmuje parametr q (min 2 znaki) i limit",
-        "Zapytanie SQL jest w pełni sparametryzowane i odporne na SQL Injection",
-        "Odpowiedź zawiera NTWR, nazwę, producenta, relativePath i wskaźnik folderExists"
+        "Endpoint /api/fs/raw dodaje Cache-Control: no-store, no-cache, must-revalidate",
+        "Brak pliku zwraca HTTP 404 w formacie JSON z kodem errorId",
+        "Błędy I/O zwracają HTTP 500 z kodem errorId"
       ]
     },
     {
       "id": "BE-SEARCH-CACHE-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Pamięć podręczna RAM dla wyszukiwarki towarów",
-      "description": "Buforowanie wyników wyszukiwania towarów w IMemoryCache z czasem wygasania (Sliding 5 min, Absolute 30 min) oraz inwalidacja po operacjach uploadu i archiwizacji.",
+      "title": "Pamięć podręczna RAM Cache dla wyszukiwarki towarów Oracle",
+      "description": "Buforowanie wyników wyszukiwania towarów w IMemoryCache z suwakowym czasem wygasania 5 minut i absolutnym 30 minut dla zminimalizowania obciążenia bazy danych Oracle.",
       "files": [
         "PIM.Backend/Services/FileSystemService.cs"
       ],
       "acceptance_criteria": [
-        "Drugie zapytanie o tę samą frazę zwraca dane z pamięci RAM w czasie < 1 ms",
-        "ClearSearchCache poprawnie inwaliduje bufor po zmianach w strukturze plików"
+        "Powtórne zapytanie o ten sam towar zwraca zbuforowaną listę z pamięci RAM",
+        "Klucz bufora uwzględnia znormalizowaną frazę i limit wyników",
+        "Metoda ClearSearchCache() poprawnie czyści bufor"
       ]
     },
     {
       "id": "BE-SEARCH-LIMIT-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Ścisła kontrola limitów rekordów w wyszukiwaniu SMB i Oracle",
-      "description": "Wymuszenie Math.Clamp na parametrach limit we wszystkich endpointach wyszukiwania (/search do max 1000, /products/search do max 100).",
+      "title": "Ścisła kontrola limitów rekordów w wyszukiwaniu Oracle i SMB",
+      "description": "Normalizacja parametrów limitu wyszukiwania za pomocą Math.Clamp (Oracle: 1..100, domyślnie 25; SMB: 1..1000, domyślnie 500) oraz przerywanie przeszukiwania Parallel.ForEach po osiągnięciu progu.",
       "files": [
         "PIM.Backend/Program.cs",
         "PIM.Backend/Services/FileSystemService.cs"
       ],
       "acceptance_criteria": [
-        "Endpoint /search domyślnie ogranicza wyniki do 500 rekordów",
-        "Przekazanie ujemnego lub gigantycznego limitu zostaje bezpiecznie znormalizowane"
+        "Zapytania o ujemne limity lub gigantyczne wartości są bezpiecznie obcinane",
+        "Wyszukiwanie dyskowe zatrzymuje eksplorację po osiągnięciu zadanego limitu"
       ]
     },
     {
       "id": "BE-ORACLE-BIND-1",
       "priority": "Critical",
       "status": "Completed",
-      "title": "Wymuszenie cmd.BindByName = true i jawnego typowania parametrów w ODP.NET",
-      "description": "Eliminacja błędu ORA-01008 w FileSystemService.SearchProducts poprzez ustawienie cmd.BindByName = true oraz jawne określenie OracleDbType.Varchar2 i OracleDbType.Int32.",
+      "title": "Wiązanie parametrów Oracle po nazwie (BindByName=true) - eliminacja ORA-01008",
+      "description": "Wymuszenie cmd.BindByName = true oraz jawnego typowania OracleDbType dla wszystkich OracleCommand w FileSystemService, AuthService i FileUploadService w celu eliminacji błędu ORA-01008.",
       "files": [
-        "PIM.Backend/Services/FileSystemService.cs"
+        "PIM.Backend/Services/FileSystemService.cs",
+        "PIM.Backend/Services/AuthService.cs",
+        "PIM.Backend/Services/FileUploadService.cs"
       ],
       "acceptance_criteria": [
-        "Wszystkie zapytania SQL z wielokrotnym parametrem :q wykonują cmd.BindByName = true",
-        "Wywołanie SearchProducts z zapytaniem pasującym do wielu kolumn nie rzuca ORA-01008"
-      ]
-    },
-    {
-      "id": "BE-ORACLE-MOCK-FAILSAFE-1",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Utwardzenie logiki fallbacku wyszukiwania w środowisku produkcyjnym",
-      "description": "Zablokowanie cichego fallbacku dyskowego w środowisku ze skonfigurowaną bazą produkcyjną Oracle w celu uniknięcia maskowania awarii bazy danych.",
-      "files": [
-        "PIM.Backend/Services/FileSystemService.cs"
-      ],
-      "acceptance_criteria": [
-        "Awaria bazy Oracle w środowisku produkcyjnym loguje błąd i zwraca pustą listę zamiast danych z dysku",
-        "Środowisko deweloperskie zachowuje działanie bezpiecznego SearchProductsMock"
-      ]
-    },
-    {
-      "id": "BE-ORACLE-TEST-1",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Testy jednostkowe weryfikujące wiązanie parametrów ODP.NET po nazwie",
-      "description": "Rozbudowa BackendTests o weryfikację ustawienia BindByName = true we wszystkich komendach SQL w FileSystemService, AuthService i FileUploadService.",
-      "files": [
-        "tests/BackendTests/Program.cs"
-      ],
-      "acceptance_criteria": [
-        "Zestaw testów automatycznych weryfikuje obecność cmd.BindByName = true",
-        "Testy symulują zapytania z wielokrotnym parametrem :q i potwierdzają brak ORA-01008"
+        "Wszystkie obiekty OracleCommand posiadają ustawione BindByName = true",
+        "Wielokrotne użycie parametru :q w SQL działa stabilnie bez błędu ORA-01008"
       ]
     },
     {
       "id": "BE-NAV-PARENT-1",
       "priority": "Critical",
       "status": "Completed",
-      "title": "Gwarancja obliczania ParentPath i RelativeParentPath dla ścieżek nieistniejących i pustych",
-      "description": "Modyfikacja FileSystemService.GetDirectoryContents: jeśli requestedPath nie istnieje fizycznie na dysku (!Directory.Exists), metoda nie może zwracać ParentPath=null ani RelativeParentPath=null. Zamiast tego musi wyliczyć logiczny katalog nadrzędny względem rootPath (Directory.GetParent(currentPath)?.FullName lub rootPath) i zwrócić poprawną ścieżkę relatywną, umożliwiając klientowi powrót w górę.",
+      "title": "Gwarancja obliczania ParentPath dla nieistniejących lub pustych katalogów",
+      "description": "Zapewnienie, że GetDirectoryContents dla ścieżek fizycznie nieistniejących lub pustych ZAWSZE zwraca poprawną ścieżkę do logicznego katalogu nadrzędnego (ParentPath i RelativeParentPath) aż do korzenia '\\'.",
       "files": [
         "PIM.Backend/Services/FileSystemService.cs"
       ],
       "acceptance_criteria": [
-        "GetDirectoryContents dla nieistniejącej ścieżki \\PRODUCENT\\NIEISTNIEJACY_TOWAR zwraca ParentPath='\\PRODUCENT' oraz RelativeParentPath='\\PRODUCENT'",
-        "GetDirectoryContents dla nieistniejącej ścieżki pierwszego poziomu \\NIEISTNIEJACY_PRODUCENT zwraca ParentPath='\\' oraz RelativeParentPath='\\'",
-        "Pole ParentPath przyjmuje wartość null wyłącznie dla katalogu głównego (root)"
+        "GetDirectoryContents dla nieistniejącego folderu towaru zwraca ParentPath != null",
+        "Dla nieistniejącej ścieżki pierwszego poziomu ParentPath wskazuje na '\\'",
+        "Dla katalogu głównego ParentPath wynosi null"
       ]
     },
     {
       "id": "BE-PROD-PRODUCERPATH-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Rozszerzenie ProductSearchResultDto oraz ResolveProductFolderPath o ProducerPath",
-      "description": "Dodanie do modelu ProductSearchResultDto pola ProducerPath (względna ścieżka do katalogu producenta na dysku, np. '\\1033_THERMOHAUSER') oraz wyliczanie tej ścieżki w ResolveProductFolderPath, co umożliwia frontendowi inteligentne przekierowanie, gdy podfolder towaru nie istnieje.",
+      "title": "Wzbogacenie ProductSearchResultDto o relatywną ścieżkę producenta ProducerPath",
+      "description": "Rozszerzenie rekordu ProductSearchResultDto o pole ProducerPath oraz modyfikacja metody ResolveProductFolderPath, aby zawsze zwracała relatywną ścieżkę producenta na potrzeby inteligentnego fallbacku w UI.",
       "files": [
         "PIM.Backend/Models/FileSystemModels.cs",
         "PIM.Backend/Services/FileSystemService.cs"
       ],
       "acceptance_criteria": [
         "ProductSearchResultDto zawiera pole ProducerPath",
-        "ResolveProductFolderPath zwraca znormalizowaną ścieżkę relatywną producenta",
-        "Wszystkie wyniki wyszukiwania z SearchProducts oraz SearchProductsMock poprawnie wypełniają ProducerPath"
+        "ProducerPath jest ścieżką relatywną (rozpoczyna się od backslasha) i nie ujawnia fizycznej ścieżki UNC"
       ]
     },
     {
-      "id": "BE-TEST-NAV-1",
+      "id": "BE-SLN-TESTS-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Rozbudowa BackendTests o asercje ParentPath dla nieistniejących folderów i ProducerPath",
-      "description": "Aktualizacja programu testowego tests/BackendTests/Program.cs o testy weryfikujące: zwracanie niepustego ParentPath dla nieistniejących folderów, wyliczanie ProducerPath w ProductSearchResultDto oraz odporność na traversal w ścieżkach nadrzędnych.",
+      "title": "Włączenie BackendTests do solucji PIM.sln i pełna weryfikacja kompilacji",
+      "description": "Dodanie projektu tests/BackendTests/BackendTests.csproj do pliku rozwiązania PIM.sln, naprawa asercji katalogu publikacji bin/Release/publish oraz weryfikacja kompilacji całej solucji bez ostrzeżeń.",
       "files": [
+        "PIM.sln",
+        "tests/BackendTests/BackendTests.csproj",
         "tests/BackendTests/Program.cs"
       ],
       "acceptance_criteria": [
-        "Test asertuje, że GetDirectoryContents dla ścieżki \\PRODUCENT\\BRAK_FOLDERU zwraca poprawny ParentPath",
-        "Test asertuje obecność pola ProducerPath w ProductSearchResultDto",
-        "Wszystkie testy w BackendTests kończą się wynikiem PASS (kod wyjścia 0)"
+        "PIM.sln zawiera wszystkie 4 projekty (PIM.Frontend, PIM.Backend, FrontendTests, BackendTests)",
+        "dotnet build PIM.sln kompiluje się z wynikiem 0 błędów i 0 ostrzeżeń",
+        "dotnet run dla BackendTests kończy się kodem 0 (127 passed, 0 failed)"
+      ]
+    },
+    {
+      "id": "QA-BE-3",
+      "priority": "Critical",
+      "status": "Pending",
+      "title": "Blokada obejścia katalogu ARCHIWUM przez strumienie NTFS Alternate Data Streams (S-03)",
+      "description": "Modyfikacja ValidateAndResolvePath oraz EnsureVisibleTo w FileSystemService.cs: bezwzględne odrzucanie ścieżek zawierających znak dwukropka (:) zapobiegające wywołaniom z domyślnym strumieniem katalogu ::$INDEX_ALLOCATION lub strumieniami danych, oraz ścisła weryfikacja segmentu ARCHIWUM.",
+      "files": [
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "Próba dostępu do ścieżki zawierającej znak dwukropka (np. ARCHIWUM::$INDEX_ALLOCATION) jest natychmiast odrzucana (403/ArgumentException)",
+        "Użytkownik bez uprawnień admin ma zablokowany dostęp do ARCHIWUM bez względu na formatowanie strumienia NTFS"
+      ]
+    },
+    {
+      "id": "QA-BE-2",
+      "priority": "Critical",
+      "status": "Pending",
+      "title": "Weryfikacja Junction / Reparse Points w pośrednich segmentach ścieżki (S-02)",
+      "description": "Rozszerzenie weryfikacji ReparsePoint w FileSystemService: sprawdzanie nie tylko docelowego pliku, ale każdego segmentu pośredniego od RootPath do celu. Jeśli folder pośredni jest symlinkiem/junction wyprowadzającym poza RootPath, żądanie zostaje natychmiast odrzucone.",
+      "files": [
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "Próba ominięcia korzenia przez dowiązanie w folderze podrzędnym rzuca UnauthorizedAccessException",
+        "Żadna operacja I/O nie wychodzi poza zdefiniowany RootPath"
+      ]
+    },
+    {
+      "id": "QA-BE-9",
+      "priority": "Critical",
+      "status": "Pending",
+      "title": "Naprawa wyszukiwania w katalogu startowym w SearchSubdirectories (Q-08)",
+      "description": "W FileSystemService.SearchSubdirectories: dodanie skanowania plików leżących bezpośrednio w katalogu startowym przed rozpoczęciem rekurencji po podkatalogach, eliminując defekt pomijania plików z korzenia wyszukiwania.",
+      "files": [
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "Wyszukiwanie /search w katalogu zawierającym pliki oraz podkatalogi zwraca pliki z katalogu startowego",
+        "Liczba wyników jest zgodna ze stanem faktycznym na dysku"
+      ]
+    },
+    {
+      "id": "QA-BE-4",
+      "priority": "High",
+      "status": "Pending",
+      "title": "Asynchroniczny odczyt strumieni i obsługa timeoutu dla MpCmdRun (S-07)",
+      "description": "W FileUploadService.cs: wdrożenie asynchronicznego odczytu stdout i stderr procesu zewnętrznego skanera antywirusowego MpCmdRun przed wywołaniem WaitForExit z limitem 30 sekund i natychmiastowym zabiciem procesu (process.Kill()) w razie timeoutu.",
+      "files": [
+        "PIM.Backend/Services/FileUploadService.cs"
+      ],
+      "acceptance_criteria": [
+        "Brak zakleszczenia na buforach potoków procesu skanera",
+        "Wiszący proces skanera jest deterministycznie zabijany po 30 sekundach"
+      ]
+    },
+    {
+      "id": "QA-BE-6",
+      "priority": "High",
+      "status": "Pending",
+      "title": "Kompletna rejestracja audytu uploadu plików w tabeli Oracle (S-08, S-11)",
+      "description": "Zapewnienie zapisu audytu w tabeli Oracle PIM_TEST_LOG dla każdego wgranego pliku (zarówno nowo utworzonego, jak i nadpisującego istniejący) oraz atomowa podmiana plików na dysku docelowym.",
+      "files": [
+        "PIM.Backend/Services/FileUploadService.cs"
+      ],
+      "acceptance_criteria": [
+        "Każda udana operacja /upload generuje rekord w tabeli audytowej Oracle",
+        "W razie błędu zapisu nowej wersji, poprzednia wersja w katalogu roboczym nie zostaje utracona"
+      ]
+    },
+    {
+      "id": "QA-BE-7",
+      "priority": "High",
+      "status": "Pending",
+      "title": "Ograniczenie mocka produktów Oracle wyłącznie do trybu Development (S-17)",
+      "description": "Weryfikacja IHostEnvironment.IsDevelopment w FileSystemService.cs: wyłączenie cichego mocka towarów w środowisku produkcyjnym w przypadku braku połączenia z bazą Oracle (zwracanie pustej listy lub błędu zamiast fałszywych towarów testowych).",
+      "files": [
+        "PIM.Backend/Services/FileSystemService.cs"
+      ],
+      "acceptance_criteria": [
+        "W środowisku Production błąd bazy Oracle nie generuje fałszywych produktów testowych",
+        "Mock produktów działa wyłącznie w środowisku lokalnym deweloperskim"
       ]
     }
   ],
@@ -302,29 +332,30 @@
       "id": "FE-1",
       "priority": "High",
       "status": "Completed",
-      "title": "Sanityzacja HTML fail-closed przy użyciu biblioteki DOMPurify",
-      "description": "Wdrożenie funkcji sanitizeOrFail z rygorystyczną konfiguracją DOMPurify dla podglądów Word (Mammoth), Excel (SheetJS) i opisów z bazy Oracle.",
+      "title": "Sanityzacja HTML fail-closed przy użyciu DOMPurify",
+      "description": "Wdrożenie funkcji pomocniczej sanitizeOrFail w app.js oraz usunięcie niebezpiecznych fallbacków do surowego HTML przy braku sanitizera w podglądzie Word, Excel oraz opisach Oracle.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Podgląd dokumentów i opisy Oracle są bezwzględnie sanityzowane przez DOMPurify",
-        "Brak biblioteki DOMPurify natychmiast blokuje renderowanie (Fail-Closed)"
+        "Funkcja sanitizeOrFail rzuca wyjątek w przypadku braku biblioteki DOMPurify",
+        "Brak biblioteki sanitizera wyświetla bezpieczny komunikat 'Błąd podglądu' zamiast niesanitized HTML",
+        "Opisy towarów z Oracle są zawsze poddawane sanityzacji"
       ]
     },
     {
       "id": "FE-2",
       "priority": "High",
       "status": "Completed",
-      "title": "Ekstrakcja skryptów inline z index.html do app.js",
-      "description": "Przeniesienie wszystkich bloków kodu JavaScript z index.html do zewnętrznego pliku wwwroot/js/app.js w celu umożliwienia restrykcyjnej polityki CSP.",
+      "title": "Wydzielenie kodu inline JavaScript z index.html do wwwroot/js/app.js",
+      "description": "Przeniesienie wszystkich skryptów inline z index.html do dedykowanego pliku wwwroot/js/app.js i podpięcie go przez znacznik script z atrybutem src.",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Plik index.html nie zawiera bloków skryptów inline",
-        "Wszystkie moduły logiki działają poprawnie z zewnętrznego pliku app.js"
+        "Plik index.html nie zawiera żadnych bloków script bez atrybutu src",
+        "Cała logika SPA znajduje się w pliku wwwroot/js/app.js"
       ]
     },
     {
@@ -332,178 +363,97 @@
       "priority": "High",
       "status": "Completed",
       "title": "Zastąpienie zdarzeń inline nowoczesnymi listenerami addEventListener",
-      "description": "Wyeliminowanie atrybutów zdarzeń HTML (onclick, onsubmit) na rzecz addEventListener w app.js oraz zablokowanie przełączania ról po stronie klienta.",
+      "description": "Usunięcie atrybutów zdarzeń onsubmit, onclick itp. z kodu index.html i zarejestrowanie ich w app.js za pomocą metody addEventListener.",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "index.html jest wolny od atrybutów inline on*",
-        "Zarządzanie rolą jest statycznym wskaźnikiem powiązanym z serwerem"
+        "W pliku index.html nie występują żadne atrybuty zdarzeń inline",
+        "Formularze logowania i uploadu oraz przyciski i zdarzenia tabeli są obsługiwane przez addEventListener"
       ]
     },
     {
       "id": "FE-4",
       "priority": "High",
       "status": "Completed",
-      "title": "Usunięcie tokenu JWT ze skryptów JS i sessionStorage",
-      "description": "Wyeliminowanie odwołań do pola currentUser.token w kodzie JS i oparcie sesji na ciasteczkach HttpOnly z automatyczną obsługą w authenticatedFetch.",
+      "title": "Usunięcie tokenu JWT z sessionStorage i zasięgu JavaScript",
+      "description": "Wyeliminowanie przechowywania surowego tokenu JWT w obiekcie currentUser oraz w sessionStorage przeglądarki. Token jest zarządzany wyłącznie przez Gateway w ciasteczku sesyjnym.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "sessionStorage przechowuje wyłącznie username, role i nopr bez tokenu JWT",
-        "authenticatedFetch korzysta z mechanizmu ciasteczek sesyjnych same-origin"
+        "Obiekt currentUser w sessionStorage zawiera wyłącznie pola username, role, nopr",
+        "Funkcja authenticatedFetch nie wstrzykuje nagłówka Authorization: Bearer w kodzie JS"
       ]
     },
     {
       "id": "FE-5",
       "priority": "High",
       "status": "Completed",
-      "title": "Implementacja ochrony CSRF z nagłówkiem X-Requested-With: pim",
-      "description": "Automatyczne dołączanie nagłówka X-Requested-With: pim w authenticatedFetch dla zapytań mutujących oraz weryfikacja tego nagłówka w Program.cs Gateway.",
+      "title": "Ochrona przed atakami CSRF za pomocą nagłówka X-Requested-With: pim",
+      "description": "Dołączanie nagłówka X-Requested-With: pim w authenticatedFetch dla wszystkich zapytań mutujących oraz restrykcyjna weryfikacja tego nagłówka w potoku Gateway w Program.cs.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js",
         "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Wszystkie mutacje POST/PUT/DELETE wysyłają nagłówek CSRF",
-        "Brak nagłówka CSRF skutkuje odrzuceniem żądania przez Gateway z kodem 403"
+        "Każde zapytanie mutujące wysyłane z frontendu zawiera nagłówek X-Requested-With: pim",
+        "Żądania mutujące bez nagłówka są natychmiast odrzucane przez Gateway z kodem HTTP 403"
       ]
     },
     {
       "id": "FE-6",
       "priority": "High",
       "status": "Completed",
-      "title": "Translacja ciasteczka __Host-pim i ochrona sesji w Gateway",
-      "description": "Przechwytywanie tokenu JWT z odpowiedzi logowania, ustawianie ciasteczka HttpOnly __Host-pim oraz wstrzykiwanie nagłówka Authorization: Bearer w Gateway.",
+      "title": "Obsługa bezpiecznego ciasteczka sesyjnego __Host-pim w Gateway",
+      "description": "Przechwytywanie odpowiedzi logowania w Gateway, wycinanie tokenu JWT z ciała JSON i osadzanie go w ciasteczku __Host-pim z flagami HttpOnly, Secure, SameSite=Strict oraz translacja na Authorization: Bearer przy zapytaniach do backendu.",
       "files": [
         "PIM.Frontend/Program.cs"
       ],
       "acceptance_criteria": [
-        "Gateway ustawia ciasteczko __Host-pim z flagami HttpOnly, Secure, SameSite=Strict",
-        "Odpowiedź JSON zwracana do przeglądarki ma wycięte pole token"
-      ]
-    },
-    {
-      "id": "FE-7",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Wielopoziomowy Rate Limiting i nagłówki bezpieczeństwa HTTP",
-      "description": "Konfiguracja Microsoft.AspNetCore.RateLimiting na bramce z osobnymi limitami dla logowania, uploadu i odczytu oraz pełen zestaw nagłówków ochronnych.",
-      "files": [
-        "PIM.Frontend/Program.cs"
-      ],
-      "acceptance_criteria": [
-        "Bramka ogranicza logowanie do 20/min i upload do 60/min per IP",
-        "Wszystkie odpowiedzi zawierają CSP, HSTS, X-Frame-Options i X-Content-Type-Options"
-      ]
-    },
-    {
-      "id": "FE-8",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Blokada plików deweloperskich i utwardzenie web.config Gateway",
-      "description": "Wykluczenie plików appsettings.Development.json z publikacji w PIM.Frontend.csproj oraz restrykcyjny web.config blokujący nieuprawnione metody HTTP.",
-      "files": [
-        "PIM.Frontend/PIM.Frontend.csproj",
-        "PIM.Frontend/web.config"
-      ],
-      "acceptance_criteria": [
-        "Paczka publikacyjna nie zawiera plików deweloperskich",
-        "web.config blokuje niebezpieczne metody i usuwa nagłówki serwera"
-      ]
-    },
-    {
-      "id": "FE-CSS-POPUP-1",
-      "priority": "Critical",
-      "status": "Completed",
-      "title": "Wdrożenie reguł Defensive CSS dla popovera wyszukiwania",
-      "description": "Dodanie w tagu <style> pliku index.html bezwzględnych reguł CSS: position: absolute !important, right: 0 !important, max-height: 20rem !important, zapobiegających rozpychaniu paska flexbox.",
-      "files": [
-        "PIM.Frontend/wwwroot/index.html"
-      ],
-      "acceptance_criteria": [
-        "Kontener dropdowna posiada żelazne reguły Defensive CSS niezależne od Tailwinda",
-        "Wysunięcie popovera nie modyfikuje wysokości paska narzędziowego"
-      ]
-    },
-    {
-      "id": "FE-TAILWIND-SYNC-1",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Synchronizacja klas pozycjonujących w tailwind.min.css",
-      "description": "Uzupełnienie pliku tailwind.min.css o brakujące klasy utility: .absolute, .top-full, .right-0, .max-h-80, .h-[72%], .h-[28%].",
-      "files": [
-        "PIM.Frontend/wwwroot/css/tailwind.min.css"
-      ],
-      "acceptance_criteria": [
-        "tailwind.min.css zawiera definicje wszystkich użytych klas pozycjonujących"
-      ]
-    },
-    {
-      "id": "FE-UI-SEARCH-LAYOUT-1",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Hermetyzacja geometrii paska narzędziowego",
-      "description": "Zabezpieczenie kontenerów paska narzędziowego klasami shrink-0 i relative, gwarantujące stabilność przycisków nawigacji.",
-      "files": [
-        "PIM.Frontend/wwwroot/index.html"
-      ],
-      "acceptance_criteria": [
-        "Pasek narzędziowy zachowuje stałą wysokość i układ przy otwieraniu wyników wyszukiwania"
-      ]
-    },
-    {
-      "id": "FE-TEST-POPUP-1",
-      "priority": "High",
-      "status": "Completed",
-      "title": "Testy odporności arkusza CSS i layoutu w FrontendTests",
-      "description": "Dodanie testów automatycznych sprawdzających obecność reguł Defensive CSS oraz klas pozycjonujących.",
-      "files": [
-        "tests/FrontendTests/Program.cs"
-      ],
-      "acceptance_criteria": [
-        "Zestaw FrontendTests asertuje obecność reguł Defensive CSS i klas w tailwind.min.css"
+        "Ciasteczko __Host-pim posiada flagi HttpOnly, Secure, SameSite=Strict, Path=/",
+        "Gateway wstrzykuje token z ciasteczka jako Authorization: Bearer do wywołań backendowych",
+        "Brak ciasteczka sesyjnego na chronionych trasach zwraca kod HTTP 401"
       ]
     },
     {
       "id": "FE-UI-DUAL-SEARCH-1",
       "priority": "Critical",
-      "status": "Pending",
-      "title": "Rozdzielenie wyszukiwania na dwa osobne okna w pasku narzędziowym",
-      "description": "Modyfikacja paska narzędziowego w index.html: podział dotychczasowego pojedynczego pola wyszukiwania na dwa niezależne moduły: 1) Okno wyszukiwania Oracle ERP (#oracle-search-input z ikoną fa-database, akcentem bursztynowym i skrótem / oraz popoverem #oracle-search-dropdown) do bezpośrednich zapytań o towary w bazie danych; 2) Okno klasycznego wyszukiwania w plikach SMB (#file-search-input z ikoną fa-folder-open, akcentem błękitnym i checkboxem #chk-subfolders 'W podfolderach') do przeszukiwania dysku.",
+      "status": "Completed",
+      "title": "Podział wyszukiwania na dwa osobne okna (Oracle ERP vs Pliki SMB)",
+      "description": "Wdrożenie w pasku narzędziowym dwóch niezależnych kontrolek wyszukiwania: #oracle-search-input (skrót /, ikona fa-database, zapytanie do bazy Oracle ERP /api/fs/products/search) oraz #file-search-input (ikona fa-folder-open, filtrowanie plików SMB z opcją przeszukiwania podfolderów).",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Pasek narzędziowy zawiera dwa wyraźnie odseparowane pola wyszukiwania z odpowiednimi ikonami i etykietami",
-        "Pole Oracle ERP przeszukuje wyłącznie bazę danych Oracle przez /api/fs/products/search i nie filtruje lokalnej listy plików",
-        "Pole wyszukiwania plików filtruje listę plików lub przeszukuje podfoldery SMB i nie otwiera dropdowna towarów z Oracle"
+        "Pasek narzędziowy zawiera dwa odseparowane pola wyszukiwania z odpowiednimi ikonami",
+        "Wyszukiwarka Oracle odpytuje bazę ERP i prezentuje wyniki w dedykowanym popoverze",
+        "Wyszukiwarka plików SMB przeszukuje strukturę plików i nie wywołuje zapytań SQL do bazy"
       ]
     },
     {
       "id": "FE-NAV-FAILSAFE-1",
       "priority": "Critical",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Niezawodna obsługa nawigacji 'W górę' (Fail-Safe Navigation) i odblokowanie przycisku",
-      "description": "Modyfikacja logiki nawigacji w app.js: 1) Przycisk btnUp jest aktywny zawsze, gdy aktualna ścieżka nie jest korzeniem '\\'; 2) W funkcji navigateUp: jeśli parentPath z serwera jest pusty, skrypt sam oblicza katalog nadrzędny rozbijając ścieżkę i usuwając ostatni segment, a w ostateczności przechodzi do '\\'; 3) Wyeliminowanie blokady użytkownika na pustym widoku błędu.",
+      "description": "Modyfikacja logiki nawigacji w app.js: przycisk btnUp jest aktywny zawsze, gdy ścieżka nie jest korzeniem '\\'. W razie braku parentPath z serwera, skrypt sam oblicza logiczny katalog nadrzędny, eliminując blokadę użytkownika.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
         "Przycisk 'W górę' pozostaje aktywny po wejściu w nieistniejący lub pusty folder",
-        "Kliknięcie 'W górę' lub naciśnięcie Backspace w pustym folderze bezpiecznie cofa użytkownika do folderu nadrzędnego lub roota '\\'",
-        "Przycisk 'W górę' jest wyszarzony i nieaktywny wyłącznie w katalogu głównym '\\'"
+        "Kliknięcie 'W górę' lub Backspace w pustym folderze bezpiecznie cofa użytkownika",
+        "Przycisk 'W górę' jest nieaktywny wyłącznie w katalogu głównym '\\'"
       ]
     },
     {
       "id": "FE-UI-HOME-BTN-1",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Dedykowany przycisk powrotu do katalogu głównego (Home / Root)",
-      "description": "Dodanie w pasku narzędziowym obok przycisku 'W górę' przycisku btn-home z ikoną fa-house, który bezwarunkowo czyści filtry i ładuje katalog główny ('\\'), dając użytkownikowi stałą gwarancję natychmiastowego powrotu do pełnej struktury.",
+      "description": "Dodanie w pasku narzędziowym obok przycisku 'W górę' przycisku btn-home z ikoną fa-house, który bezwarunkowo czyści filtry i ładuje katalog główny ('\\').",
       "files": [
         "PIM.Frontend/wwwroot/index.html",
         "PIM.Frontend/wwwroot/js/app.js"
@@ -516,45 +466,116 @@
     {
       "id": "FE-PROD-FALLBACK-1",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Inteligentny fallback po wybraniu towaru z bazy Oracle ERP bez folderu na dysku",
-      "description": "Modyfikacja obsługi wyboru towaru z listy wyników Oracle: jeśli towar posiada status folderExists===false, aplikacja sprawdza pole producerPath (lub producer) i przechodzi do katalogu producenta na dysku zamiast do nieistniejącego folderu produktu, wyświetlając w UI nienachalny toast informacyjny: 'Towar [NTWR] nie posiada jeszcze własnego katalogu. Otwarto katalog producenta: [Producent]'.",
+      "description": "Modyfikacja obsługi wyboru towaru z listy wyników Oracle: jeśli folder towaru nie istnieje na dysku (folderExists===false), aplikacja otwiera katalog producenta (producerPath) i wyświetla czytelny toast informacyjny.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
-        "Wybranie towaru z folderExists=false otwiera katalog producenta zamiast pustego widoku błędu",
-        "Użytkownik otrzymuje czytelny toast informujący o braku dedykowanego podfolderu towaru"
+        "Wybranie towaru bez folderu otwiera katalog producenta zamiast pustego widoku błędu",
+        "Użytkownik otrzymuje czytelny toast informujący o otwarciu folderu producenta"
       ]
     },
     {
       "id": "FE-KEYBINDINGS-1",
       "priority": "Medium",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Obsługa skrótów klawiaturowych dla dwóch okien wyszukiwania",
-      "description": "Implementacja obsługi klawisza / (slash) przenoszącego fokus do pola wyszukiwania Oracle ERP, klawisza ESC zamykającego popover lub czyszczącego filtr plików, oraz klawisza Backspace / ArrowLeft nawigującego w górę, gdy żaden input nie jest aktywny.",
+      "description": "Implementacja obsługi klawisza / przenoszącego fokus do wyszukiwarki Oracle ERP, klawisza ESC zamykającego popover lub czyszczącego filtr plików, oraz klawisza Backspace nawigującego w górę.",
       "files": [
         "PIM.Frontend/wwwroot/js/app.js"
       ],
       "acceptance_criteria": [
         "Naciśnięcie klawisza / poza polami tekstowymi przenosi fokus do #oracle-search-input",
-        "Klawisz ESC ukrywa dropdown Oracle lub czyści #file-search-input",
+        "Klawisz ESC ukrywa dropdown Oracle lub czyści pole wyszukiwania plików",
         "Klawisze strzałek w dół/górę w #oracle-search-input pozwalają na nawigację po podpowiedziach"
       ]
     },
     {
       "id": "FE-TEST-DUAL-SEARCH-1",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Rozbudowa FrontendTests o asercje dwóch okien wyszukiwania i nawigacji",
-      "description": "Aktualizacja programu tests/FrontendTests/Program.cs o testy sprawdzające: obecność elementów #oracle-search-input, #file-search-input, #btn-home, poprawność reguł CSS dla dropdowna Oracle oraz asercje logiki odblokowania przycisku W górę.",
+      "description": "Aktualizacja tests/FrontendTests/Program.cs o testy sprawdzające obecność elementów #oracle-search-input, #file-search-input, #btn-home, reguły CSS popovera oraz asercje logiki nawigacji.",
       "files": [
         "tests/FrontendTests/Program.cs"
       ],
       "acceptance_criteria": [
         "Testy weryfikują istnienie i atrybuty obu kontrolek wyszukiwania w index.html",
         "Testy weryfikują obecność przycisku btn-home i logiki nawigacji w app.js",
-        "Wszystkie testy w FrontendTests kończą się wynikiem PASS (kod wyjścia 0)"
+        "Wszystkie testy w FrontendTests kończą się wynikiem PASS (176 passed, 0 failed)"
+      ]
+    },
+    {
+      "id": "QA-FE-1",
+      "priority": "Critical",
+      "status": "Pending",
+      "title": "Hybrydowa walidacja adresu BackendApi w trybie Production (Q-07)",
+      "description": "W PIM.Frontend/Program.cs: modyfikacja walidacji konfiguracji BackendApi:BaseUrl. W środowisku Production wymagany jest protokół https:// dla adresów zewnętrznych/zdalnych, natomiast dla hostów loopback (127.0.0.1, localhost, ::1) dozwolony jest protokół http://, co umożliwia bezproblemowe wdrożenie jednomaszynowe na IIS.",
+      "files": [
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Aplikacja w środowisku Production startuje poprawnie z BaseUrl=http://localhost:50086 lub http://127.0.0.1:50086",
+        "Próba uruchomienia w środowisku Production ze zdalnym hostem po protokole http:// rzuca InvalidOperationException",
+        "Brak konfiguracji BaseUrl natychmiast przerywa start aplikacji bez martwego fallbacku"
+      ]
+    },
+    {
+      "id": "QA-FE-2",
+      "priority": "High",
+      "status": "Pending",
+      "title": "Dedykowane timeouty HttpClient w Gateway per typ operacji (Q-06)",
+      "description": "Konfiguracja dedykowanych timeoutów w proxy Gateway: 15 sekund dla zapytań szybkich (/ls, /meta, /text, /products/search), 30 sekund dla przeszukiwania dyskowego (/search) oraz 120 sekund dla strumieniowania i uploadu (/raw, /upload).",
+      "files": [
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "HttpClient stosuje zróżnicowane timeouty CancellationTokenSource zależnie od wywoływanego punktu końcowego",
+        "Przekroczenie limitu czasu zwraca status HTTP 504 Gateway Timeout z unikalnym errorId"
+      ]
+    },
+    {
+      "id": "QA-FE-3",
+      "priority": "Medium",
+      "status": "Pending",
+      "title": "Standaryzacja HSTS przez AddHsts i app.UseHsts() (S-13)",
+      "description": "Usunięcie ręcznego dopisywania nagłówka Strict-Transport-Security w middleware oraz konfiguracja AddHsts(options => { options.MaxAge = TimeSpan.FromDays(365); options.IncludeSubDomains = true; }).",
+      "files": [
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Nagłówek HSTS jest wysyłany dokładnie raz, zarządzany przez standardowy mechanizm frameworka",
+        "Nagłówek nie jest duplikowany w odpowiedziach HTTP"
+      ]
+    },
+    {
+      "id": "QA-FE-4",
+      "priority": "Medium",
+      "status": "Pending",
+      "title": "Ścisła allowlista nagłówków proxy w Gateway (S-15)",
+      "description": "Wdrożenie allowlisty nagłówków przesyłanych do backendu (Accept, Content-Type, Content-Length, Range, X-Requested-With) oraz allowlisty nagłówków odpowiedzi kopiowanych do klienta, z bezwzględnym pomijaniem nagłówków Server, X-Powered-By, Connection.",
+      "files": [
+        "PIM.Frontend/Program.cs"
+      ],
+      "acceptance_criteria": [
+        "Brama nie przepuszcza nieznanych nagłówków klienta do sieci wewnętrznej",
+        "Odpowiedź z bramy nie ujawnia nagłówków infrastrukturalnych serwera backendowego"
+      ]
+    },
+    {
+      "id": "QA-FE-6",
+      "priority": "Medium",
+      "status": "Pending",
+      "title": "Kontrola wyścigów asynchronicznych i AbortController w UI (S-22)",
+      "description": "W app.js: dodanie AbortController do anulowania poprzednich żądań podglądu pliku i wyszukiwania Oracle ERP przy szybkim klikaniu użytkownika, eliminujące wyrenderowanie spóźnionego widoku.",
+      "files": [
+        "PIM.Frontend/wwwroot/js/app.js"
+      ],
+      "acceptance_criteria": [
+        "Szybka zmiana zaznaczenia pliku anuluje pobieranie poprzedniego podglądu",
+        "UI wyświetla wyłącznie podgląd aktualnie zaznaczonego pliku"
       ]
     }
   ]

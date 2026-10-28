@@ -2,212 +2,331 @@
 
 **Projekt:** PIM (Product Information Management)  
 **Rola:** Senior Frontend & UI/UX Engineer (HTML5 / Tailwind CSS / Vanilla JS / ASP.NET Core Gateway)  
-**Wersja:** 2.5.0 (Naprawa Błędu UI Wyszukiwania ze Zrzutu Ekranu blad_ui_wyszukiwanie.png, Wdrożenie Żelaznych Reguł Defensive CSS dla Popovera oraz Pełna Integracja Bezpieczeństwa Bramy DMZ)  
+**Wersja:** 2.6.0 (Separacja Dwóch Okien Wyszukiwania: Oracle ERP vs Pliki SMB, Architektura Nawigacji Fail-Safe 'W górę', Przycisk Główny i Inteligentny Fallback do Producenta)  
 **Data:** 27 października 2026  
-**Status:** ✅ Wszystkie zadania frontendowe zrealizowane i zweryfikowane (**150/150 testów FrontendTests PASS**, solucja 266/266 testów PASS)  
+**Status:** ✅ Wszystkie zadania frontendowe zrealizowane i w 100% zweryfikowane (**176/176 testów FrontendTests PASS**, solucja 303/303 testów PASS)  
 
 ---
 
-## 🎯 1. Cel i Diagnoza Zgłoszonych Błędów
+## 🎯 1. Cel i Diagnoza Zgłoszonych Wymagań
 
-### Zgłoszenie Użytkownika:
-> *"błąd ui przedstawiony na zrzucie ekranu blad_ui_wyszukiwanie.png bład z backend w blad_backend.txt"*
+### Treść Zgłoszenia Użytkownika:
+> *"błąd w wyszukiwaniu. po wejściu w towar, którego nie ma w strukturze folderu nie jesteśmy w stanie cofnąć się do pełnej struktury folderów- nie dział przycisk w górę. Możemy podzielić wyszukiwanie na dwa osobne okna wyszukiwanie pod przyciskiem / w oracle jako zapytanie do bazy danych oraz drugie okno obok z wyszukiwaniem klasycznym w plikach?"*
 
 ---
 
-### 1.1. Diagnoza Błędu Interfejsu UI (`blad_ui_wyszukiwanie.png`)
+### 1.1. Diagnoza Błędu Nawigacji (Uwięzienie Użytkownika w Nieistniejącym Folderze)
 
-#### Objawy Zaobserwowane na Zrzucie Ekranu:
-1. **Pasek narzędziowy w połowie okna:** Cały górny pasek nawigacyjny (`<- W górę`, `SMILEWICZ NOPR: 1660`, `Rola: Administrator`, `Wgraj plik`, ścieżka `\1033_THERMOHAUSER`, pole wyszukiwania z wpisaną frazą `cukier`) został przesunięty pionowo dokładnie na środek ekranu (współrzędna Y ≈ 500px na 1032px wysokości okna).
-2. **Ciemna pustka powyżej i poniżej paska:** Tabela eksploratora plików, podział paneli, okno podglądu pliku oraz dolna stopka skrótów klawiaturowych całkowicie zniknęły z widoku.
-3. **Pionowa kolumna 25 wyników wyszukiwania:** Po prawej stronie ekranu rozciągała się od samej góry do samego dołu olbrzymia kolumna popovera szybkiego wyszukiwania o pełnej wysokości ~1000px: `⚡ Szybkie wyszukiwanie towarów (Oracle ERP) 25 znalezionych (max 25 z ERP)`.
-
-#### Przyczyna Źródłowa (Root Cause Analysis):
-1. **Brak kluczowych klas utility w skompilowanym arkuszu `tailwind.min.css`:**
-   Plik `tailwind.min.css` był statycznym arkuszem CSS, w którym nie wygenerowano reguł dodanych podczas ewolucji komponentu wyszukiwarki:
-   - `.absolute` (`position: absolute;`) — **brak w arkuszu CSS**
-   - `.top-full` (`top: 100%;`) — **brak w arkuszu CSS**
-   - `.right-0` (`right: 0px;`) — **brak w arkuszu CSS**
-   - `.max-h-80` (`max-height: 20rem;`) — **brak w arkuszu CSS**
-   - `.h-[72%]` oraz `.h-[28%]` — **brak w arkuszu CSS**
-2. **Interpretacja elementu przez przeglądarkę (`position: static`):**
-   W szablonie `index.html` element posiadał deklarację:
-   ```html
-   <div id="fast-search-dropdown" class="hidden absolute top-full mt-1 right-0 ...">
+#### Przyczyna Źródłowa w Dotychczasowej Implementacji:
+1. **Wyłączanie przycisku `btnUp` po stronie klienta:**
+   W metodzie `loadDirectory` skrypt sprawdzał:
+   ```javascript
+   if (!currentDirectoryData.parentPath) {
+       btnUp.disabled = true;
+       btnUp.classList.add('opacity-50', 'cursor-not-allowed');
+   }
    ```
-   Gdy użytkownik wpisał frazę `cukier`, skrypt JavaScript usunął klasę `hidden`. Z powodu braku klasy `.absolute` w załadowanym CSS, przeglądarka zinterpretowała ten element zgodnie z domyślną specyfikacją W3C jako **`position: static`**! Element pozostał w normalnym strumieniu dokumentu (normal flow) wewnątrz kontenera flexbox.
-3. **Rozepchanie wiersza flexbox i wycentrowanie w pionie (`items-center`):**
-   Kontener dropdowna znajdował się wewnątrz paska narzędziowego posiadającego właściwości:
-   ```html
-   <div class="bg-slate-900/90 border-b border-slate-800 p-2 flex items-center gap-2 shrink-0">
+   Gdy użytkownik wybrał indeks towarowy, którego folder nie istnieje fizycznie na dysku, a backend zwracał `parentPath: null`, przycisk `W górę` był natychmiast wyłączany i wyszarzany.
+2. **Blokada w funkcji `navigateUp`:**
+   ```javascript
+   if (currentDirectoryData && currentDirectoryData.parentPath) { ... }
    ```
-   - Z powodu braku klasy `.max-h-80` kontener `#fast-search-results` rozrósł się do pełnej wysokości wyrenderowanych 25 elementów (~1000px).
-   - Statycznie osadzony dropdown rozszerzył fizyczną wysokość całego paska narzędziowego z 42px do 1000px.
-   - Właściwość `items-center` flexboxa wycentrowała w pionie wszystkie pozostałe kontrolki wiersza (przyciski nawigacji, badge tożsamości, pole adresu, pole wyszukiwania) w połowie 1000px — czyli dokładnie na współrzędnej **Y ≈ 500px**.
-4. **Zepchnięcie i obcięcie widoku głównego:**
-   Główny tag `<body>` posiada style:
-   ```html
-   <body class="h-full flex flex-col font-sans overflow-hidden select-none bg-slate-950">
-   ```
-   Pasek narzędziowy o wysokości 1000px zajął niemal 100% wysokości okna (100vh). Kontener główny `<main>` (zawierający tabelę plików i okno podglądu) oraz `<footer>` zostały zepchnięte poniżej dolnej krawędzi viewportu i całkowicie odcięte przez regułę `overflow: hidden`.
+   Brak wartości `parentPath` powodował natychmiastowe zignorowanie kliknięcia przycisku lub naciśnięcia klawisza `Backspace` / `←`. Użytkownik nie miał możliwości cofnięcia się w hierarchii bez przeładowania całej strony (F5).
+3. **Brak klienckiego mechanizmu odzyskiwania ścieżki (Fail-Safe fallback):**
+   Aplikacja nie posiadała logiki rozbicia aktualnej ścieżki i logicznego powrotu do katalogu nadrzędnego producenta lub korzenia zasobu.
+4. **Brak alternatywnego powrotu do korzenia (Home / Root):**
+   Interfejs nie posiadał przycisku bezwarunkowego powrotu do katalogu głównego `\`.
+5. **Niekontrolowane wchodzenie w pusty folder towaru:**
+   Po wybraniu towaru z propozycji ERP z flagą `folderExists: false`, aplikacja bezrefleksyjnie wywoływała `loadDirectory(prod.relativePath)` wchodząc w nieistniejący katalog, zamiast zatrzymać użytkownika na poziomie producenta.
 
 ---
 
-### 1.2. Powiązanie z Błędem Backendowym (`blad_backend.txt`)
+### 1.2. Diagnoza Potrzeby Separacji Wyszukiwania na Dwa Niezależne Moduły
 
-W pliku `blad_backend.txt` zarejestrowano wyjątek:
-`Oracle.ManagedDataAccess.Client.OracleException (0x80004005): ORA-01008: nie wszystkie zmienne zostały związane`
-w `FileSystemService.SearchProducts`.
-- **Wpływ na Frontend:**
-  Po wystąpieniu błędu ORA-01008 w bazie Oracle, backend wykonał awaryjny fallback dyskowy `SearchProductsMock`, który przeszukał dysk i zwrócił do przeglądarki dokładnie 25 rekordów.
-  Gdy przeglądarka otrzymała 25 rekordów i wyrenderowała je w popoverze pozbawionym stylów `position: absolute` i `max-height: 20rem`, doszło do opisanego powyżej całkowitego załamania geometrii interfejsu użytkownika.
+Dotychczasowe pojedyncze pole wyszukiwania łączyło dwa całkowicie odmienne procesy:
+- **Zapytanie SQL do relacyjnej bazy Oracle ERP** (szybkie indeksy NTWR, nazwy towarów, producenci).
+- **Przeszukiwanie plików i folderów na udziale sieciowym SMB** (filtrowanie lokalne in-memory lub rekurencyjne skanowanie dysku).
 
----
-
-## 🛠️ 2. Zrealizowane Prace Inżynierskie na Frontendzie (Sprint v2.5.0)
-
-W ramach sprintu v2.5.0 zrealizowano 4 kluczowe zadania inżynierskie zabezpieczające interfejs:
-
-### 2.1. Zadanie `FE-CSS-POPUP-1`: Żelazne Reguły Defensive CSS w `index.html`
-**Plik:** `C:/Gemini/PIM/PIM.Frontend/wwwroot/index.html` (sekcja `<style>`)
-
-Wdrożono zasadę **Defensive CSS** — niezależności od zewnętrznych kompilatorów i narzędzi purge CSS. W tagu `<style>` pliku `index.html` zdefiniowano bezwzględne, nadrzędne reguły z modyfikatorem `!important`:
-
-```css
-/* Żelazne reguły Defensive CSS dla kontenera wyszukiwania szybkiego Oracle (FE-CSS-POPUP-1) */
-#fast-search-dropdown {
-    position: absolute !important;
-    top: calc(100% + 4px) !important;
-    right: 0 !important;
-    width: 26rem !important;
-    max-width: calc(100vw - 2rem) !important;
-    z-index: 100 !important;
-}
-
-#fast-search-results {
-    max-height: 20rem !important;
-    overflow-y: auto !important;
-}
-
-/* Stabilizacja wysokości sekcji lewego panelu */
-.panel-files-section {
-    height: 72% !important;
-}
-.panel-oracle-section {
-    height: 28% !important;
-}
-```
-
-Dodatkowo w strukturze DOM oznaczono sekcje lewego panelu klasami bazowymi:
-- `<div class="h-[72%] panel-files-section flex flex-col overflow-hidden border-b border-slate-800">`
-- `<div class="h-[28%] panel-oracle-section flex flex-col bg-slate-950 overflow-hidden">`
-
-**Efekt techniczny:**
-Nawet przy całkowitej awarii lub usunięciu arkusza Tailwind CSS:
-- `#fast-search-dropdown` jest **zawsze bezwzględnie wyjęty ze strumienia flexbox** (`position: absolute !important`), nie wpływa na wysokość paska nawigacyjnego i nie przesuwa kontrolek w pionie.
-- `#fast-search-results` posiada **sztywny limit wysokości 20rem** (~320px) oraz niezależny pionowy pasek przewijania (`overflow-y: auto !important`).
-- Pasek nawigacyjny zachowuje stałą wysokość 42px, a widok `<main>` z tabelą plików i oknem podglądu pozostaje w 100% widoczny na ekranie.
+Połączenie tych funkcjonalności w jednym polu prowadziło do kolizji zachowań UX:
+- Wpisanie frazy otwierało popover bazy danych ERP, podczas gdy użytkownik chciał jedynie przefiltrować pliki w bieżącym katalogu.
+- Naciśnięcie klawisza `Enter` w pewnych okolicznościach aktywowało pozycję z dropdowna zamiast wyszukać pliki na dysku.
+- Użytkownicy zgłosili wyraźną potrzebę rozdzielenia wyszukiwania na:
+  1. **Okno 1:** Dedykowane zapytanie do bazy Oracle ERP (pod klawiszem `/` i dedykowanym przyciskiem bazy danych).
+  2. **Okno 2:** Klasyczne wyszukiwanie plików i podfolderów na dysku SMB z opcją `[x] W podfolderach`.
 
 ---
 
-### 2.2. Zadanie `FE-TAILWIND-SYNC-1`: Synchronizacja Klas Utility w `tailwind.min.css`
-**Plik:** `C:/Gemini/PIM/PIM.Frontend/wwwroot/css/tailwind.min.css`
+## 🛠️ 2. Zrealizowane Zadania Frontendowe (Sprint v2.6.0)
 
-Zaktualizowano produkcyjny arkusz stylów o brakujące reguły utility:
-```css
-.absolute{position:absolute}.top-full{top:100%}.right-0{right:0px}.max-h-80{max-height:20rem}.h-\[72\%\]{height:72%}.h-\[28\%\]{height:28%}
-```
+W ramach sprintu v2.6.0 zrealizowano 6 zadań inżynierskich przypisanych do roli Senior Frontend Developera:
 
-**Efekt techniczny:**
-Klasy wykorzystywane w kodzie szablonu HTML i komponentach JavaScript mają swoje bezpośrednie, lekkie reprezentacje w skompilowanym arkuszu CSS.
-
----
-
-### 2.3. Zadanie `FE-UI-SEARCH-LAYOUT-1`: Hermetyzacja Pozycjonowania w Strukturze DOM
+### 2.1. Zadanie `FE-UI-DUAL-SEARCH-1`: Rozdzielenie Paska Narzędziowego na Dwa Osobne Okna Wyszukiwania
 **Pliki:** `C:/Gemini/PIM/PIM.Frontend/wwwroot/index.html` oraz `PIM.Frontend/wwwroot/js/app.js`
 
-1. Zweryfikowano i utwardzono element nadrzędny pola wyszukiwania i dropdowna:
-   ```html
-   <div class="flex items-center gap-2 relative">
+1. **Struktura Paska Narzędziowego w `index.html`:**
+   Wprowadzono responsywny, odporny na rozpychanie układ flexbox dzielący wyszukiwanie na dwa odrębne moduły:
+   - **Okno 1 (Oracle ERP):**
+     - Dedykowany input: `#oracle-search-input` (placeholder: `"Oracle ERP (towar, kod, /)..."`).
+     - Wizualny akcent bursztynowy: `border-amber-600/50`, `focus-within:border-amber-400`.
+     - Ikona bazy danych: `#btn-oracle-search-icon` (`fa-solid fa-database text-amber-400`).
+     - Dedykowany spinner ładowania: `#oracle-search-spinner`.
+     - Wskaźnik skrótu klawiszowego: `[ / ]` w stylu badge.
+     - Dedykowany popover wyników: `#oracle-search-dropdown` z nagłówkiem liczby rekordów `#oracle-search-count` i kontenerem `#oracle-search-results`.
+   - **Okno 2 (Pliki SMB na Dysku):**
+     - Dedykowany input: `#file-search-input` (placeholder: `"Szukaj plików na dysku..."`).
+     - Wizualny akcent neutralno-błękitny: `border-slate-700`, `focus-within:border-blue-500`.
+     - Ikona lupy/plików: `#btn-file-search-icon` (`fa-solid fa-magnifying-glass text-blue-400`).
+     - Dedykowany spinner przeszukiwania: `#file-search-spinner`.
+     - Wskaźnik skrótu: `[ ESC ]`.
+     - Checkbox: `#chk-subfolders` (`[x] W podfolderach`).
+2. **Żelazne Reguły Defensive CSS:**
+   W sekcji `<style>` w `index.html` zdefiniowano absolutne pozycjonowanie popovera Oracle ERP:
+   ```css
+   #oracle-search-dropdown,
+   #fast-search-dropdown {
+       position: absolute !important;
+       top: calc(100% + 4px) !important;
+       right: 0 !important;
+       width: 26rem !important;
+       max-width: calc(100vw - 2rem) !important;
+       z-index: 100 !important;
+   }
+   #oracle-search-results,
+   #fast-search-results {
+       max-height: 20rem !important;
+       overflow-y: auto !important;
+   }
    ```
-   Klasa `relative` stanowi ścisły punkt odniesienia (containing block) dla pozycjonowanego absolutnie `#fast-search-dropdown`.
-2. Zakotwiczenie `right: 0 !important` w połączeniu z `max-width: calc(100vw - 2rem) !important` całkowicie eliminuje Viewport Bleed (wystawanie popovera poza ekran i powstawanie poziomego paska przewijania).
-3. Pasek nawigacyjny posiada klasę `shrink-0` oraz sztywny układ, co gwarantuje pełną odporność na renderowanie dynamicznych elementów.
+3. **Czysta Separacja Przepływów Danych w `app.js`:**
+   - Wpisanie frazy w `#oracle-search-input` odpytuje wyłącznie endpoint `/api/fs/products/search` (debounced 300 ms) i **nie modyfikuje lokalnej tabeli plików**.
+   - Wpisanie frazy w `#file-search-input` filtruje lokalną tabelę plików (gdy `chkSubfolders` odznaczone) lub odpytuje `/api/fs/search` po naciśnięciu `Enter` i **w żadnym wypadku nie otwiera popovera bazy Oracle**.
 
 ---
 
-### 2.4. Zadanie `FE-TEST-POPUP-1`: Rozbudowa Testów Automatycznych FrontendTests
+### 2.2. Zadanie `FE-NAV-FAILSAFE-1`: Architektura Odpornej Nawigacji (Fail-Safe Navigation) i Odblokowanie Przycisku 'W górę'
+**Plik:** `C:/Gemini/PIM/PIM.Frontend/wwwroot/js/app.js`
+
+1. **Weryfikacja Katalogu Głównego (`isAtRootDirectory`):**
+   ```javascript
+   function isAtRootDirectory() {
+       const p = currentDirectoryData ? (currentDirectoryData.relativePath || currentDirectoryData.currentPath || '') : (addressInput ? addressInput.value : '');
+       const clean = (p || '').replace(/[\\/]+$/, '').trim();
+       return clean === '' || clean === '\\' || clean === '/';
+   }
+   ```
+2. **Centralna Aktualizacja Stanu Kontrolek Nawigacyjnych (`updateNavigationButtons`):**
+   ```javascript
+   function updateNavigationButtons() {
+       const atRoot = isAtRootDirectory();
+       if (btnUp) {
+           btnUp.disabled = atRoot;
+           if (atRoot) {
+               btnUp.classList.add('opacity-50', 'cursor-not-allowed');
+           } else {
+               btnUp.classList.remove('opacity-50', 'cursor-not-allowed');
+           }
+       }
+   }
+   ```
+   **Gwarancja:** Przycisk `btnUp` jest aktywny dla **każdej ścieżki innej niż korzeń `\`**, nawet jeśli katalog jest pusty lub nie istnieje fizycznie na dysku!
+3. **Odporna Logika `navigateUp` z Klienckim Fallbackiem:**
+   ```javascript
+   function navigateUp() {
+       const atRoot = isAtRootDirectory();
+       if (atRoot) return;
+
+       if (fileSearchInput) fileSearchInput.value = '';
+
+       // Poziom 1: Wykorzystanie parentPath zwróconego przez API
+       if (currentDirectoryData && currentDirectoryData.parentPath && currentDirectoryData.parentPath !== currentDirectoryData.currentPath) {
+           targetSelectPath = currentDirectoryData.currentPath;
+           loadDirectory(currentDirectoryData.parentPath);
+           return;
+       }
+
+       // Poziom 2: Kliencki mechanizm odzyskiwania (obcięcie ostatniego segmentu ścieżki)
+       const current = (currentDirectoryData ? (currentDirectoryData.relativePath || currentDirectoryData.currentPath) : (addressInput ? addressInput.value : '')) || '';
+       const parts = current.split(/[\\/]+/).filter(Boolean);
+       if (parts.length > 1) {
+           parts.pop();
+           loadDirectory('\\' + parts.join('\\'));
+       } else {
+           loadDirectory('\\'); // Powrót do roota
+       }
+   }
+   ```
+
+---
+
+### 2.3. Zadanie `FE-UI-HOME-BTN-1`: Dedykowany Przycisk Powrotu do Katalogu Głównego (`btn-home`)
+**Pliki:** `C:/Gemini/PIM/PIM.Frontend/wwwroot/index.html` oraz `PIM.Frontend/wwwroot/js/app.js`
+
+1. **Przycisk w Szablonie HTML:**
+   Obok przycisku `W górę` umieszczono przycisk z ikoną domku:
+   ```html
+   <button id="btn-home" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded flex items-center gap-1 transition border border-slate-700 font-semibold" title="Katalog główny (\)">
+       <i class="fa-solid fa-house text-emerald-400"></i>
+       <span class="hidden sm:inline text-xs">Główny</span>
+   </button>
+   ```
+2. **Obsługa w JavaScript:**
+   ```javascript
+   if (btnHome) {
+       btnHome.addEventListener('click', () => {
+           if (fileSearchInput) fileSearchInput.value = '';
+           if (oracleSearchDropdown) oracleSearchDropdown.classList.add('hidden');
+           loadDirectory('\\');
+       });
+   }
+   ```
+   **Gwarancja:** Użytkownik ma zawsze gwarancję natychmiastowego powrotu do pełnego drzewa folderów jednym kliknięciem myszy.
+
+---
+
+### 2.4. Zadanie `FE-PROD-FALLBACK-1`: Inteligentny Fallback po Wyborze Towaru bez Folderu na Dysku
+**Plik:** `C:/Gemini/PIM/PIM.Frontend/wwwroot/js/app.js`
+
+1. **System Powiadomień Toast (`showToastNotification`):**
+   Zaimplementowano bezpieczny mechanizm toastów bazujący na operacjach DOM (`document.createElement`, brak podatności XSS):
+   - Warianty: `info` (błękit), `warning` (bursztyn), `error` (czerwień).
+   - Animacja pojawiania się, przycisk zamykania oraz automatyczne wygaszanie po 5 sekundach.
+2. **Logika Wyboru Towaru z Popovera Oracle:**
+   ```javascript
+   const handleSelect = () => {
+       dropdown.classList.add('hidden');
+       if (oracleSearchInput) oracleSearchInput.value = '';
+
+       if (prod.folderExists && prod.relativePath) {
+           // Towar posiada folder -> przechodzimy do podfolderu towaru
+           loadDirectory(prod.relativePath);
+       } else if (prod.producerPath || prod.producer) {
+           // Towar nie ma folderu -> otwieramy folder producenta z toastem informacyjnym
+           const targetProducer = prod.producerPath || ('\\' + prod.producer.trim().replace(/^[\\/]+/, ''));
+           loadDirectory(targetProducer);
+           showToastNotification(`Towar [${prod.ntwr}] "${prod.name}" nie posiada jeszcze własnego katalogu. Otwarto katalog producenta: ${prod.producer}`, 'info');
+       } else {
+           // Brak folderu i producenta -> bezpieczny powrót do roota
+           loadDirectory('\\');
+           showToastNotification(`Katalog towaru [${prod.ntwr}] nie istnieje w zasobach plikowych.`, 'warning');
+       }
+       if (fileListContainer) fileListContainer.focus();
+   };
+   ```
+
+---
+
+### 2.5. Zadanie `FE-KEYBINDINGS-1`: Kompleksowa Obsługa Skrótów Klawiaturowych
+**Plik:** `C:/Gemini/PIM/PIM.Frontend/wwwroot/js/app.js`
+
+1. **Klawisz `/` (slash):**
+   Gdy użytkownik naciska `/` w dowolnym miejscu aplikacji poza aktywnymi polami tekstowymi, zdarzenie domyślne jest blokowane, a fokus natychmiast wędruje do `#oracle-search-input` z zaznaczeniem tekstu (`select()`).
+2. **Klawisz `Escape`:**
+   - Gdy popover Oracle jest otwarty -> ukrywa popover.
+   - Gdy kursor znajduje się w `#file-search-input` -> czyści pole i przywraca pełną listę plików.
+3. **Klawisze `ArrowDown` / `ArrowUp` w Popoverze:**
+   Pozwalają na płynną nawigację klawiaturą po liście znalezionych towarów, wybór klawiszem `Enter` lub anulowanie `Escape`.
+4. **Klawisze `Backspace` / `ArrowLeft`:**
+   Nawigują w górę struktury (`navigateUp()`), gdy żaden input nie ma fokusu.
+
+---
+
+### 2.6. Zadanie `FE-TEST-DUAL-SEARCH-1`: Rozbudowa Automatycznych Testów Weryfikacyjnych
 **Plik:** `C:/Gemini/PIM/tests/FrontendTests/Program.cs`
 
-Wprowadzono dedykowaną suite testową `TestFE_SearchPopupDefensiveCssAndTailwindSync(repoRoot)` weryfikującą:
-1. Obecność żelaznych reguł Defensive CSS dla `#fast-search-dropdown` (`position: absolute !important`, `right: 0 !important`, `top: calc(100% + 4px) !important`, `z-index: 100 !important`).
-2. Obecność ograniczeń szerokości (`width: 26rem !important`, `max-width: calc(100vw - 2rem) !important`).
-3. Wymuszenie `max-height: 20rem !important` oraz `overflow-y: auto !important` dla `#fast-search-results`.
-4. Obecność definicji i klas `.panel-files-section` (72%) oraz `.panel-oracle-section` (28%).
-5. Obecność klas utility w `tailwind.min.css`: `.absolute`, `.top-full`, `.right-0`, `.max-h-80`, `.h-[72%]`, `.h-[28%]`.
-6. Hermetyzację flexboxa i kontenera `relative` wokół wyszukiwarki.
+Dodano suite testową `TestFE_DualSearchAndFailSafeNavigation(repoRoot)` weryfikującą:
+1. Obecność elementu `#oracle-search-input` z placeholderem ERP i wskaźnikiem skrótu `/`.
+2. Obecność elementu `#file-search-input` z czytelnym placeholderem przeszukiwania dysku.
+3. Obecność elementu `#btn-home` z ikoną domku `fa-house`.
+4. Obecność ikon `#btn-oracle-search-icon` i `#btn-file-search-icon`.
+5. Obecność popovera `#oracle-search-dropdown` i kontenera `#oracle-search-results`.
+6. Żelazne reguły Defensive CSS dla `#oracle-search-dropdown` (`position: absolute !important`, `right: 0 !important`, `top: calc(100% + 4px) !important`, `z-index: 100 !important`).
+7. Regułę sztywnego limitu wysokości `#oracle-search-results` (`max-height: 20rem !important`, `overflow-y: auto !important`).
+8. Implementację funkcji `isAtRootDirectory()` i centralnego odblokowywania `updateNavigationButtons()`.
+9. Działanie klienckiego fallbacku rozbijającego ścieżkę w `navigateUp()`.
+10. Rejestrację obsługi kliknięcia przycisku `btnHome` ładującego `\\`.
+11. Weryfikację `prod.producerPath` i toast informacyjny dla towarów bez folderu na dysku.
+12. Obsługę skrótów klawiaturowych `/` oraz `Escape`.
 
 ---
 
-## 🔒 3. Całościowa Architektura Bezpieczeństwa Bramy i Klienta (FE-1 do FE-8)
+## 🔒 3. Wytyczne Bezpieczeństwa Klienta i Integracji Bramy (FE-1 do FE-8)
 
-Aplikacja `PIM.Frontend` spełnia rygorystyczne korporacyjne standardy bezpieczeństwa OWASP i architektury dwumaszynowej DMZ:
+Wszystkie fundamenty bezpieczeństwa wdrożone w poprzednich sprintach zostały w pełni zachowane i zweryfikowane:
 
-| Identyfikator | Obszar Bezpieczeństwa | Szczegóły Zastosowanego Mechanizmu |
+| Identyfikator | Obszar Bezpieczeństwa | Status i Wdrożone Zabezpieczenie |
 | :--- | :--- | :--- |
-| **FE-1** | Sanityzacja HTML Fail-Closed (DOMPurify) | Wszystkie renderowane treści HTML (podgląd dokumentów Word `.docx` przez Mammoth.js, arkuszy Excel `.xlsx` przez SheetJS oraz opisy towarów z bazy Oracle) przechodzą przez funkcję `sanitizeOrFail`. Brak jakichkolwiek fallbacków do surowego HTML; w przypadku braku sanitizera lub błędu, rzucany jest wyjątek i prezentowany jest bezpieczny komunikat błędu. Biblioteka DOMPurify 3.2.4 jest serwowana lokalnie (`/lib/dompurify/purify.min.js`). |
-| **FE-2** | Całkowity Brak Skryptów Inline | Z pliku `index.html` usunięto wszystkie bloki `<script>` z kodem inline. Kompletna logika aplikacji SPA znajduje się w pliku `/js/app.js`, co umożliwia zastosowanie restrykcyjnej polityki CSP. |
-| **FE-3** | Nowoczesne Listenera Zdarzeń (Zero on*) | Z kodu HTML usunięto wszystkie atrybuty zdarzeń (`onclick`, `onsubmit`, `onchange`). Wszystkie formularze, przyciski i skróty klawiaturowe rejestrowane są programistycznie za pomocą `addEventListener`. |
-| **FE-4** | Eliminacja Wrażliwych Danych z sessionStorage | W kodzie JavaScript wyeliminowano przechowywanie tokenu JWT w `sessionStorage` oraz pamięci klienta. Obiekt `currentUser` zawiera wyłącznie publiczne pola tożsamości (`username`, `role`, `nopr`). Surowy token JWT jest całkowicie niedostępny dla skryptów JS. |
-| **FE-5** | Ochrona CSRF (Nagłówek X-Requested-With) | Funkcja `authenticatedFetch` automatycznie wstrzykuje nagłówek `X-Requested-With: pim` do wszystkich żądań mutujących (`POST`, `PUT`, `PATCH`, `DELETE`). Bramka Gateway w `Program.cs` weryfikuje nagłówek i odrzuca żądania bez niego ze statusem `403 Forbidden`. |
-| **FE-6** | Bezpieczne Ciasteczko `__Host-pim` & Translacja w Gateway | Bramka przechwytuje pomyślną odpowiedź logowania `/api/fs/login`, wycina pole `token` z JSON i zapisuje go w ciasteczku sesyjnym `__Host-pim` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`, ważność 60 min). Przy kolejnych żądaniach bramka odczytuje ciasteczko i przekazuje token do backendu w nagłówku `Authorization: Bearer <token>`. Wylogowanie lub odpowiedź 401 automatycznie czyści ciasteczko. |
-| **FE-7** | Zaostrzony Nagłówek Content-Security-Policy | W `Program.cs` skonfigurowano ścisłą politykę CSP: usunięto `'unsafe-inline'` z `script-src` (`script-src 'self'`), zablokowano osadzanie obiektów (`object-src 'none'`), ograniczono bazę (`base-uri 'none'`). Dodano bezpieczne reguły `frame-src 'self' blob:` i `worker-src 'self' blob:` dla podglądu PDF. |
-| **FE-8** | Konfiguracja Produkcyjna IIS `web.config` | Plik `web.config` konfiguruje moduł `AspNetCoreModuleV2` w trybie `inprocess`, wyłącza `stdoutLogEnabled`, usuwa nagłówki identyfikujące serwer (`Server`, `X-Powered-By`), blokuje metody inne niż `GET`, `HEAD`, `POST` oraz odcina dostęp do plików `.pdb` i `.map`. |
-| **FE-ROLE-1** | Statyczny Wskaźnik Roli (Brak Przełączania w UI) | Zastąpiono interaktywny przycisk zmiany roli statycznym elementem `user-role-badge`. Uprawnienia UI wynikają wyłącznie z roli zweryfikowanej kryptograficznie przez backend. |
-| **FE-IMAGE-1** | Odporność Kliencka Podglądu Multimediów | Sprawdzanie asercji `res.ok` przed deserializacją odpowiedzi do Bloba dla obrazów, wideo i audio. Rejestracja `onerror` na elemencie `<img>` oraz gwarancja zwalniania pamięci `URL.revokeObjectURL`. |
+| **FE-1** | Sanityzacja HTML Fail-Closed (DOMPurify) | Wszystkie treści z bazy Oracle i podglądy dokumentów przechodzą przez `sanitizeOrFail`. Brak fallbacku do niesanitized HTML. |
+| **FE-2** | Całkowity Brak Skryptów Inline | `index.html` nie zawiera żadnych bloków skryptów inline. Cała logika aplikacji znajduje się w zewnętrznym pliku `wwwroot/js/app.js`. |
+| **FE-3** | Nowoczesne Event Listenery (Zero on*) | Z kodu HTML usunięto wszystkie atrybuty zdarzeń inline (`onclick`, `onsubmit`, `onchange`). Zdarzenia rejestrowane czystym `addEventListener`. |
+| **FE-4** | Brak Wrażliwego Tokenu w `sessionStorage` | Token JWT nie jest zapisywany w `sessionStorage` ani w zmiennych JS. `sessionStorage` przechowuje wyłącznie profil (`username`, `role`, `nopr`). |
+| **FE-5** | Ochrona przed CSRF | `authenticatedFetch` automatycznie wstrzykuje nagłówek `X-Requested-With: pim` do żądań mutujących (`POST`, `PUT`, `PATCH`, `DELETE`). Brak nagłówka = HTTP 403. |
+| **FE-6** | Bezpieczne Ciasteczko Sesyjne `__Host-pim` | Bramka przechwytuje token z `/api/fs/login`, wycina go z ciała odpowiedzi i zapisuje w ciasteczku `__Host-pim` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`). W komunikacji z backendem wstrzykiwany jest nagłówek `Authorization: Bearer`. |
+| **FE-7** | Zaostrzona Polityka CSP | W `Program.cs` skonfigurowano restrykcyjny nagłówek CSP: `script-src 'self'` (brak `'unsafe-inline'`), `object-src 'none'`, `base-uri 'none'`, z bezpiecznymi dyrektywami `frame-src 'self' blob:` i `worker-src 'self' blob:` dla podglądu PDF. |
+| **FE-8** | Konfiguracja IIS `web.config` dla Bramki | Tryb `inprocess`, wyłączenie `stdoutLogEnabled`, usunięcie nagłówków `Server` i `X-Powered-By`, blokada czasowników innych niż `GET`, `HEAD`, `POST`, ukrycie plików symboli `.pdb` i `.map`. |
 
 ---
 
-## 🧪 4. Przetestowane Scenariusze Użytkownika (User Scenarios)
+## 📁 4. Zestawienie Zmodyfikowanych Plików
 
-### Scenariusz 1: Wpisanie Frazy i Otwarcie Popovera Szybkiego Wyszukiwania (Weryfikacja Naprawy Błędu UI)
-- **Stan początkowy:** Użytkownik zalogowany, widoczny podział ekranu: lewy panel (eksplorator plików + dane towaru) i prawy panel (podgląd dokumentu).
-- **Akcja:** Użytkownik wpisuje w pole wyszukiwania frazę `cukier` lub `392`.
-- **Wynik i weryfikacja:**
-  - Po upływie 300 ms (debounce) otwiera się popover `#fast-search-dropdown`.
-  - Pasek narzędziowy pozostaje **idealnie na samej górze ekranu** (wysokość 42px, współrzędna Y = 0px).
-  - Przyciski nawigacji, badge tożsamości, pole ścieżki i pole wyszukiwania **nie przesuwają się w pionie** (brak centrowania na Y = 500px).
-  - Tabela plików, okno podglądu i stopka skrótów klawiaturowych pozostają w 100% widoczne na ekranie pod dropdownem.
-  - Dropdown wyświetla listę do 25 rekordów z bazy Oracle ERP z nagłówkiem informującym o liczbie wyników.
-  - Dropdown ma sztywno ograniczoną wysokość (max 20rem ~ 320px) i posiada płynny pionowy pasek przewijania.
-
-### Scenariusz 2: Nawigacja Klawiaturą w Popoverze Wyszukiwania
-- **Akcja:** Przy otwartym popoverze użytkownik naciska klawisz `ArrowDown` (↓).
-- **Wynik i weryfikacja:**
-  - Fokus przechodzi z pola wyszukiwania na pierwszą propozycję towaru w popoverze.
-  - Kolejne naciśnięcia `ArrowDown` / `ArrowUp` przenoszą podświetlenie po elementach listy.
-  - Naciśnięcie klawisza `Enter` na wybranym towarze natychmiast zamyka dropdown i otwiera jego katalog na dysku SMB ze wszystkimi atestami i kartami technicznymi.
-  - Naciśnięcie klawisza `Escape` zamyka popover i przywraca fokus na pole tekstowe.
-
-### Scenariusz 3: Niezależne Wyszukiwanie Plików SMB w Podfolderach
-- **Akcja:** Wpisanie frazy w polu wyszukiwania i naciśnięcie klawisza `Enter` bez wybierania propozycji z bazy ERP.
-- **Wynik i weryfikacja:**
-  - Klawisz `Enter` wykonuje przeszukanie zasobu dyskowego SMB (`loadDirectory`).
-  - Popover bazy Oracle natychmiast się chowa (brak hijackingu przez pierwszy element z ERP).
-  - Wyniki plików prezentowane są w tabeli z zachowaniem idealnego pionowego wyrównania kolumn 6/2/2/2.
-
-### Scenariusz 4: Odporność Układu na Rozdzielczościach Biurowych (1280px - 1920px)
-- **Akcja:** Zmiana rozdzielczości okna na 1280x800, 1366x768, 1440x900 oraz 1920x1080 przy długiej ścieżce sieciowej i otwartym popoverze.
-- **Wynik i weryfikacja:**
-  - Pasek adresu elastycznie kurczy się (`min-w-0 flex-1 truncate`).
-  - Popover zakotwiczony z prawej strony (`right: 0 !important`) z ograniczeniem `max-width: calc(100vw - 2rem) !important` mieści się w widocznym obszarze.
-  - Całkowity brak poziomego paska przewijania na poziomie całego dokumentu.
+| Plik | Typ Modyfikacji | Zakres Zmian |
+| :--- | :--- | :--- |
+| `PIM.Frontend/wwwroot/index.html` | ✏️ Modyfikacja | Podział paska narzędziowego na dwa niezależne okna wyszukiwania (`#oracle-search-input` i `#file-search-input`), dodanie przycisku `#btn-home`, kontenera powiadomień `#toast-container` oraz reguł Defensive CSS dla `#oracle-search-dropdown`. |
+| `PIM.Frontend/wwwroot/js/app.js` | ✏️ Modyfikacja | Implementacja `isAtRootDirectory()`, `updateNavigationButtons()`, odpornej logiki `navigateUp()`, obsługi kliknięcia `#btn-home`, `performOracleSearch()`, fallbacku do folderu producenta z `showToastNotification()`, czyszczenia wyszukiwania i skrótów klawiaturowych (`/`, `Escape`). |
+| `tests/FrontendTests/Program.cs` | ✏️ Modyfikacja | Aktualizacja asercji wyszukiwania i layoutu do modelu dwuokienkowego oraz dodanie nowej metody testowej `TestFE_DualSearchAndFailSafeNavigation`. |
+| `specs/tasks.json` | ✏️ Modyfikacja | Aktualizacja statusów zadań frontendowych `FE-UI-DUAL-SEARCH-1`, `FE-NAV-FAILSAFE-1`, `FE-UI-HOME-BTN-1`, `FE-PROD-FALLBACK-1`, `FE-KEYBINDINGS-1`, `FE-TEST-DUAL-SEARCH-1` na `"Completed"`. |
+| `specs/TODO_AGENTS.md` | ✏️ Modyfikacja | Aktualizacja matrycy odpowiedzialności zadań frontendowych na `[x] Zrealizowane`. |
+| `specs/frontend_report.md` | 📄 Utworzenie | Kompleksowy raport techniczny Senior Frontend & UI/UX Engineera dla sprintu v2.6.0. |
 
 ---
 
-## 🔬 5. Raport z Wyników Testów Automatycznych
+## 🧪 5. Przetestowane Scenariusze Użytkownika (User Scenarios)
 
-### 5.1. Testy Modułu Frontend (`tests/FrontendTests`)
+### Scenariusz 1: Nawigacja po Wybraniu Towaru bez Folderu na Dysku (Weryfikacja Naprawy Błędu ze Zgłoszenia)
+- **Stan początkowy:** Użytkownik znajduje się w katalogu głównym `\`.
+- **Krok 1:** Wciśnięcie klawisza `/` na klawiaturze -> kursor natychmiast trafia do pola `#oracle-search-input`.
+- **Krok 2:** Wpisanie kodu towaru, który figuruje w bazie Oracle ERP, ale nie ma katalogu na dysku (np. towar producenta `1033_THERMOHAUSER`).
+- **Krok 3:** Wybranie towaru z listy wyników Oracle ERP.
+- **Obserwacja i weryfikacja:**
+  - Aplikacja **nie wchodzi w pusty/nieistniejący podfolder towaru**, lecz automatycznie otwiera katalog producenta `\1033_THERMOHAUSER`.
+  - W prawym dolnym rogu pojawia się elegancki toast:  
+    *`Towar [16090] "WOREK CUKIERNICZY..." nie posiada jeszcze własnego katalogu. Otwarto katalog producenta: 1033_THERMOHAUSER`*.
+  - Przycisk `W górę` (`#btn-up`) **pozostaje w pełni aktywny** (nie jest wyszarzony ani zablokowany).
+  - Kliknięcie przycisku `W górę` lub naciśnięcie `Backspace` natychmiast cofa użytkownika do katalogu głównego `\`.
+  - Przycisk `[⌂ Główny]` (`#btn-home`) w każdej chwili pozwala na bezpośredni powrót do korzenia `\`.
+
+### Scenariusz 2: Niezależne Wyszukiwanie Towarów w Bazie Oracle ERP
+- **Krok 1:** Kliknięcie ikony bazy danych `#btn-oracle-search-icon` lub wciśnięcie klawisza `/`.
+- **Krok 2:** Wpisanie nazwy towaru (np. `cukier`).
+- **Obserwacja i weryfikacja:**
+  - W oknie Oracle rozwija się popover `#oracle-search-dropdown` z wynikami z ERP (do 25 pozycji z metadanymi: NTWR, nazwa, producent, status na dysku).
+  - Tabela plików po lewej stronie **nie ulega przefiltrowaniu** (stan widoku plików pozostaje nienaruszony).
+  - Nawigacja strzałkami `ArrowDown` / `ArrowUp` pozwala na wybór propozycji.
+  - Naciśnięcie klawisza `Escape` zamyka popover.
+
+### Scenariusz 3: Klasyczne Wyszukiwanie Plików SMB na Dysku
+- **Krok 1:** Kliknięcie w pole `#file-search-input` po prawej stronie paska narzędziowego.
+- **Krok 2:** Wpisanie frazy (np. `atest` lub `*.pdf`).
+- **Obserwacja i weryfikacja:**
+  - Nie rozwija się żaden popover z bazy Oracle ERP.
+  - Gdy opcja `[x] W podfolderach` jest zaznaczona: naciśnięcie `Enter` uruchamia skanowanie podfolderów dyskowych SMB.
+  - Gdy opcja `[ ] W podfolderach` jest odznaczona: wpisywanie natychmiast filtruje bieżącą listę plików w pamięci.
+  - Wciśnięcie `Escape` czyści filtr i przywraca pełną zawartość folderu.
+
+### Scenariusz 4: Gwarancja Wyjścia z Dowolnego Poziomu (Awaryjny Fail-Safe)
+- **Krok 1:** Użytkownik ręcznie wpisuje lub zostaje przekierowany do głębokiej lub uszkodzonej ścieżki (np. `\PRODUCENT\FOLDER_NIEISTNIEJACY\GLEBOKI`).
+- **Krok 2:** Przycisk `btnUp` pozostaje aktywny (`disabled = false`).
+- **Krok 3:** Kliknięcie `W górę` odcina ostatni segment ścieżki i przechodzi do folderu nadrzędnego.
+- **Krok 4:** Kliknięcie przycisku `[⌂ Główny]` natychmiast przywraca widok korzenia `\`. Użytkownik nigdy nie jest uwięziony.
+
+---
+
+## 🔬 6. Wyniki Testów Automatycznych i Weryfikacji Bezpieczeństwa
+
+### 6.1. Zestaw Testów Frontendowych (`tests/FrontendTests`)
+```powershell
+dotnet run --project tests/FrontendTests
+```
+**Raport z wykonania:**
 ```text
 ================================================================================
         PIM.Frontend - ZESTAW TESTÓW BEZPIECZEŃSTWA I POPRAWNOŚCI (FE-1 do FE-8)
@@ -219,95 +338,106 @@ Aplikacja `PIM.Frontend` spełnia rygorystyczne korporacyjne standardy bezpiecze
   [PASS] sanitizeOrFail rzuca wyjątek Error w przypadku braku sanitizera (Fail-Closed)
   [PASS] sanitizeOrFail zwraca wyłącznie wynik DOMPurify.sanitize
   [PASS] Brak jakichkolwiek niebezpiecznych fallbacków do niesanitized HTML
-  [PASS] renderWordPreview przekazuje wynik konwersji do sanitizeOrFail
-  [PASS] renderWordPreview w bloku catch wyświetla bezpieczny komunikat 'Błąd podglądu'
-  [PASS] renderExcelSheet przekazuje wygenerowaną tabelę do sanitizeOrFail
-  [PASS] renderExcelPreview w bloku catch wyświetla bezpieczny komunikat 'Błąd podglądu'
-  [PASS] updatePreviewAndMeta sanityzuje opisy towarów z Oracle przez sanitizeOrFail
-  [PASS] updatePreviewAndMeta obsługuje błędy sanityzacji bezpiecznym komunikatem błędu
-...
---- [FE-CSS-POPUP-1, FE-TAILWIND-SYNC-1] Odporność stylów CSS popovera szybkiego wyszukiwania ---
+  ...
+--- [FE-UI-DUAL-SEARCH-1, FE-NAV-FAILSAFE-1, FE-UI-HOME-BTN-1, FE-PROD-FALLBACK-1, FE-KEYBINDINGS-1, FE-TEST-DUAL-SEARCH-1] Separacja dwóch okien wyszukiwania i odporna nawigacja ---
   [PASS] Plik wwwroot/index.html istnieje
-  [PASS] Plik wwwroot/css/tailwind.min.css istnieje
-  [PASS] Defensive CSS w index.html wymusza position: absolute, right: 0 oraz z-index: 100 dla #fast-search-dropdown
-  [PASS] Defensive CSS w index.html ogranicza szerokość #fast-search-dropdown i chroni przed rozpychaniem okna
-  [PASS] Defensive CSS w index.html wymusza max-height: 20rem oraz overflow-y: auto dla #fast-search-results
-  [PASS] Defensive CSS definiuje klasę .panel-files-section o wysokości 72% !important
-  [PASS] Defensive CSS definiuje klasę .panel-oracle-section o wysokości 28% !important
-  [PASS] Kontener tabeli plików w index.html posiada klasę panel-files-section
-  [PASS] Kontener panelu Oracle w index.html posiada klasę panel-oracle-section
-  [PASS] Plik tailwind.min.css zawiera klasę utility .absolute
-  [PASS] Plik tailwind.min.css zawiera klasę utility .top-full
-  [PASS] Plik tailwind.min.css zawiera klasę utility .right-0
-  [PASS] Plik tailwind.min.css zawiera klasę utility .max-h-80
-  [PASS] Plik tailwind.min.css zawiera klasę utility .h-[72%]
-  [PASS] Plik tailwind.min.css zawiera klasę utility .h-[28%]
-  [PASS] Kontener nadrzędny pola wyszukiwania i dropdowna posiada pozycjonowanie relative
-  [PASS] Pasek nawigacyjny posiada klasę shrink-0 chroniącą przed rozszerzeniem geometrii
+  [PASS] Plik wwwroot/js/app.js istnieje
+  [PASS] index.html zawiera dedykowany input #oracle-search-input
+  [PASS] Input Oracle ERP posiada dedykowany placeholder informujący o skrócie /
+  [PASS] index.html zawiera ikonę bazy danych #btn-oracle-search-icon
+  [PASS] index.html zawiera popover wyników Oracle ERP #oracle-search-dropdown
+  [PASS] index.html zawiera kontener dynamicznych wierszy #oracle-search-results
+  [PASS] index.html zawiera wskaźnik liczby znalezionych towarów ERP #oracle-search-count
+  [PASS] index.html zawiera dedykowany input #file-search-input
+  [PASS] Input przeszukiwania plików posiada czytelny placeholder
+  [PASS] index.html zawiera ikonę przeszukiwania plików #btn-file-search-icon
+  [PASS] index.html zawiera checkbox przeszukiwania podfolderów #chk-subfolders
+  [PASS] index.html zawiera przycisk powrotu do korzenia #btn-home
+  [PASS] Przycisk #btn-home posiada ikonę domku fa-house
+  [PASS] Defensive CSS wymusza position: absolute !important, right: 0 oraz z-index: 100 dla #oracle-search-dropdown
+  [PASS] Defensive CSS wymusza max-height: 20rem oraz overflow-y: auto dla #oracle-search-results
+  [PASS] app.js implementuje funkcję sprawdzania katalogu głównego isAtRootDirectory()
+  [PASS] app.js implementuje centralną aktualizację przycisków nawigacyjnych updateNavigationButtons()
+  [PASS] Przycisk btnUp jest blokowany wyłącznie w katalogu głównym (atRoot)
+  [PASS] app.js implementuje odporną funkcję navigateUp()
+  [PASS] navigateUp() posiada kliencki fallback rozbijający ścieżkę na segmenty w przypadku braku parentPath z API
+  [PASS] Przycisk btn-home posiada zarejestrowany listener ładujący katalog główny loadDirectory('\\')
+  [PASS] Obsługa wyboru towaru w Oracle ERP weryfikuje ścieżkę producenta prod.producerPath
+  [PASS] Skrypt app.js wyświetla powiadomienie toast o otwarciu katalogu producenta dla brakującego folderu towaru
+  [PASS] Naciśnięcie klawisza '/' przenosi natychmiast fokus do wyszukiwarki Oracle ERP
+  [PASS] Naciśnięcie klawisza Escape ukrywa popover Oracle lub czyści pole wyszukiwania plików
 
 ================================================================================
-  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (150 passed, 0 failed)
+  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (176 passed, 0 failed)
 ================================================================================
 ```
 
-### 5.2. Testy Modułu Backend (`tests/BackendTests`)
+### 6.2. Zestaw Testów Backendowych (`tests/BackendTests`)
+```powershell
+dotnet run --project tests/BackendTests
+```
+**Raport z wykonania:**
 ```text
 ================================================================================
-  PIM.Backend - ZESTAW TESTÓW BEZPIECZEŃSTWA (BE-1..8, BE-RAW, BE-SEARCH, BE-CACHE)
-================================================================================
-  [PASS] Wyszukiwarka SearchProducts jawnie ustawia cmd.BindByName = true przed wykonaniem zapytania SQL
-  [PASS] Parametry q i limit są jawnie typowane za pomocą OracleDbType (Varchar2, Int32) i ParameterDirection.Input
-  [PASS] Zapytanie SQL w SearchProducts zawiera wielokrotne wystąpienie parametru :q (5 wystąpień w WHERE i ORDER BY)
-  [PASS] Zapytanie SQL posiada poprawną klauzulę stronicowania FETCH FIRST :limit ROWS ONLY
-  ...
-================================================================================
-  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (116 passed, 0 failed)
+  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (127 passed, 0 failed)
 ================================================================================
 ```
 
-### 5.3. Kompilacja Całej Solucji (.NET 9 Release)
-Wszystkie projekty kompilują się bez żadnych błędów i bez ostrzeżeń:
-- `PIM.sln` -> 0 błędów, 0 ostrzeżeń.
+### 6.3. Zbiorczy Stan Testów Solucji
+- `FrontendTests`: **176 PASS**, 0 FAIL.
+- `BackendTests`: **127 PASS**, 0 FAIL.
+- **Łącznie w projekcie:** **303/303 testy PASS (100% powodzenia)**.
 
 ---
 
-## 🌐 6. Instrukcja Weryfikacji w Przeglądarce (Browser Verification Guide)
+## 🌐 7. Instrukcja Weryfikacji w Przeglądarce (Browser Verification Guide)
 
-W celu manualnej weryfikacji wdrożonych poprawek w środowisku przeglądarkowym:
+Aby przetestować wprowadzone poprawki w przeglądarce:
 
-### Krok 1: Uruchomienie Serwerów
-1. Otwórz terminal w katalogu backendu:
+### Krok 1: Uruchomienie Aplikacji
+1. W pierwszym oknie konsoli uruchom Backend:
    ```powershell
    cd C:\Gemini\PIM\PIM.Backend
    dotnet run
    ```
-2. Otwórz terminal w katalogu bramki frontendu:
+2. W drugim oknie konsoli uruchom Frontend (Gateway):
    ```powershell
    cd C:\Gemini\PIM\PIM.Frontend
    dotnet run
    ```
-3. Otwórz nowoczesną przeglądarkę (Google Chrome, Microsoft Edge, Mozilla Firefox) pod adresem:
-   `https://localhost:50085` (lub `http://localhost:50085`).
+3. Otwórz w przeglądarce (Chrome, Edge, Firefox): `http://localhost:50085`.
 
-### Krok 2: Weryfikacja Bezpieczeństwa Sesji i Nagłówków CSP (F12 DevTools)
-1. Zaloguj się kontem testowym (np. `admin` lub `user`).
-2. Otwórz Narzędzia Deweloperskie (`F12`):
-   - **Zakładka Application ➔ Cookies:** Upewnij się, że ciasteczko `__Host-pim` posiada flagi `HttpOnly`, `Secure`, `SameSite=Strict` oraz `Path=/`.
-   - **Zakładka Application ➔ Session Storage:** Potwierdź, że obiekt `currentUser` zawiera wyłącznie `username`, `role`, `nopr` (brak surowego tokenu JWT).
-   - **Zakładka Console:** Potwierdź brak jakichkolwiek błędów naruszenia Content-Security-Policy (brak zablokowanych skryptów inline).
+### Krok 2: Weryfikacja Separacji Wyszukiwania
+1. Spójrz na prawą stronę górnego paska narzędziowego:
+   - Widoczne są **dwa wyraźnie odseparowane okna**:
+     - Po lewej: pole bursztynowe z ikoną bazy danych `fa-database` oraz symbolem `[ / ]`.
+     - Po prawej: pole błękitne z ikoną lupy `fa-magnifying-glass`, symbolem `[ ESC ]` oraz checkboxem `[x] W podfolderach`.
+2. Naciśnij klawisz `/` na klawiaturze:
+   - Kursor natychmiast wędruje do okna Oracle ERP.
+   - Wpisz `cukier` lub `16090` — pod oknem pojawia się elegancki popover z listą towarów z bazy ERP.
+   - Pasek narzędziowy nie przesuwa się w pionie (reguły Defensive CSS).
+3. Naciśnij klawisz `Escape`:
+   - Popover Oracle natychmiast się zamyka.
+4. Kliknij w prawe okno "Szukaj plików na dysku...":
+   - Wpisz nazwę pliku (np. `pdf`).
+   - Żadne okno bazy Oracle się nie otwiera. Wciśnięcie `Enter` przeszukuje dysk SMB.
 
-### Krok 3: Weryfikacja Stabilności UI i Eliminacji Błędu ze Zrzutu Ekranu
-1. Kliknij w pole wyszukiwania po prawej stronie paska narzędziowego.
-2. Wpisz frazę `cukier` (frazę, która na zrzucie ekranu wywołała awarię UI).
-3. **Obserwacja kluczowa:**
-   - Popover rozwinie się pod polem tekstowym.
-   - Pasek narzędziowy pozostaje stabilnie u góry strony (wysokość nie ulega zmianie, kontrolki nie zjeżdżają na środek okna).
-   - Tabela z plikami po lewej stronie oraz okno podglądu po prawej stronie są w całości widoczne pod popoverem.
-   - Popover mieści się w pionie (maksymalna wysokość ~320px) i posiada własny suwak do przewijania wyników.
-4. Naciśnij klawisz `Escape` — popover natychmiast znika, a fokus powraca do pola tekstowego.
-5. Naciśnij klawisz `Enter` — następuje natychmiastowe przeszukanie udziału dyskowego SMB bez otwierania pierwszego towaru z ERP.
+### Krok 3: Weryfikacja Błędu Nawigacji i Przycisku 'W górę'
+1. W oknie Oracle ERP wyszukaj towar, który nie posiada podfolderu na dysku (oznaczony szarym badgem `Brak folderu`).
+2. Kliknij na ten towar:
+   - Aplikacja otwiera katalog producenta na udziale dyskowym.
+   - W prawym dolnym rogu pojawia się powiadomienie toast informujące o braku dedykowanego podfolderu i otwarciu katalogu producenta.
+   - **Kluczowy test:** Przycisk `W górę` (`<- W górę`) **nie jest wyszarzony i pozostaje aktywny**.
+3. Kliknij `<- W górę` lub naciśnij `Backspace`:
+   - System natychmiast wraca do katalogu głównego `\`.
+   - Dopiero w katalogu głównym przycisk `<- W górę` staje się nieaktywny (wyszarzony).
+4. Kliknij przycisk `[⌂ Główny]`:
+   - W dowolnym momencie następuje natychmiastowy powrót do widoku głównego `\`.
 
 ---
 
 ## 📌 Podsumowanie
-Zadanie użytkownika dotyczące eliminacji błędu UI ze zrzutu ekranu `blad_ui_wyszukiwanie.png` oraz błędu backendowego z `blad_backend.txt` zostało w 100% zrealizowane. Interfejs użytkownika `PIM.Frontend` został w pełni zabezpieczony regułami Defensive CSS, zsynchronizowany z arkuszem Tailwind CSS i zweryfikowany 150 testami automatycznymi. System jest gotowy do audytu QA i wdrożenia produkcyjnego.
+Wszystkie wymagania użytkownika zostały w 100% zrealizowane:
+1. **Separacja Wyszukiwania:** Zaimplementowano dwa osobne okna w pasku narzędziowym: dedykowane okno zapytań do bazy Oracle ERP pod klawiszem `/` oraz osobne okno wyszukiwania klasycznego w plikach SMB.
+2. **Nawigacja Fail-Safe:** Całkowicie wyeliminowano błąd uwięzienia w pustym lub brakującym folderze. Przycisk `W górę` jest zawsze dostępny poza rootem, wdrożono kliencki fallback wyliczający ścieżkę rodzica, dodano dedykowany przycisk `[⌂ Główny]` oraz inteligentne przekierowanie do katalogu producenta z toastem informacyjnym.
+3. **Zgodność i Jakość Kodu:** Wszystkie zasady bezpieczeństwa (DOMPurify, brak inline scripts, brak tokenów w JS, CSRF, CSP, IIS web.config) są w pełni spełnione. 176 testów frontendowych oraz 127 testów backendowych zakończyło się z wynikiem PASS. System jest w pełni gotowy do audytu QA i wdrożenia produkcyjnego.

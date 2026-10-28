@@ -97,7 +97,8 @@
             background-color: #1e293b/60;
         }
 
-        /* Żelazne reguły Defensive CSS dla kontenera wyszukiwania szybkiego Oracle (FE-CSS-POPUP-1) */
+        /* Żelazne reguły Defensive CSS dla kontenera wyszukiwania szybkiego Oracle (FE-CSS-POPUP-1, FE-UI-DUAL-SEARCH-1) */
+        #oracle-search-dropdown,
         #fast-search-dropdown {
             position: absolute !important;
             top: calc(100% + 4px) !important;
@@ -107,6 +108,7 @@
             z-index: 100 !important;
         }
 
+        #oracle-search-results,
         #fast-search-results {
             max-height: 20rem !important;
             overflow-y: auto !important;
@@ -211,61 +213,81 @@
         </div>
     </div>
 
-    <!-- Navigation Address & Search Bar -->
-    <div class="bg-slate-900/90 border-b border-slate-800 p-2 flex items-center gap-2 shrink-0">
-        <button id="btn-up" title="Przejdź katalog wyżej (Strzałka w lewo ←)" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition">
-            <i class="fa-solid fa-arrow-left text-blue-400"></i> W górę (←)
-        </button>
+    <!-- Navigation Address & Search Bar (Dual-Search Layout - FE-UI-DUAL-SEARCH-1, FE-UI-HOME-BTN-1) -->
+    <div class="bg-slate-900/90 border-b border-slate-800 px-3 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
+        <!-- Grupa 1: Przyciski Nawigacyjne i Stan Użytkownika -->
+        <div class="flex items-center gap-1.5 shrink-0">
+            <button id="btn-up" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded flex items-center gap-1.5 transition border border-slate-700 font-semibold" title="Katalog w górę (<- lub Backspace)">
+                <i class="fa-solid fa-arrow-left text-blue-400"></i>
+                <span>W górę</span>
+            </button>
+            <button id="btn-home" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded flex items-center gap-1 transition border border-slate-700 font-semibold" title="Katalog główny (\)">
+                <i class="fa-solid fa-house text-emerald-400"></i>
+                <span class="hidden sm:inline text-xs">Główny</span>
+            </button>
+            <div id="user-info-badge" class="flex items-center gap-1.5 bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800 text-slate-300">
+                <i class="fa-solid fa-circle-user text-emerald-400"></i>
+                <span id="user-display-name" class="font-bold text-emerald-300">Niezalogowany</span>
+                <span id="user-nopr-display" class="font-mono text-[10px] text-slate-400 ml-1" title="Numer pracownika (NOPR)"></span>
+                <button id="btn-logout" class="ml-1 text-slate-400 hover:text-red-400 transition" title="Wyloguj"><i class="fa-solid fa-power-off text-xs"></i></button>
+            </div>
+            
+            <!-- FE-ROLE-1: Statyczny wskaźnik roli użytkownika (brak możliwości przełączania ról w UI) -->
+            <div id="user-role-badge" title="Rola przypisana w systemie ERP" class="px-2.5 py-1.5 bg-slate-800 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 select-none whitespace-nowrap">
+                <i class="fa-solid fa-shield-halved text-xs"></i>
+                <span id="role-label"><i class="fa-solid fa-user text-blue-400"></i> Rola: Użytkownik</span>
+            </div>
 
-        <div id="user-info-badge" class="px-2.5 py-1.5 bg-slate-800/90 text-slate-200 rounded border border-slate-700 text-xs font-semibold flex items-center gap-2 shrink-0">
-            <i class="fa-solid fa-circle-user text-emerald-400"></i>
-            <span id="user-display-name" class="font-mono text-emerald-300">Niezalogowany</span>
-            <span id="user-nopr-display" class="font-mono text-[10px] text-slate-400 ml-1" title="Numer pracownika (NOPR)"></span>
-            <button id="btn-logout" title="Wyloguj się" class="ml-1 text-slate-400 hover:text-red-400 transition">
-                <i class="fa-solid fa-power-off text-xs"></i>
+            <button id="btn-upload" title="Wgraj plik do bieżącego katalogu (Tylko Administrator)" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded font-semibold flex items-center gap-1.5 shadow transition whitespace-nowrap">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span>Wgraj plik</span>
             </button>
         </div>
-        
-        <!-- FE-ROLE-1: Statyczny wskaźnik roli użytkownika (brak możliwości przełączania ról w UI) -->
-        <div id="user-role-badge" title="Rola przypisana w systemie ERP" class="px-2.5 py-1.5 bg-slate-800 text-slate-300 rounded border border-slate-700 text-xs font-semibold flex items-center gap-1.5 select-none whitespace-nowrap">
-            <span id="role-label"><i class="fa-solid fa-user text-blue-400"></i> Rola: Użytkownik</span>
+
+        <!-- Grupa 2: Pasek Ścieżki / Adresu (Breadcrumbs) -->
+        <div class="flex-1 min-w-0 min-w-[140px] flex items-center bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-300 font-mono text-xs focus-within:border-blue-500 transition">
+            <i class="fa-solid fa-folder text-amber-400 mr-2 shrink-0"></i>
+            <input id="address-input" type="text" readonly class="w-full bg-transparent outline-none text-slate-200 font-mono text-xs cursor-default truncate" placeholder="\">
         </div>
 
-        <button id="btn-upload" title="Wgraj plik do bieżącego katalogu (Tylko Administrator)" class="hidden px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded border border-emerald-600 text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap">
-            <i class="fa-solid fa-cloud-arrow-up"></i> Wgraj plik
-        </button>
-
-        <div class="flex-1 min-w-0 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition">
-            <i class="fa-solid fa-folder text-slate-500 text-xs mr-2 shrink-0"></i>
-            <input id="address-input" type="text" readonly class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none font-mono cursor-default truncate" placeholder="Ścieżka...">
-        </div>
-
-        <!-- Search / Filter input with Subfolders Checkbox & Fast Product Search Dropdown (FE-SEARCH-OPT-1, FE-SEARCH-TOPBAR-1, FE-SEARCH-DROPDOWN-1) -->
-        <div class="flex items-center gap-2 relative">
-            <div class="w-52 sm:w-64 lg:w-72 shrink-0 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition relative">
-                <i id="btn-search-icon" class="fa-solid fa-magnifying-glass text-blue-400 text-xs mr-2 cursor-pointer hover:text-blue-300 transition" title="Kliknij, aby wyszukać (lub Enter)"></i>
-                <input id="filter-input" type="text" class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none" placeholder="Szukaj towaru (NTWR, nazwa, kod)..." autocomplete="off">
-                <span id="search-spinner" class="hidden text-blue-400 mr-1 text-[11px]"><i class="fa-solid fa-spinner fa-spin"></i></span>
-                <span class="text-[10px] bg-slate-800 text-slate-400 px-1 rounded select-none">ESC</span>
-            </div>
-
-            <!-- Fast Product Search Dropdown Container (FE-SEARCH-DROPDOWN-1: right-0 and max-width) -->
-            <div id="fast-search-dropdown" class="hidden absolute top-full mt-1 right-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-slate-900/98 backdrop-blur-md border border-slate-700 rounded-lg shadow-2xl z-50 overflow-hidden font-sans">
-                <div class="bg-slate-950 px-3 py-1.5 border-b border-slate-800 flex justify-between items-center text-[11px] font-semibold text-slate-400">
-                    <span class="flex items-center gap-1.5 text-blue-300">
-                        <i class="fa-solid fa-bolt text-amber-400 text-xs"></i> Szybkie wyszukiwanie towarów (Oracle ERP)
-                    </span>
-                    <span id="fast-search-count" class="font-mono text-slate-400 text-[10px]"></span>
+        <!-- Grupa 3: Dwa Osobne Okna Wyszukiwania (FE-UI-DUAL-SEARCH-1) -->
+        <div class="flex items-center gap-2 shrink-0">
+            <!-- OKNO 1: Wyszukiwarka Oracle ERP (Zapytanie do bazy danych pod skrótem /) -->
+            <div class="relative">
+                <div class="w-48 sm:w-56 lg:w-64 flex items-center bg-slate-950 border border-amber-600/50 rounded px-2 focus-within:border-amber-400 transition relative">
+                    <i id="btn-oracle-search-icon" class="fa-solid fa-database text-amber-400 text-xs mr-2 cursor-pointer hover:text-amber-300 transition" title="Wyszukiwanie towarów w bazie Oracle ERP (skrót /)"></i>
+                    <input id="oracle-search-input" type="text" class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none placeholder:text-amber-200/50" placeholder="Oracle ERP (towar, kod, /)..." autocomplete="off">
+                    <span id="oracle-search-spinner" class="hidden text-amber-400 mr-1 text-[11px]"><i class="fa-solid fa-spinner fa-spin"></i></span>
+                    <span class="text-[10px] bg-amber-950/80 text-amber-400 border border-amber-800/60 px-1 rounded select-none font-mono">/</span>
                 </div>
-                <div id="fast-search-results" class="max-h-80 overflow-y-auto divide-y divide-slate-800/60 font-mono text-xs">
-                    <!-- Fast search results rendered dynamically -->
+
+                <!-- Popover Wyników Oracle ERP -->
+                <div id="oracle-search-dropdown" class="hidden absolute top-full mt-1 right-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-slate-900/98 backdrop-blur-md border border-amber-500/40 rounded-lg shadow-2xl z-50 overflow-hidden font-sans">
+                    <div class="bg-slate-950 px-3 py-1.5 border-b border-slate-800 flex justify-between items-center text-[11px] font-semibold text-amber-300">
+                        <span class="flex items-center gap-1.5">
+                            <i class="fa-solid fa-database text-amber-400 text-xs"></i> Wyniki z bazy Oracle ERP
+                        </span>
+                        <span id="oracle-search-count" class="font-mono text-slate-400 text-[10px]"></span>
+                    </div>
+                    <div id="oracle-search-results" class="max-h-80 overflow-y-auto divide-y divide-slate-800/60 font-mono text-xs">
+                        <!-- Dynamiczne wiersze towarów -->
+                    </div>
                 </div>
             </div>
 
-            <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/80 px-2.5 py-1.5 rounded border border-slate-700 cursor-pointer hover:bg-slate-700 transition shrink-0">
-                <input id="chk-subfolders" type="checkbox" checked class="rounded border-slate-700 bg-slate-900 text-blue-500 focus:ring-0">
-                <span class="text-[11px] font-semibold text-blue-300">W podfolderach</span>
-            </label>
+            <!-- OKNO 2: Klasyczne Wyszukiwanie w Plikach na Dysku -->
+            <div class="flex items-center gap-1.5">
+                <div class="w-44 sm:w-52 lg:w-60 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition relative">
+                    <i id="btn-file-search-icon" class="fa-solid fa-magnifying-glass text-blue-400 text-xs mr-2 cursor-pointer hover:text-blue-300 transition" title="Wyszukaj pliki (Enter)"></i>
+                    <input id="file-search-input" type="text" class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none" placeholder="Szukaj plików na dysku..." autocomplete="off">
+                    <span id="file-search-spinner" class="hidden text-blue-400 mr-1 text-[11px]"><i class="fa-solid fa-spinner fa-spin"></i></span>
+                    <span class="text-[10px] bg-slate-800 text-slate-400 px-1 rounded select-none font-mono">ESC</span>
+                </div>
+                <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/80 px-2.5 py-1.5 rounded border border-slate-700 cursor-pointer hover:bg-slate-700 transition shrink-0 select-none">
+                    <input id="chk-subfolders" type="checkbox" checked class="rounded border-slate-700 bg-slate-900 text-blue-500 focus:ring-0">
+                    <span class="text-[11px] font-semibold text-blue-300">W podfolderach</span>
+                </label>
+            </div>
         </div>
     </div>
 
@@ -426,6 +448,9 @@
             <span class="bg-blue-900 text-blue-300 px-1 rounded text-[10px] font-bold">Enter</span> Przejdź do wyników
         </div>
     </footer>
+
+    <!-- Toast Notification Container (FE-PROD-FALLBACK-1) -->
+    <div id="toast-container" class="fixed bottom-10 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-md"></div>
 
     <!-- Frontend Application JavaScript (FE-2: Ekstrakcja do dedykowanego pliku wwwroot/js/app.js) -->
     <script src="js/app.js"></script>

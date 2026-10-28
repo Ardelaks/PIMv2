@@ -21,9 +21,8 @@ let currentSortAsc = true;
 let fileListContainer = null;
 let fileListBody = null;
 let addressInput = null;
-let filterInput = null;
-let chkSubfolders = null;
 let btnUp = null;
+let btnHome = null; // FE-UI-HOME-BTN-1
 let userRoleBadge = null; // FE-ROLE-1: Statyczny wskaźnik roli użytkownika
 let roleLabel = null;
 let listStatus = null;
@@ -33,11 +32,28 @@ let btnDownloadFile = null;
 let metaContainer = null;
 let oracleDescContainer = null;
 
-// Fast Product Search DOM Elements (FE-SEARCH-OPT-1)
+// Dual Search DOM Elements (FE-UI-DUAL-SEARCH-1)
+// OKNO 1: Wyszukiwarka Oracle ERP
+let oracleSearchInput = null;
+let oracleSearchDropdown = null;
+let oracleSearchResults = null;
+let oracleSearchCount = null;
+let oracleSearchSpinner = null;
+let btnOracleSearchIcon = null;
+
+// OKNO 2: Klasyczne Wyszukiwanie w Plikach SMB
+let fileSearchInput = null;
+let fileSearchSpinner = null;
+let btnFileSearchIcon = null;
+let chkSubfolders = null;
+
+// Kompatybilność wsteczna z poprzednimi selektorami (FE-SEARCH-OPT-1)
+let filterInput = null;
 let fastSearchDropdown = null;
 let fastSearchResults = null;
 let fastSearchCount = null;
 let searchSpinner = null;
+let debouncedSearch = null;
 
 // Column Sort Elements
 let colSortName = null;
@@ -172,13 +188,76 @@ function applyUserRole(role) {
 }
 
 /**
- * FE-SEARCH-OPT-1: Szybkie wyszukiwanie towarów przez Oracle Index & SMB Direct Path
+ * FE-PROD-FALLBACK-1: Toast Notification System
+ * Displays clean, unobtrusive notifications for fallback routing and status messages.
  */
-async function performFastProductSearch(query) {
-    const dropdown = fastSearchDropdown || document.getElementById('fast-search-dropdown');
-    const resultsContainer = fastSearchResults || document.getElementById('fast-search-results');
-    const countLabel = fastSearchCount || document.getElementById('fast-search-count');
-    const spinner = searchSpinner || document.getElementById('search-spinner');
+function showToastNotification(message, type = 'info') {
+    let container = document.getElementById('toast-container');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'toast-container';
+        container.className = 'fixed bottom-10 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-md';
+        document.body.appendChild(container);
+    }
+
+    const toast = document.createElement('div');
+    const bgClass = type === 'warning' 
+        ? 'bg-amber-950/95 border-amber-600/80 text-amber-200' 
+        : type === 'error'
+        ? 'bg-red-950/95 border-red-600/80 text-red-200'
+        : 'bg-blue-950/95 border-blue-600/80 text-blue-200';
+    const iconClass = type === 'warning' 
+        ? 'fa-triangle-exclamation text-amber-400' 
+        : type === 'error'
+        ? 'fa-circle-xmark text-red-400'
+        : 'fa-circle-info text-blue-400';
+
+    toast.className = `pointer-events-auto px-4 py-2.5 rounded-lg border shadow-xl flex items-center gap-2.5 text-xs font-sans transition-all duration-300 transform translate-y-2 opacity-0 ${bgClass}`;
+
+    const icon = document.createElement('i');
+    icon.className = `fa-solid ${iconClass} shrink-0 text-sm`;
+    
+    const textSpan = document.createElement('span');
+    textSpan.className = 'flex-1 leading-snug font-medium';
+    textSpan.textContent = message;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'text-slate-400 hover:text-white transition ml-1 shrink-0';
+    closeBtn.innerHTML = '<i class="fa-solid fa-xmark text-xs"></i>';
+    closeBtn.addEventListener('click', () => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+    });
+
+    toast.appendChild(icon);
+    toast.appendChild(textSpan);
+    toast.appendChild(closeBtn);
+    container.appendChild(toast);
+
+    requestAnimationFrame(() => {
+        toast.classList.remove('opacity-0', 'translate-y-2');
+    });
+
+    setTimeout(() => {
+        if (toast.parentElement) {
+            toast.classList.add('opacity-0', 'translate-y-2');
+            setTimeout(() => toast.remove(), 300);
+        }
+    }, 5000);
+}
+
+function showToast(message, type = 'info') {
+    showToastNotification(message, type);
+}
+
+/**
+ * FE-UI-DUAL-SEARCH-1 & FE-PROD-FALLBACK-1: Szybkie wyszukiwanie towarów przez Oracle ERP
+ */
+async function performOracleSearch(query) {
+    const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
+    const resultsContainer = oracleSearchResults || document.getElementById('oracle-search-results') || fastSearchResults;
+    const countLabel = oracleSearchCount || document.getElementById('oracle-search-count') || fastSearchCount;
+    const spinner = oracleSearchSpinner || document.getElementById('oracle-search-spinner') || searchSpinner;
 
     if (!dropdown || !resultsContainer) return;
 
@@ -210,7 +289,7 @@ async function performFastProductSearch(query) {
 
         products.forEach((prod) => {
             const itemDiv = document.createElement('div');
-            itemDiv.className = 'p-2.5 hover:bg-blue-600/20 cursor-pointer transition flex items-center justify-between gap-2 border-b border-slate-800/40 select-none';
+            itemDiv.className = 'p-2.5 hover:bg-amber-600/20 cursor-pointer transition flex items-center justify-between gap-2 border-b border-slate-800/40 select-none';
             itemDiv.setAttribute('role', 'button');
             itemDiv.setAttribute('tabindex', '0');
 
@@ -241,12 +320,21 @@ async function performFastProductSearch(query) {
                 ${statusBadge}
             `;
 
+            // FE-PROD-FALLBACK-1: Inteligentny fallback po wyborze towaru bez folderu
             const handleSelect = () => {
                 dropdown.classList.add('hidden');
-                if (filterInput) filterInput.value = '';
-                const targetPath = prod.relativePath || prod.path;
-                if (targetPath) {
-                    loadDirectory(targetPath);
+                if (oracleSearchInput) oracleSearchInput.value = '';
+                if (filterInput && filterInput !== fileSearchInput) filterInput.value = '';
+
+                if (prod.folderExists && prod.relativePath) {
+                    loadDirectory(prod.relativePath);
+                } else if (prod.producerPath || prod.producer) {
+                    const targetProducer = prod.producerPath || ('\\' + prod.producer.trim().replace(/^[\\/]+/, ''));
+                    loadDirectory(targetProducer);
+                    showToastNotification(`Towar [${prod.ntwr}] "${prod.name}" nie posiada jeszcze własnego katalogu. Otwarto katalog producenta: ${prod.producer}`, 'info');
+                } else {
+                    loadDirectory('\\');
+                    showToastNotification(`Katalog towaru [${prod.ntwr}] nie istnieje w zasobach plikowych.`, 'warning');
                 }
                 if (fileListContainer) fileListContainer.focus();
             };
@@ -267,13 +355,19 @@ async function performFastProductSearch(query) {
                     const prev = itemDiv.previousElementSibling;
                     if (prev && prev.getAttribute('role') === 'button') {
                         prev.focus();
+                    } else if (oracleSearchInput) {
+                        oracleSearchInput.focus();
                     } else if (filterInput) {
                         filterInput.focus();
                     }
                 } else if (e.key === 'Escape') {
                     e.preventDefault();
                     dropdown.classList.add('hidden');
-                    if (filterInput) filterInput.focus();
+                    if (oracleSearchInput) {
+                        oracleSearchInput.focus();
+                    } else if (filterInput) {
+                        filterInput.focus();
+                    }
                 }
             });
 
@@ -282,11 +376,18 @@ async function performFastProductSearch(query) {
 
         dropdown.classList.remove('hidden');
     } catch (err) {
-        console.error("Błąd szybkiego wyszukiwania towarów:", err);
+        console.error("Błąd wyszukiwania towarów w Oracle ERP:", err);
         dropdown.classList.add('hidden');
     } finally {
         if (spinner) spinner.classList.add('hidden');
     }
+}
+
+/**
+ * FE-SEARCH-OPT-1: Alias dla zgodności z poprzednią implementacją
+ */
+async function performFastProductSearch(query) {
+    return performOracleSearch(query);
 }
 
 function updateUserBadge() {
@@ -808,24 +909,62 @@ function getItemDepth(p) {
     return p ? p.split(/[\\/]+/).filter(Boolean).length : 0;
 }
 
-// Navigate Up Functionality with Search Result Location Memory
+// Helper: Check if currently at Root directory
+function isAtRootDirectory() {
+    const p = currentDirectoryData ? (currentDirectoryData.relativePath || currentDirectoryData.currentPath || '') : (addressInput ? addressInput.value : '');
+    const clean = (p || '').replace(/[\\/]+$/, '').trim();
+    return clean === '' || clean === '\\' || clean === '/';
+}
+
+// FE-NAV-FAILSAFE-1: Aktualizacja stanu przycisków nawigacyjnych (W górę)
+function updateNavigationButtons() {
+    const atRoot = isAtRootDirectory();
+    if (btnUp) {
+        btnUp.disabled = atRoot;
+        if (atRoot) {
+            btnUp.classList.add('opacity-50', 'cursor-not-allowed');
+        } else {
+            btnUp.classList.remove('opacity-50', 'cursor-not-allowed');
+        }
+    }
+}
+
+// FE-NAV-FAILSAFE-1: Odporna nawigacja w górę z pamięcią lokacji i klienckim fallbackiem
 function navigateUp() {
-    const queryText = filterInput ? filterInput.value.trim() : '';
+    const atRoot = isAtRootDirectory();
+    if (atRoot) return;
+
+    const queryText = (fileSearchInput ? fileSearchInput.value : (filterInput ? filterInput.value : '')).trim();
 
     if (queryText.length > 0 && selectedIndex >= 0 && selectedIndex < filteredItems.length) {
         const selectedItem = filteredItems[selectedIndex];
         const targetFolder = getParentFolderPath(selectedItem.path);
 
         targetSelectPath = selectedItem.path;
+        if (fileSearchInput) fileSearchInput.value = '';
         if (filterInput) filterInput.value = '';
         loadDirectory(targetFolder);
         return;
     }
 
-    if (currentDirectoryData && currentDirectoryData.parentPath) {
+    if (fileSearchInput) fileSearchInput.value = '';
+    if (filterInput) filterInput.value = '';
+
+    // 1. Sprawdzamy czy backend dostarczył poprawny parentPath
+    if (currentDirectoryData && currentDirectoryData.parentPath && currentDirectoryData.parentPath !== currentDirectoryData.currentPath) {
         targetSelectPath = currentDirectoryData.currentPath;
-        if (filterInput) filterInput.value = '';
         loadDirectory(currentDirectoryData.parentPath);
+        return;
+    }
+
+    // 2. Kliencki mechanizm odzyskiwania stanu (Fail-Safe fallback)
+    const current = (currentDirectoryData ? (currentDirectoryData.relativePath || currentDirectoryData.currentPath) : (addressInput ? addressInput.value : '')) || '';
+    const parts = current.split(/[\\/]+/).filter(Boolean);
+    if (parts.length > 1) {
+        parts.pop(); // Usunięcie ostatniego segmentu
+        loadDirectory('\\' + parts.join('\\'));
+    } else {
+        loadDirectory('\\'); // Powrót do katalogu głównego
     }
 }
 
@@ -834,7 +973,7 @@ async function loadDirectory(path) {
     try {
         if (listStatus) listStatus.textContent = "Ładowanie danych...";
 
-        const queryText = filterInput ? filterInput.value.trim() : '';
+        const queryText = (fileSearchInput ? fileSearchInput.value : (filterInput ? filterInput.value : '')).trim();
         let endpoint = `/api/fs/ls?path=${encodeURIComponent(path || '')}`;
 
         if (chkSubfolders && chkSubfolders.checked && queryText.length > 0) {
@@ -844,7 +983,8 @@ async function loadDirectory(path) {
         const res = await authenticatedFetch(endpoint);
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
-            alert("Nie można otworzyć katalogu: " + (err.message || "Brak dostępu"));
+            showToastNotification("Nie można otworzyć katalogu: " + (err.message || "Brak dostępu"), 'warning');
+            updateNavigationButtons();
             return;
         }
 
@@ -853,15 +993,8 @@ async function loadDirectory(path) {
         if (addressInput) addressInput.value = displayRelPath;
         if (currentDirDisplay) currentDirDisplay.textContent = displayRelPath;
 
-        if (btnUp) {
-            if (!currentDirectoryData.parentPath) {
-                btnUp.disabled = true;
-                btnUp.classList.add('opacity-50', 'cursor-not-allowed');
-            } else {
-                btnUp.disabled = false;
-                btnUp.classList.remove('opacity-50', 'cursor-not-allowed');
-            }
-        }
+        // FE-NAV-FAILSAFE-1: Przycisk W górę aktywny zawsze, o ile nie jesteśmy w katalogu głównym
+        updateNavigationButtons();
 
         applyFilter();
 
@@ -880,6 +1013,7 @@ async function loadDirectory(path) {
     } catch (err) {
         console.error("Błąd odczytu katalogu:", err);
         if (listStatus) listStatus.textContent = "Błąd odczytu katalogu";
+        updateNavigationButtons();
     }
 }
 
@@ -889,7 +1023,7 @@ function applyFilter() {
 
     updateTopBarButtons();
 
-    const queryText = filterInput ? filterInput.value.toLowerCase().trim() : '';
+    const queryText = (fileSearchInput ? fileSearchInput.value : (filterInput ? filterInput.value : '')).toLowerCase().trim();
     const isSearchingSubfolders = chkSubfolders && chkSubfolders.checked && queryText.length > 0;
     let baseList = [...currentDirectoryData.items];
 
@@ -1460,7 +1594,7 @@ function escapeHtml(str) {
 }
 
 /**
- * FE-3: Set up keyboard navigation listeners
+ * FE-3 & FE-KEYBINDINGS-1: Set up keyboard navigation listeners
  */
 function setupKeyboardNavigation() {
     document.addEventListener('keydown', (e) => {
@@ -1481,28 +1615,53 @@ function setupKeyboardNavigation() {
         const isInputFocused = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
 
         if (isInputFocused) {
-            if (document.activeElement === filterInput) {
+            // FE-KEYBINDINGS-1: Obsługa klawiszy w oknie Oracle Search
+            if (document.activeElement === oracleSearchInput) {
                 if (e.key === 'Escape') {
-                    const dropdown = document.getElementById('fast-search-dropdown');
+                    const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
                     if (dropdown) dropdown.classList.add('hidden');
-                    filterInput.value = '';
-                    loadDirectory(addressInput.value);
+                    oracleSearchInput.blur();
+                    if (fileListContainer) fileListContainer.focus();
+                    return;
+                }
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
+                    if (dropdown && !dropdown.classList.contains('hidden')) {
+                        const firstItem = dropdown.querySelector('[role="button"]');
+                        if (firstItem) {
+                            firstItem.focus();
+                            return;
+                        }
+                    }
+                    return;
+                }
+            }
+
+            // FE-KEYBINDINGS-1: Obsługa klawiszy w oknie File Search (Pliki SMB)
+            if (document.activeElement === fileSearchInput || document.activeElement === filterInput) {
+                if (e.key === 'Escape') {
+                    const dropdown = fastSearchDropdown || document.getElementById('fast-search-dropdown');
+                    if (dropdown) dropdown.classList.add('hidden');
+                    if (fileSearchInput) fileSearchInput.value = '';
+                    if (filterInput) filterInput.value = '';
+                    loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : ''));
                     if (fileListContainer) fileListContainer.focus();
                     return;
                 }
                 // FE-SEARCH-INTERACTION-1: Enter initiates SMB file search and hides dropdown (no hijacking by Oracle)
                 if (e.key === 'Enter') {
                     e.preventDefault();
-                    const dropdown = document.getElementById('fast-search-dropdown');
+                    const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
                     if (dropdown) dropdown.classList.add('hidden');
-                    loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : addressInput.value);
+                    loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : ''));
                     if (fileListContainer) fileListContainer.focus();
                     return;
                 }
-                // ArrowDown moves focus to Oracle dropdown suggestions if open, or file list
+                // ArrowDown moves focus to suggestions or file list
                 if (e.key === 'ArrowDown') {
                     e.preventDefault();
-                    const dropdown = document.getElementById('fast-search-dropdown');
+                    const dropdown = fastSearchDropdown || document.getElementById('fast-search-dropdown');
                     if (dropdown && !dropdown.classList.contains('hidden')) {
                         const firstItem = dropdown.querySelector('[role="button"]');
                         if (firstItem) {
@@ -1522,9 +1681,13 @@ function setupKeyboardNavigation() {
             return;
         }
 
+        // FE-KEYBINDINGS-1: Klawisz / aktywuje wyszukiwanie Oracle ERP
         if (e.key === '/') {
             e.preventDefault();
-            if (filterInput) {
+            if (oracleSearchInput) {
+                oracleSearchInput.focus();
+                oracleSearchInput.select();
+            } else if (filterInput) {
                 filterInput.focus();
                 filterInput.select();
             }
@@ -1532,10 +1695,23 @@ function setupKeyboardNavigation() {
         }
 
         if (e.key === 'Escape') {
-            if (filterInput) filterInput.value = '';
-            loadDirectory(addressInput ? addressInput.value : '');
-            if (fileListContainer) fileListContainer.focus();
-            return;
+            const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
+            if (dropdown && !dropdown.classList.contains('hidden')) {
+                dropdown.classList.add('hidden');
+                return;
+            }
+            if (fileSearchInput && fileSearchInput.value) {
+                fileSearchInput.value = '';
+                loadDirectory(addressInput ? addressInput.value : '');
+                if (fileListContainer) fileListContainer.focus();
+                return;
+            }
+            if (filterInput && filterInput.value) {
+                filterInput.value = '';
+                loadDirectory(addressInput ? addressInput.value : '');
+                if (fileListContainer) fileListContainer.focus();
+                return;
+            }
         }
 
         // Arrow Keys Navigation when focused on File List
@@ -1556,6 +1732,7 @@ function setupKeyboardNavigation() {
             if (selectedIndex >= 0 && selectedIndex < filteredItems.length) {
                 const item = filteredItems[selectedIndex];
                 if (item.isDirectory) {
+                    if (fileSearchInput) fileSearchInput.value = '';
                     if (filterInput) filterInput.value = '';
                     loadDirectory(item.path);
                 }
@@ -1577,15 +1754,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     fileListContainer = document.getElementById('file-list-container');
     fileListBody = document.getElementById('file-list-body');
     addressInput = document.getElementById('address-input');
-    filterInput = document.getElementById('filter-input');
-    chkSubfolders = document.getElementById('chk-subfolders');
     btnUp = document.getElementById('btn-up');
+    btnHome = document.getElementById('btn-home');
     userRoleBadge = document.getElementById('user-role-badge');
     roleLabel = document.getElementById('role-label');
-    fastSearchDropdown = document.getElementById('fast-search-dropdown');
-    fastSearchResults = document.getElementById('fast-search-results');
-    fastSearchCount = document.getElementById('fast-search-count');
-    searchSpinner = document.getElementById('search-spinner');
+
+    // Dual Search Elements (FE-UI-DUAL-SEARCH-1)
+    oracleSearchInput = document.getElementById('oracle-search-input');
+    oracleSearchDropdown = document.getElementById('oracle-search-dropdown');
+    oracleSearchResults = document.getElementById('oracle-search-results');
+    oracleSearchCount = document.getElementById('oracle-search-count');
+    oracleSearchSpinner = document.getElementById('oracle-search-spinner');
+    btnOracleSearchIcon = document.getElementById('btn-oracle-search-icon');
+
+    fileSearchInput = document.getElementById('file-search-input');
+    fileSearchSpinner = document.getElementById('file-search-spinner');
+    btnFileSearchIcon = document.getElementById('btn-file-search-icon');
+    chkSubfolders = document.getElementById('chk-subfolders');
+
+    // Compatibility aliases
+    filterInput = fileSearchInput || document.getElementById('filter-input');
+    fastSearchDropdown = oracleSearchDropdown || document.getElementById('fast-search-dropdown');
+    fastSearchResults = oracleSearchResults || document.getElementById('fast-search-results');
+    fastSearchCount = oracleSearchCount || document.getElementById('fast-search-count');
+    searchSpinner = fileSearchSpinner || oracleSearchSpinner || document.getElementById('search-spinner');
+
     listStatus = document.getElementById('list-status');
     currentDirDisplay = document.getElementById('current-dir-display');
     previewFilename = document.getElementById('preview-filename');
@@ -1670,42 +1863,89 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // FE-SEARCH-OPT-1: Debounced input handler (300 ms) for fast product search & filtering
-    const debouncedSearch = debounce(async (queryText) => {
-        const trimmed = (queryText || '').trim();
-        if (trimmed.length >= 2) {
-            await performFastProductSearch(trimmed);
-        } else {
-            const dropdown = document.getElementById('fast-search-dropdown');
+    // FE-UI-HOME-BTN-1: Przycisk powrotu do katalogu głównego
+    if (btnHome) {
+        btnHome.addEventListener('click', () => {
+            if (fileSearchInput) fileSearchInput.value = '';
+            if (filterInput) filterInput.value = '';
+            const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
             if (dropdown) dropdown.classList.add('hidden');
-        }
-        applyFilter();
-    }, 300);
-
-    if (filterInput) {
-        filterInput.addEventListener('input', (e) => {
-            debouncedSearch(e.target.value);
+            loadDirectory('\\');
         });
     }
-
-    // Close fast search dropdown when clicking outside
-    document.addEventListener('click', (e) => {
-        const dropdown = document.getElementById('fast-search-dropdown');
-        if (dropdown && !dropdown.classList.contains('hidden')) {
-            if (!dropdown.contains(e.target) && e.target !== filterInput && e.target !== btnSearchIcon) {
-                dropdown.classList.add('hidden');
-            }
-        }
-    });
 
     if (btnUp) {
         btnUp.addEventListener('click', () => navigateUp());
     }
 
+    // FE-UI-DUAL-SEARCH-1: Okno 1 - Oracle ERP Search z debounced 300 ms
+    debouncedSearch = debounce(async (queryText) => {
+        const trimmed = (queryText || '').trim();
+        if (trimmed.length >= 2) {
+            await performOracleSearch(trimmed);
+        } else {
+            const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
+            if (dropdown) dropdown.classList.add('hidden');
+        }
+    }, 300);
+
+    if (oracleSearchInput) {
+        oracleSearchInput.addEventListener('input', (e) => {
+            debouncedSearch(e.target.value);
+        });
+    }
+
+    if (btnOracleSearchIcon) {
+        btnOracleSearchIcon.addEventListener('click', () => {
+            if (oracleSearchInput) {
+                oracleSearchInput.focus();
+                oracleSearchInput.select();
+            }
+        });
+    }
+
+    // Zamknięcie dropdowna Oracle przy kliknięciu poza nim
+    document.addEventListener('click', (e) => {
+        const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
+        if (dropdown && !dropdown.classList.contains('hidden')) {
+            const target = e.target;
+            const isClickInside = dropdown.contains(target) || 
+                                  (oracleSearchInput && oracleSearchInput.contains(target)) || 
+                                  (btnOracleSearchIcon && btnOracleSearchIcon.contains(target)) ||
+                                  (filterInput && filterInput.contains(target));
+            if (!isClickInside) {
+                dropdown.classList.add('hidden');
+            }
+        }
+    });
+
+    // FE-UI-DUAL-SEARCH-1: Okno 2 - Klasyczne wyszukiwanie w plikach SMB
+    if (fileSearchInput) {
+        fileSearchInput.addEventListener('input', (e) => {
+            if (chkSubfolders && !chkSubfolders.checked) {
+                applyFilter();
+            }
+        });
+    }
+
+    if (btnFileSearchIcon) {
+        btnFileSearchIcon.addEventListener('click', () => {
+            loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : ''));
+        });
+    }
+
+    // Obsługa ewentualnego legacy filterInput, jeśli różny od fileSearchInput
+    if (filterInput && filterInput !== fileSearchInput && filterInput !== oracleSearchInput) {
+        filterInput.addEventListener('input', (e) => {
+            debouncedSearch(e.target.value);
+            applyFilter();
+        });
+    }
+
     const btnSearchIcon = document.getElementById('btn-search-icon');
     if (btnSearchIcon) {
         btnSearchIcon.addEventListener('click', () => {
-            const dropdown = document.getElementById('fast-search-dropdown');
+            const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
             if (dropdown) dropdown.classList.add('hidden');
             loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : ''));
         });
@@ -1713,7 +1953,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (chkSubfolders) {
         chkSubfolders.addEventListener('change', () => {
-            loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : ''));
+            if (chkSubfolders.checked && ((fileSearchInput && fileSearchInput.value.trim().length > 0) || (filterInput && filterInput.value.trim().length > 0))) {
+                loadDirectory(currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : ''));
+            } else {
+                applyFilter();
+            }
         });
     }
 

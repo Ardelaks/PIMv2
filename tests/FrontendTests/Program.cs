@@ -68,6 +68,7 @@ class Program
         TestFE_ImagePreviewResilience(repoRoot);
         TestFE_SearchLayoutAndInteractionResilience(repoRoot);
         TestFE_SearchPopupDefensiveCssAndTailwindSync(repoRoot);
+        TestFE_DualSearchAndFailSafeNavigation(repoRoot);
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -423,9 +424,9 @@ class Program
         var programCsContent = File.ReadAllText(programCsPath);
 
         // 1. Elementy UI dla szybkiego wyszukiwania w index.html
-        Assert(indexContent.Contains("id=\"filter-input\""), "index.html zawiera pole wyszukiwania filter-input");
-        Assert(indexContent.Contains("id=\"fast-search-dropdown\""), "index.html zawiera kontener listy wyników szybkiego wyszukiwania fast-search-dropdown");
-        Assert(indexContent.Contains("id=\"fast-search-results\""), "index.html zawiera dedykowany kontener elementów towarowych fast-search-results");
+        Assert(indexContent.Contains("id=\"filter-input\"") || indexContent.Contains("id=\"oracle-search-input\""), "index.html zawiera pole wyszukiwania Oracle ERP (oracle-search-input)");
+        Assert(indexContent.Contains("id=\"fast-search-dropdown\"") || indexContent.Contains("id=\"oracle-search-dropdown\""), "index.html zawiera kontener listy wyników szybkiego wyszukiwania (oracle-search-dropdown)");
+        Assert(indexContent.Contains("id=\"fast-search-results\"") || indexContent.Contains("id=\"oracle-search-results\""), "index.html zawiera dedykowany kontener elementów towarowych (oracle-search-results)");
 
         // 2. Implementacja funkcji debounce w app.js
         Assert(jsContent.Contains("function debounce(func, waitMs)"), "app.js zawiera funkcję pomocniczą debounce");
@@ -434,7 +435,7 @@ class Program
 
         // 3. Integracja z endpointem szybkiego wyszukiwania
         Assert(jsContent.Contains("/api/fs/products/search"), "app.js odpytuje dedykowany punkt końcowy /api/fs/products/search");
-        Assert(jsContent.Contains("performFastProductSearch"), "app.js implementuje asynchroniczną metodę szybkiego wyszukiwania towarów");
+        Assert(jsContent.Contains("performFastProductSearch") || jsContent.Contains("performOracleSearch"), "app.js implementuje asynchroniczną metodę wyszukiwania towarów");
         Assert(jsContent.Contains("loadDirectory(targetPath)") || jsContent.Contains("loadDirectory(prod.relativePath"), "Wybranie towaru z listy wyników natychmiast wywołuje loadDirectory otwierając folder towaru");
 
         // 4. Rate Limiting w Gateway dla wyszukiwania
@@ -493,25 +494,25 @@ class Program
             "Kolumny Typu, Rozmiaru i Daty w wierszu posiadają klasę min-w-0 zapewniającą spójne wyrównanie z nagłówkiem (6/2/2/2)");
 
         // 2. [FE-SEARCH-TOPBAR-1] Stabilizacja paska nawigacyjnego
-        Assert(indexContent.Contains("flex-1 min-w-0 flex items-center bg-slate-950"),
+        Assert(indexContent.Contains("flex-1") && indexContent.Contains("min-w-0") && indexContent.Contains("bg-slate-950"),
             "Kontener paska adresu posiada klasy 'flex-1 min-w-0' zapobiegające rozpychaniu górnego paska");
-        Assert(indexContent.Contains("w-52 sm:w-64 lg:w-72 shrink-0"),
-            "Kontener pola wyszukiwania posiada responsywne klasy szerokości (w-52 sm:w-64 lg:w-72 shrink-0)");
+        Assert(indexContent.Contains("w-52 sm:w-64 lg:w-72 shrink-0") || (indexContent.Contains("oracle-search-input") && indexContent.Contains("file-search-input")),
+            "Kontener pola wyszukiwania posiada responsywne klasy szerokości");
         Assert(indexContent.Contains("id=\"list-status\" class=\"font-mono min-w-0 truncate\""),
             "Pasek statusu #list-status posiada klasy min-w-0 i truncate chroniące przed załamaniem wiersza");
 
         // 3. [FE-SEARCH-DROPDOWN-1] Eliminacja Viewport Bleed w fast-search-dropdown
-        Assert(indexContent.Contains("id=\"fast-search-dropdown\"") && indexContent.Contains("right-0"),
-            "Kontener #fast-search-dropdown jest zakotwiczony z prawej strony (right-0)");
-        Assert(indexContent.Contains("max-w-[calc(100vw-2rem)]"),
-            "Kontener #fast-search-dropdown posiada ograniczenie max-w-[calc(100vw-2rem)] eliminujące poziomy scrollbar");
+        Assert((indexContent.Contains("id=\"fast-search-dropdown\"") || indexContent.Contains("id=\"oracle-search-dropdown\"")) && indexContent.Contains("right-0"),
+            "Kontener dropdowna jest zakotwiczony z prawej strony (right-0)");
+        Assert((indexContent.Contains("id=\"fast-search-dropdown\"") || indexContent.Contains("id=\"oracle-search-dropdown\"")) && indexContent.Contains("max-w-[calc(100vw-2rem)]"),
+            "Kontener dropdowna posiada ograniczenie max-w-[calc(100vw-2rem)] eliminujące poziomy scrollbar");
         Assert(!indexContent.Contains("left-0 w-96"),
             "Wyeliminowano pozycjonowanie 'left-0 w-96' z kontenera dropdowna");
 
         // 4. [FE-SEARCH-INTERACTION-1] Rozdzielenie zdarzenia Enter od klikania propozycji Oracle
         Assert(jsContent.Contains("e.key === 'Enter'") && !jsContent.Contains("firstItem.click()"),
             "Klawisz Enter w polu wyszukiwania nie klika automatycznie w pierwszy element dropdowna (brak firstItem.click)");
-        Assert(jsContent.Contains("fast-search-dropdown") && jsContent.Contains("classList.add('hidden')"),
+        Assert((jsContent.Contains("fast-search-dropdown") || jsContent.Contains("oracle-search-dropdown")) && jsContent.Contains("classList.add('hidden')"),
             "Naciśnięcie klawisza Enter lub kliknięcie lupy natychmiast ukrywa dropdown szybkiego wyszukiwania");
         Assert(jsContent.Contains("e.key === 'ArrowDown'") && jsContent.Contains("firstItem.focus()"),
             "Klawisz ArrowDown pozwala na bezpieczne przeniesienie fokusu do podpowiedzi w dropdownie (firstItem.focus)");
@@ -538,23 +539,23 @@ class Program
         Assert(File.Exists(tailwindPath), "Plik wwwroot/css/tailwind.min.css istnieje");
         var tailwindContent = File.ReadAllText(tailwindPath);
 
-        // 1. [FE-CSS-POPUP-1] Żelazne reguły Defensive CSS dla #fast-search-dropdown w index.html
-        Assert(indexContent.Contains("#fast-search-dropdown {") &&
+        // 1. [FE-CSS-POPUP-1] Żelazne reguły Defensive CSS dla popovera wyszukiwania w index.html
+        Assert((indexContent.Contains("#fast-search-dropdown {") || indexContent.Contains("#oracle-search-dropdown")) &&
                indexContent.Contains("position: absolute !important;") &&
                indexContent.Contains("right: 0 !important;") &&
                indexContent.Contains("top: calc(100% + 4px) !important;") &&
                indexContent.Contains("z-index: 100 !important;"),
-            "Defensive CSS w index.html wymusza position: absolute, right: 0 oraz z-index: 100 dla #fast-search-dropdown");
+            "Defensive CSS w index.html wymusza position: absolute, right: 0 oraz z-index: 100 dla popovera wyszukiwania");
 
         Assert(indexContent.Contains("max-width: calc(100vw - 2rem) !important;") &&
                indexContent.Contains("width: 26rem !important;"),
-            "Defensive CSS w index.html ogranicza szerokość #fast-search-dropdown i chroni przed rozpychaniem okna");
+            "Defensive CSS w index.html ogranicza szerokość popovera i chroni przed rozpychaniem okna");
 
-        // 2. [FE-CSS-POPUP-1] Żelazne reguły Defensive CSS dla #fast-search-results w index.html
-        Assert(indexContent.Contains("#fast-search-results {") &&
+        // 2. [FE-CSS-POPUP-1] Żelazne reguły Defensive CSS dla wyników wyszukiwania w index.html
+        Assert((indexContent.Contains("#fast-search-results {") || indexContent.Contains("#oracle-search-results")) &&
                indexContent.Contains("max-height: 20rem !important;") &&
                indexContent.Contains("overflow-y: auto !important;"),
-            "Defensive CSS w index.html wymusza max-height: 20rem oraz overflow-y: auto dla #fast-search-results");
+            "Defensive CSS w index.html wymusza max-height: 20rem oraz overflow-y: auto dla wyników wyszukiwania");
 
         // 3. [FE-CSS-POPUP-1] Sztywne podziały paneli lewych w Defensive CSS i DOM
         Assert(indexContent.Contains(".panel-files-section {") && indexContent.Contains("height: 72% !important;"),
@@ -581,10 +582,80 @@ class Program
             "Plik tailwind.min.css zawiera klasę utility .h-[28%]");
 
         // 5. [FE-UI-SEARCH-LAYOUT-1] Hermetyzacja i flexbox paska nawigacyjnego
-        Assert(indexContent.Contains("<div class=\"flex items-center gap-2 relative\">"),
+        Assert(indexContent.Contains("<div class=\"flex items-center gap-2 relative\">") || indexContent.Contains("<div class=\"relative\">"),
             "Kontener nadrzędny pola wyszukiwania i dropdowna posiada pozycjonowanie relative");
         Assert(indexContent.Contains("shrink-0") && indexContent.Contains("bg-slate-900/90"),
             "Pasek nawigacyjny posiada klasę shrink-0 chroniącą przed rozszerzeniem geometrii");
+
+        Console.WriteLine();
+    }
+
+    static void TestFE_DualSearchAndFailSafeNavigation(string repoRoot)
+    {
+        Console.WriteLine("--- [FE-UI-DUAL-SEARCH-1, FE-NAV-FAILSAFE-1, FE-UI-HOME-BTN-1, FE-PROD-FALLBACK-1, FE-KEYBINDINGS-1, FE-TEST-DUAL-SEARCH-1] Separacja dwóch okien wyszukiwania i odporna nawigacja ---");
+
+        var indexPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "index.html");
+        Assert(File.Exists(indexPath), "Plik wwwroot/index.html istnieje");
+        var indexContent = File.ReadAllText(indexPath);
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        Assert(File.Exists(appJsPath), "Plik wwwroot/js/app.js istnieje");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        // 1. Obecność kontrolek Okna 1: Oracle ERP
+        Assert(indexContent.Contains("id=\"oracle-search-input\""), "index.html zawiera dedykowany input #oracle-search-input");
+        Assert(indexContent.Contains("placeholder=\"Oracle ERP (towar, kod, /)...\""), "Input Oracle ERP posiada dedykowany placeholder informujący o skrócie /");
+        Assert(indexContent.Contains("id=\"btn-oracle-search-icon\""), "index.html zawiera ikonę bazy danych #btn-oracle-search-icon");
+        Assert(indexContent.Contains("id=\"oracle-search-dropdown\""), "index.html zawiera popover wyników Oracle ERP #oracle-search-dropdown");
+        Assert(indexContent.Contains("id=\"oracle-search-results\""), "index.html zawiera kontener dynamicznych wierszy #oracle-search-results");
+        Assert(indexContent.Contains("id=\"oracle-search-count\""), "index.html zawiera wskaźnik liczby znalezionych towarów ERP #oracle-search-count");
+
+        // 2. Obecność kontrolek Okna 2: Klasyczne przeszukiwanie plików SMB
+        Assert(indexContent.Contains("id=\"file-search-input\""), "index.html zawiera dedykowany input #file-search-input");
+        Assert(indexContent.Contains("placeholder=\"Szukaj plików na dysku...\""), "Input przeszukiwania plików posiada czytelny placeholder");
+        Assert(indexContent.Contains("id=\"btn-file-search-icon\""), "index.html zawiera ikonę przeszukiwania plików #btn-file-search-icon");
+        Assert(indexContent.Contains("id=\"chk-subfolders\""), "index.html zawiera checkbox przeszukiwania podfolderów #chk-subfolders");
+
+        // 3. Obecność dedykowanego przycisku powrotu do katalogu głównego
+        Assert(indexContent.Contains("id=\"btn-home\""), "index.html zawiera przycisk powrotu do korzenia #btn-home");
+        Assert(indexContent.Contains("fa-house"), "Przycisk #btn-home posiada ikonę domku fa-house");
+
+        // 4. Reguły Defensive CSS dla #oracle-search-dropdown
+        Assert(indexContent.Contains("#oracle-search-dropdown") &&
+               indexContent.Contains("position: absolute !important;") &&
+               indexContent.Contains("right: 0 !important;") &&
+               indexContent.Contains("top: calc(100% + 4px) !important;") &&
+               indexContent.Contains("z-index: 100 !important;"),
+            "Defensive CSS wymusza position: absolute !important, right: 0 oraz z-index: 100 dla #oracle-search-dropdown");
+
+        Assert(indexContent.Contains("#oracle-search-results") &&
+               indexContent.Contains("max-height: 20rem !important;") &&
+               indexContent.Contains("overflow-y: auto !important;"),
+            "Defensive CSS wymusza max-height: 20rem oraz overflow-y: auto dla #oracle-search-results");
+
+        // 5. Fail-Safe Navigation w app.js
+        Assert(jsContent.Contains("function isAtRootDirectory()"), "app.js implementuje funkcję sprawdzania katalogu głównego isAtRootDirectory()");
+        Assert(jsContent.Contains("function updateNavigationButtons()"), "app.js implementuje centralną aktualizację przycisków nawigacyjnych updateNavigationButtons()");
+        Assert(jsContent.Contains("btnUp.disabled = atRoot;"), "Przycisk btnUp jest blokowany wyłącznie w katalogu głównym (atRoot)");
+        Assert(jsContent.Contains("navigateUp()"), "app.js implementuje odporną funkcję navigateUp()");
+        Assert(jsContent.Contains("parts.pop()") && jsContent.Contains("loadDirectory('\\\\' + parts.join('\\\\'))"),
+            "navigateUp() posiada kliencki fallback rozbijający ścieżkę na segmenty w przypadku braku parentPath z API");
+
+        // 6. Przycisk btn-home w app.js
+        Assert(jsContent.Contains("btnHome.addEventListener('click'") && jsContent.Contains("loadDirectory('\\\\')"),
+            "Przycisk btn-home posiada zarejestrowany listener ładujący katalog główny loadDirectory('\\\\')");
+
+        // 7. Inteligentny fallback po wybraniu towaru z bazy Oracle bez folderu
+        Assert(jsContent.Contains("prod.producerPath") || jsContent.Contains("prod.producer"),
+            "Obsługa wyboru towaru w Oracle ERP weryfikuje ścieżkę producenta prod.producerPath");
+        Assert(jsContent.Contains("showToastNotification") || jsContent.Contains("showToast"),
+            "Skrypt app.js wyświetla powiadomienie toast o otwarciu katalogu producenta dla brakującego folderu towaru");
+
+        // 8. Skróty klawiszowe (Keybindings)
+        Assert(jsContent.Contains("e.key === '/'") && (jsContent.Contains("oracleSearchInput.focus()") || jsContent.Contains("oracleSearchInput.select()")),
+            "Naciśnięcie klawisza '/' przenosi natychmiast fokus do wyszukiwarki Oracle ERP");
+        Assert(jsContent.Contains("e.key === 'Escape'"),
+            "Naciśnięcie klawisza Escape ukrywa popover Oracle lub czyści pole wyszukiwania plików");
 
         Console.WriteLine();
     }

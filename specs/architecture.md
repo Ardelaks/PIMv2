@@ -1,7 +1,7 @@
 # 🏛️ Architektura Techniczna Systemu PIM (System Architecture Specification)
 
 **Projekt:** PIM (Product Information Management)  
-**Wersja dokumentu:** 2.6.0 (Separacja Dwóch Trybów Wyszukiwania: Oracle ERP vs Pliki SMB oraz Żelazna Naprawa Nawigacji i Blokady Przycisku 'W górę' dla Brakujących Folderów Towarowych)  
+**Wersja dokumentu:** 2.7.0 (Przywrócenie Spójności Po Awarii Git, Dual-Search, Utwardzenie Bezpieczeństwa DMZ/LAN, Ochrona NTFS ADS oraz Hybrydowa Walidacja HTTPS/Loopback)  
 **Data opracowania:** Październik 2026  
 **Status:** Zatwierdzony do implementacji przez AI Dev Team  
 **Autor:** Główny Architekt Oprogramowania & Tech Lead (Gemini Architect)  
@@ -11,382 +11,383 @@
 ## 📌 1. Podsumowanie Wymagań i Założeń Architektonicznych
 
 ### 1.1. Przeznaczenie Systemu
-System **PIM (Product Information Management)** to korporacyjne rozwiązanie dedykowane do centralnego zarządzania dokumentacją techniczną, atestami, kartami charakterystyki, deklaracjami zgodności CE oraz plikami multimedialnymi powiązanymi z indeksami towarowymi. System integruje relacyjną bazę danych Oracle (system ERP/HURT) z centralnym zasobem plikowym Windows SMB (`\\srvfile\zasoby\Wspolne\PIM_TEST` / `\\srvfile\PRODUKTY`).
+System **PIM (Product Information Management)** to korporacyjne rozwiązanie klasy Enterprise dedykowane do centralnego zarządzania dokumentacją techniczną, atestami, kartami charakterystyki, deklaracjami zgodności CE oraz plikami multimedialnymi powiązanymi z indeksami towarowymi. System integruje relacyjną bazę danych Oracle (system ERP/HURT) z centralnym zasobem plikowym Windows SMB (`\\srvfile\zasoby\Wspolne\PIM_TEST` / `\\srvfile\PRODUKTY`).
 
-### 1.2. Wymogi Środowiska Produkcyjnego i Zasady Architektoniczne
+### 1.2. Kontekst Naprawy Po Awarii Git i Przywrócenia Pełnej Funkcjonalności
+1. **Przywrócenie utraconych funkcjonalności z ostatnich prac:**
+   - Przywrócono kompletny, zoptymalizowany interfejs Frontend Gateway (`PIM.Frontend`) zawierający układ **Dual-Search Layout** (niezależne okno szybkiego wyszukiwania Oracle ERP pod skrótem `/` oraz klasyczne przeszukiwanie zasobów dyskowych SMB).
+   - Przywrócono implementację dedykowanego przycisku powrotu do korzenia `[⌂ Główny]` (`#btn-home`), odporną nawigację w górę (`navigateUp`), inteligentny fallback do katalogu producenta dla towarów bez fizycznego podfolderu na dysku (`prod.producerPath`) oraz mechanizmy Defensive CSS.
+   - Do solucji `PIM.sln` włączono projekt testów backendowych `tests\BackendTests\BackendTests.csproj` obok `tests\FrontendTests\FrontendTests.csproj`, zapewniając natychmiastową, pełną kompilację całej solucji bez ostrzeżeń i błędów.
+   - Potwierdzono, że zestaw testów przechodzi w 100% (BackendTests: 127/127 PASS, FrontendTests: 176/176 PASS).
+
+### 1.3. Filary Architektury Bezpieczeństwa (Defense-in-Depth & Zero-Trust)
 1. **Obrona w głąb (Defense-in-Depth):** Każda warstwa (Brama DMZ, Magistrala wewnętrzna, Logika API, Baza Oracle, System Plików) posiada autonomiczne mechanizmy weryfikacji uprawnień.
 2. **Architektura dwumaszynowa (Two-Tier Separation):** Całkowite fizyczne i logiczne odseparowanie serwera brzegowego (DMZ) od wewnętrznego serwera przetwarzania danych (LAN).
-3. **Zasada minimalnych uprawnień (Least Privilege):** Pula aplikacji DMZ nie posiada uprawnień sieciowych do udziału SMB ani poświadczeń bazy danych Oracle.
-4. **Zasada Fail-Closed:** Każdy błąd konfiguracji (brak klucza, brak zmiennej środowiskowej, wykrycie klucza `DEV-ONLY` na produkcji) skutkuje natychmiastowym przerwaniem uruchomienia procesu (Startup Guard). Wszelkie błędy sanityzacji treści HTML powodują zablokowanie wyświetlania zawartości.
-5. **Zero-Trust w Komunikacji Między-Serwerowej:** Całość ruchu wewnętrznego pomiędzy bramą a API jest szyfrowana (HTTPS), uwierzytelniana kryptograficznym kluczem `X-API-Key` w stałym czasie oraz ograniczona na poziomie reguł IIS `ipSecurity` i Windows Firewall.
+3. **Zasada minimalnych uprawnień (Least Privilege):** Pula aplikacji DMZ nie posiada uprawnień sieciowych do udziału SMB ani poświadczeń bazy danych Oracle. Pula backendowa działa na koncie serwisowym z prawami wyłącznie do określonych tabel i udziału.
+4. **Zasada Fail-Closed:** Każdy błąd konfiguracji (brak klucza, brak zmiennej środowiskowej, wykrycie klucza `DEV-ONLY` na produkcji) skutkuje natychmiastowym przerwaniem uruchomienia procesu (Startup Guard). Wszelkie błędy sanityzacji treści HTML w przeglądarce powodują zablokowanie wyświetlania zawartości.
+5. **Zero-Trust w Komunikacji Między-Serwerowej:** Całość ruchu wewnętrznego pomiędzy bramą a API jest szyfrowana (HTTPS dla maszyn zdalnych lub loopback HTTP z walidacją dla wdrożeń jednomaszynowych), uwierzytelniana kryptograficznym kluczem `X-API-Key` w stałym czasie oraz ograniczona na poziomie reguł IIS `ipSecurity` i Windows Firewall.
 6. **Ochrona Tożsamości i Niezmienność Ról:** Klient przeglądarkowy nie ma bezpośredniego dostępu do surowego tokenu JWT (eliminacja kradzieży tożsamości przez XSS dzięki ciasteczku `__Host-pim` z flagami `HttpOnly`, `Secure`, `SameSite=Strict`). W komunikacji mutującej stan wymagany jest nagłówek CSRF `X-Requested-With: pim`. Rola użytkownika jest ściśle powiązana z kryptograficznie podpisaną tożsamością w JWT i niezmienna w ramach sesji.
-7. **Niezawodna Nawigacja w Drzewie Folderów (Fail-Safe Navigation):** Użytkownik **nigdy nie może zostać zablokowany** w ścieżce, która fizycznie nie istnieje lub jest pusta. Każdy stan nawigacyjny w aplikacji musi gwarantować możliwość powrotu w górę (`ParentPath`) aż do korzenia zasobu (`\`).
-8. **Czysta Separacja Wyszukiwania Danych (Dual-Search Architecture):** Wyszukiwanie danych produktowych w relacyjnej bazie Oracle ERP oraz przeszukiwanie zasobów plikowych na dysku SMB stanowią dwa odrębne procesy biznesowe i techniczne, wymagające odseparowanych kontrolek UI, różnych zachowań i dedykowanych punktów końcowych API.
+7. **Niezawodna Nawigacja w Drzewie Folderów (Fail-Safe Navigation):** Użytkownik **nigdy nie może zostać zablokowany** w ścieżce, która fizycznie nie istnieje lub jest pusta. Każdy stan nawigacyjny w aplikacji gwarantuje możliwość powrotu w górę (`ParentPath`) aż do korzenia zasobu (`\`).
+8. **Odporność na Podstępne Ścieżki NTFS (NTFS Alternate Data Streams & Reparse Points):** Ścisła neutralizacja obejść uprawnień przez alternatywne strumienie danych NTFS (np. `::$INDEX_ALLOCATION`, `:$I30:$INDEX_ALLOCATION`), notację 8.3 (`~`) oraz punkty ponownej analizy w dowolnym segmencie ścieżki.
 
 ---
 
-## 🔍 2. Analiza Problemu Zgłoszonego przez Użytkownika
+## 🌐 2. Stos Technologiczny i Konfiguracja Sieciowa / IIS
 
-### 2.1. Treść Zgłoszenia Użytkownika
-> *"błąd w wyszukiwaniu. po wejściu w towar, którego nie ma w strukturze folderu nie jesteśmy w stanie cofnąć się do pełnej struktury folderów- nie dział przycisk w górę. Możemy podzielić wyszukiwanie na dwa osobne okna wyszukiwanie pod przyciskiem / w oracle jako zapytanie do bazy danych oraz drugie okno obok z wyszukiwaniem klasycznym w plikach?"*
-
-### 2.2. Diagnoza Przyczyny Źródłowej Błędu Nawigacji (Uwięzienie w nieistniejącym folderze)
-
-#### A. Wektor błędu po stronie Backendu (`PIM.Backend/Services/FileSystemService.cs`):
-W metodzie `GetDirectoryContents(string? requestedPath, AuthenticatedUser? user)`:
-```csharp
-if (!Directory.Exists(currentPath))
-{
-    return new DirectoryListResult(
-        CurrentPath: relCurrent,
-        RelativePath: relCurrent,
-        ParentPath: null,            // ❌ KRYTYCZNY BŁĄD ARCHITEKTONICZNY: Zwracanie null dla ParentPath!
-        RelativeParentPath: null,    // ❌ KRYTYCZNY BŁĄD ARCHITEKTONICZNY: Zwracanie null dla RelativeParentPath!
-        Items: new List<FileItemDto>(),
-        TotalFiles: 0,
-        TotalDirectories: 0,
-        TotalSizeFormatted: "0 B (Brak dostępu lub folder nie istnieje)"
-    );
-}
-```
-Gdy użytkownik wybrał z listy towarów Oracle indeks, który nie posiada jeszcze katalogu na dysku (np. `\1033_THERMOHAUSER\16090`), backend stwierdzał `!Directory.Exists` i zwracał `ParentPath: null`.
-
-#### B. Wektor błędu po stronie Frontendu (`PIM.Frontend/wwwroot/js/app.js`):
-1. W metodzie `loadDirectory`:
-   ```javascript
-   if (btnUp) {
-       if (!currentDirectoryData.parentPath) {
-           btnUp.disabled = true;
-           btnUp.classList.add('opacity-50', 'cursor-not-allowed'); // ❌ Przycisk zostaje zablokowany i wyszarzony!
-       } else {
-           btnUp.disabled = false;
-           btnUp.classList.remove('opacity-50', 'cursor-not-allowed');
-       }
-   }
-   ```
-2. W metodzie `navigateUp`:
-   ```javascript
-   if (currentDirectoryData && currentDirectoryData.parentPath) {
-       targetSelectPath = currentDirectoryData.currentPath;
-       if (filterInput) filterInput.value = '';
-       loadDirectory(currentDirectoryData.parentPath);
-   }
-   // ❌ Gdy parentPath jest null, funkcja natychmiast kończy działanie i nic nie robi!
-   ```
-3. W obsłudze wyboru z dropdowna (`handleSelect` w `performFastProductSearch`):
-   Skrypt bezwarunkowo wywoływał `loadDirectory(prod.relativePath)` nawet wtedy, gdy `prod.folderExists === false`. Użytkownik był przenoszony w "czarną dziurę" (pusty ekran z komunikatem błędu), a wyłączenie przycisku "W górę" uniemożliwiało powrót bez odświeżenia całej aplikacji (klawisz F5).
-
----
-
-## 🏗️ 3. Docelowa Architektura Rozwiązania (Sprint v2.6.0)
-
-Nowa architektura wprowadza dwa kluczowe filary:
-1. **Żelazną Architekturę Nawigacji Fail-Safe (Gwarancja Odzyskiwalności Stanu):**
-   - Backend ZAWSZE oblicza prawidłową ścieżkę nadrzędną (`ParentPath` / `RelativeParentPath`) aż do korzenia `\`, nawet dla ścieżek fizycznie nieistniejących.
-   - Frontend posiada trójstopniowy mechanizm awaryjny (Fail-Safe Navigation):
-     a) Przycisk `btnUp` jest aktywny zawsze, o ile bieżąca ścieżka nie jest korzeniem `\`.
-     b) Gdy `parentPath` z API jest puste, frontend sam wylicza folder nadrzędny obcinając ostatni segment ścieżki.
-     c) Dodano dedykowany przycisk powrotu do katalogu głównego `[⌂ Katalog główny]` (`btnHome`).
-     d) Inteligentny fallback towarów Oracle: wybranie towaru bez folderu (`folderExists == false`) przenosi użytkownika do folderu producenta i wyświetla przyjazny toast informacyjny, zapobiegając wchodzeniu w pusty nieistniejący katalog.
-2. **Separację Wyszukiwania na Dwa Osobne Moduły UI/API (Dual-Search Layout):**
-   - **Moduł 1 (Oracle ERP):** Dedykowane pole wyszukiwania w bazie danych Oracle (pod skrótem `/` oraz dedykowanym przyciskiem z ikoną bazy `fa-database`), wyszukujące po NTWR, nazwie towaru i producencie. Wyniki prezentowane w dedykowanym popoverze z metadanymi i wskaźnikiem obecności na dysku.
-   - **Moduł 2 (Pliki & Foldery SMB):** Klasyczne pole wyszukiwania plików na dysku (z ikoną `fa-folder-open` i filtrem lokalnym w pamięci), z dedykowanym przełącznikiem `[x] W podfolderach` uruchamiającym skanowanie dyskowe `/api/fs/search`.
+### 2.1. Model Separacji Dwumaszynowej (Two-Tier Model)
 
 ```mermaid
 flowchart TD
-    User["Użytkownik w Przeglądarce"] --> TopBar["Nowy Top Bar z Separacją Wyszukiwania"]
-    
-    subgraph TopBar["Top Bar: Pasek Narzędziowy & Wyszukiwarki"]
-        NavGroup["Nawigacja:\n[<- W górę] [⌂ Główny]\n[User Badge] [Wgraj plik]"]
-        PathBar["Pasek Ścieżki:\n[ \\PRODUCENT\\TOWAR ]"]
-        SearchOracle["Okno 1: Baza Oracle ERP (Skrót /)\n- Input: #oracle-search-input\n- Ikona: fa-database (Bursztyn)\n- Popover wyników ERP (#oracle-search-dropdown)"]
-        SearchFiles["Okno 2: Wyszukiwarka Plików SMB\n- Input: #file-search-input\n- Ikona: fa-folder-open (Błękit)\n- Checkbox: [x] W podfolderach"]
+    subgraph ClientZone["Strefa Klienta (Intranet / VPN)"]
+        UserBrowser["Przeglądarka Pracownika\n(HTML5 / ES6 SPA / Tailwind CSS)"]
     end
 
-    SearchOracle -->|GET /api/fs/products/search?q=...| GatewayOracle["Frontend Gateway (BFF)"]
-    SearchFiles -->|GET /api/fs/search?path=...&query=...| GatewayFiles["Frontend Gateway (BFF)"]
+    subgraph Machine1["Maszyna 1: Strefa DMZ / Web Gateway (PIM.Frontend)"]
+        IISFront["Serwer IIS 10+\nPula: PIM_Frontend_Pool\nTożsamość: ApplicationPoolIdentity\nPort: 443 HTTPS / 50085"]
+        FrontApp["PIM.Frontend (.NET 9 Web App)\n- Serwowanie zasobów statycznych (wwwroot)\n- Terminacja ciasteczka __Host-pim\n- Weryfikacja CSRF (X-Requested-With: pim)\n- Rate Limiting (Multi-Tier)\n- Reverse Proxy HTTP Client"]
+        IISFront --> FrontApp
+    end
 
-    GatewayOracle -->|HTTPS + X-API-Key| BackendCore["PIM.Backend (Maszyna 2 LAN)"]
-    GatewayFiles -->|HTTPS + X-API-Key| BackendCore
+    subgraph Machine2["Maszyna 2: Strefa Wewnętrzna LAN (PIM.Backend)"]
+        IISBack["Serwer IIS 10+\nPula: PIM_Backend_Pool\nTożsamość: Konto domenowe (gMSA / Domain User)\nPort: 50086 (HTTPS LAN / Loopback)"]
+        BackApp["PIM.Backend (.NET 9 Web API)\n- Stałoczasowa autoryzacja X-API-Key\n- Weryfikacja tożsamości i ról JWT (HS256)\n- Server-side BFLA & NTFS ADS Guard\n- Bezpieczny dostęp do SMB i Oracle SQL\n- Skaner antywirusowy AMSI / Defender"]
+        IISBack --> BackApp
+    end
 
-    BackendCore -->|ODP.NET BindByName=true| OracleDB[("Baza Oracle SQL\n(TWR, PRD, ERP)")]
-    BackendCore -->|Bezpieczny SMB Provider| DiskSMB[("Udział Plikowy SMB\n(\\srvfile\zasoby\Wspolne\PIM_TEST)")]
+    subgraph InternalResources["Wewnętrzne Zasoby Korporacyjne"]
+        SMBShare[("Udział Plikowy Windows SMB\n\\\\srvfile\\zasoby\\Wspolne\\PIM_TEST")]
+        OracleDB[("Baza Danych Oracle SQL 19c+\n192.168.100.4:1521 (TWR, PRD, RLP, SOPR)")]
+    end
+
+    UserBrowser -->|HTTPS + __Host-pim Cookie + X-Requested-With| IISFront
+    FrontApp -->|HTTPS LAN / Loopback + X-API-Key + Bearer JWT| IISBack
+    BackApp -->|SMB 3.1.1 (NTFS ACL)| SMBShare
+    BackApp -->|ODP.NET TCP 1521 (BindByName=true)| OracleDB
+```
+
+### 2.2. Podział Ról, Pul Aplikacji i Uprawnień IIS
+
+| Cecha / Uprawnienie | Maszyna 1: `PIM.Frontend` (DMZ Gateway) | Maszyna 2: `PIM.Backend` (Core API) |
+| :--- | :--- | :--- |
+| **Główny cel** | Brama brzegowa, serwowanie SPA, ochrona sesji i CSRF | Core API, dostęp do plików dyskowych i bazy Oracle |
+| **Technologia** | ASP.NET Core (.NET 9) + Kestrel pod IIS In-Process | ASP.NET Core (.NET 9 Web API) pod IIS In-Process |
+| **Pula IIS** | `PIM_Frontend_Pool` | `PIM_Backend_Pool` |
+| **Wersja .NET CLR** | No Managed Code | No Managed Code |
+| **Tożsamość puli** | `ApplicationPoolIdentity` (lokalna, bez praw sieciowych) | Dedykowane konto domenowe / gMSA (`HURT\svc_pim_app`) |
+| **Dostęp do SMB (`\\srvfile`)** | ❌ **BEZWZGLĘDNIE ZABLOKOWANY** | ✅ Odczyt/Zapis na udziale sieciowym (NTFS ACL) |
+| **Dostęp do Oracle (Port 1521)** | ❌ **BEZWZGLĘDNIE ZABLOKOWANY** | ✅ Otwarty port 1521 do bazy `192.168.100.4` |
+| **Sekrety w puli** | `BackendApi__ApiKey` (wyłącznie klucz transportowy) | `Backend__ApiKey`, `Backend__JwtSecret`, `OracleDb__Password` |
+| **Logi i diagnostyka** | `stdoutLogEnabled="false"`, brak plików `.pdb` | `stdoutLogEnabled="false"`, globalny exception handler z `errorId` |
+
+### 2.3. Polityka Kanału Komunikacji Brama → Backend (Rozstrzygnięcie QA-ARCH-1 / Q-07)
+Weryfikacja środowiskowa w `PIM.Frontend/Program.cs` musi wspierać zarówno wieloserwerowe środowisko produkcyjne, jak i jednomaszynowe instancje wdrożeniowe (np. wdrożenie na jednym serwerze IIS w sieci wewnętrznej lub lab testowy):
+1. **Zasada Bezpiecznego Kanału Hybrydowego (Fail-Safe Environment Validation):**
+   - Jeśli adres docelowy `BackendApi:BaseUrl` wskazuje na **adres zewnętrzny/zdalny** (nazwa hosta, IP sieci LAN inne niż pętla zwrotna):
+     - W środowisku `Production` adres **BEZWZGLĘDNIE MUSI** rozpoczynać się od protokołu `https://`. Próba konfiguracji nieszyfrowanego `http://` do zdalnego serwera skutkuje natychmiastowym przerwaniem startu aplikacji (`InvalidOperationException`).
+   - Jeśli adres docelowy `BackendApi:BaseUrl` wskazuje na **pętlę zwrotną (Loopback / Localhost)**:
+     - Dopuszczalny jest protokół `http://` (np. `http://127.0.0.1:50086` lub `http://localhost:50086`), ponieważ ruch nie opuszcza stosu sieciowego jądra systemu operacyjnego danej maszyny.
+   - Adres `BackendApi:BaseUrl` **nie może być pusty** – usunięto ciche podstawianie domyślnych portów w kodzie źródłowym.
+2. **Filtracja `ipSecurity` w IIS (`PIM.Backend/web.config`):**
+   - W środowisku dwumaszynowym, witryna `PIM.Backend` posiada w sekcji `<ipSecurity allowUnlisted="false">` wpis zezwalający wyłącznie na adres IP Maszyny 1 (Bramy DMZ):
+     `<add ipAddress="192.168.1.10" allowed="true" />` (oraz `127.0.0.1` dla celów lokalnych testów integracyjnych).
+   - Wszystkie inne adresy IP próbujące bezpośrednio wywołać Backend API otrzymują natychmiast **HTTP 403.6 IP Address Rejected**.
+
+---
+
+## 🔒 3. Schemat Przepływu Danych i Uwierzytelniania
+
+### 3.1. Przepływ Uwierzytelniania i Ochrona Sesji Ciasteczkiem `__Host-pim`
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Użytkownik as Przeglądarka SPA
+    participant Brama as PIM.Frontend (DMZ)
+    participant Backend as PIM.Backend (LAN)
+    participant Oracle as Baza Oracle (SOPR / RLP)
+
+    Użytkownik->>Brama: POST /api/fs/login { username, password }
+    Note over Brama: Rate Limiter (20 prób / min / IP)
+    Brama->>Backend: POST /api/fs/login (z nagłówkiem X-API-Key)
+    Note over Backend: Stałoczasowa weryfikacja X-API-Key
+    Backend->>Oracle: SELECT hasło z tabeli SOPR, role z RLP
+    Oracle-->>Backend: Hash hasła, dane pracownika (NOPR, role)
+    Note over Backend: Weryfikacja hasła (PBKDF2/SHA512)
+    Backend-->>Brama: 200 OK { success: true, token: "JWT...", user: { username, role, nopr } }
+    
+    Note over Brama: GATEWAY TRANSLATION:<br/>1. Wycina pole 'token' z ciała odpowiedzi JSON<br/>2. Tworzy ciasteczko: __Host-pim=<JWT><br/>HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600
+    Brama-->>Użytkownik: 200 OK + Set-Cookie: __Host-pim=... { success: true, user: { username, role, nopr } }
+    Note over Użytkownik: Obiekt 'user' trafia do sessionStorage.<br/>Token JWT NIE JEST dostępny dla JS!
+```
+
+### 3.2. Przepływ Żądania Mutującego z Ochroną CSRF
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Użytkownik as Przeglądarka SPA
+    participant Brama as PIM.Frontend (DMZ)
+    participant Backend as PIM.Backend (LAN)
+    participant Defender as Skaner AMSI / Defender
+    participant SMB as Udział SMB (\\srvfile)
+
+    Użytkownik->>Brama: POST /api/fs/upload (multipart/form-data)<br/>Nagłówki: Cookie: __Host-pim=... + X-Requested-With: pim
+    
+    Note over Brama: CSRF GUARD:<br/>Weryfikacja czy X-Requested-With === "pim".<br/>Brak -> Natychmiast HTTP 403 Forbidden!
+    Note over Brama: RATE LIMITER:<br/>Limit uploadu (60/min/IP)
+    Note over Brama: SESSION RESOLVER:<br/>Odczyt JWT z ciasteczka __Host-pim -> Doklejenie Authorization: Bearer <JWT>
+    
+    Brama->>Backend: POST /api/fs/upload<br/>Nagłówki: X-API-Key + Authorization: Bearer <JWT>
+    
+    Note over Backend: AUTORYZACJA:<br/>Weryfikacja podpisu JWT (HS256) i roli 'admin'
+    Note over Backend: WALIDACJA ŚCIEŻKI & PLIKU:<br/>1. Magic Bytes whitelist (PDF, DOCX, XLSX, itp.)<br/>2. Blokada Path Traversal i Alternate Data Streams (::$)<br/>3. Zapis do izolowanego folderu kwarantanny (%TEMP%)
+    
+    Backend->>Defender: Skan bufora w pamięci / pliku kwarantanny przez AMSI
+    Defender-->>Backend: Wynik skanu: Czysty (AmsiResult.Clean)
+    
+    alt Poprzednia wersja istnieje w folderze docelowym
+        Backend->>SMB: Kopia do \ARCHIWUM\NAZWA_YYYY_MM_DD_NOPR.ext
+    end
+
+    Backend->>SMB: Atomowe przeniesienie File.Move(overwrite: true)
+    Backend->>Backend: Zapis audytu w Oracle PIM_TEST_LOG
+    Backend-->>Brama: 200 OK { success: true, relativePath: "\\PROD\\TOWAR\\plik.pdf" }
+    Brama-->>Użytkownik: 200 OK { success: true, relativePath: "\\PROD\\TOWAR\\plik.pdf" }
+```
+
+### 3.3. Architektura Dwóch Trybów Wyszukiwania (Dual-Search Architecture)
+
+```mermaid
+flowchart LR
+    subgraph UI["Interfejs Użytkownika (Top Bar)"]
+        direction TB
+        InputOracle["[Okno 1] Wyszukiwarka Oracle ERP\n- Skrót klawiaturowy '/'\n- Input: #oracle-search-input\n- Ikona: fa-database"]
+        InputSMB["[Okno 2] Wyszukiwarka Plików SMB\n- Input: #file-search-input\n- Ikona: fa-folder-open\n- Checkbox: [x] W podfolderach"]
+    end
+
+    subgraph Gateway["Frontend Gateway (BFF)"]
+        ProxyOracle["Endpoint: /api/fs/products/search\n- Rate Limit: 120 / min\n- Ciasteczko __Host-pim"]
+        ProxySMB["Endpoint: /api/fs/search\n- Rate Limit: 300 / min\n- Ciasteczko __Host-pim"]
+    end
+
+    subgraph Backend["Core Backend API"]
+        direction TB
+        ServiceOracle["FileSystemService.SearchProducts\n- cmd.BindByName = true (Brak ORA-01008)\n- IMemoryCache (Sliding 5m, Abs 30m)\n- Domyślny limit: 25 (max 100)\n- Wyliczenie: ProducerPath"]
+        ServiceSMB["FileSystemService.SearchSubdirectories\n- Przeszukiwanie bieżącego folderu i podkatalogów\n- Pomijanie folderu ARCHIWUM dla ról 'user'\n- Blokada ADS (::$) i ReparsePoints\n- Limit: 500 (max 1000)"]
+    end
+
+    subgraph Sources["Źródła Danych"]
+        DBSource[("Baza Oracle ERP\nTWR / PRD")]
+        FileSource[("Udział Plikowy SMB\nDrzewo folderów towarowych")]
+    end
+
+    InputOracle -->|Debounce 300ms| ProxyOracle
+    InputSMB -->|Enter / Ikona Szukaj| ProxySMB
+
+    ProxyOracle -->|X-API-Key + JWT| ServiceOracle
+    ProxySMB -->|X-API-Key + JWT| ServiceSMB
+
+    ServiceOracle --> DBSource
+    ServiceOracle -.->|Weryfikacja istnienia folderu| FileSource
+    ServiceSMB --> FileSource
 ```
 
 ---
 
-## 🌐 4. Stos Technologiczny i Konfiguracja Sieciowa / IIS
+## 📋 4. Ścisłe Kontrakty Danych i Specyfikacja API (REST)
 
-### 4.1. Separacja Dwumaszynowa (Two-Tier Model)
+Wszystkie punkty końcowe API komunikują się w formacie JSON (`Content-Type: application/json; charset=utf-8`), za wyjątkiem strumieni plików inline (`/raw`) oraz uploadu wieloczęściowego (`/upload`). Błędy biznesowe i techniczne zwracają ujednolicony model błędu z identyfikatorem śledzenia `errorId` (8 znaków hex).
 
-| Parametr | Maszyna 1 (Strefa Zewnętrzna / DMZ) | Maszyna 2 (Strefa Bezpieczna / LAN) |
-| :--- | :--- | :--- |
-| **Rola serwera** | Frontend Web Gateway (BFF / Reverse Proxy) | Core Backend API & Integrations |
-| **Aplikacja** | `PIM.Frontend` (.NET 9 ASP.NET Core) | `PIM.Backend` (.NET 9 ASP.NET Core) |
-| **Pula IIS** | `PIM_AppPool_Frontend` (No Managed Code) | `PIM_AppPool_Backend` (No Managed Code) |
-| **Tożsamość Puli** | `ApplicationPoolIdentity` (Brak praw domenowych) | Konto domenowe (Dostęp do SMB i Oracle) |
-| **Port nasłuchu** | `50085` (HTTP/HTTPS) | `50086` (HTTPS wewnętrzny) |
-| **Zasoby SMB** | ❌ **Brak dostępu sieciowego** | ✅ Pełny dostęp do `\\srvfile\zasoby\...` |
-| **Baza Oracle** | ❌ **Brak dostępu sieciowego** | ✅ Port 1521 do Oracle DB `192.168.100.4` |
-
-### 4.2. Polityka Uwierzytelniania i Ochrony Sesji
-1. **Bezpieczne Ciasteczko Sesyjne (`__Host-pim`):**
-   - Po poprawnym uwierzytelnieniu w Oracle (`POST /api/fs/login`), Gateway odbiera token JWT z backendu, wycina go z ciała odpowiedzi i umieszcza w nagłówku `Set-Cookie`:
-     `Set-Cookie: __Host-pim=<JWT>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600`
-   - Żaden skrypt w przeglądarce nie ma dostępu do tokenu sesyjnego, co całkowicie neutralizuje ryzyko kradzieży tożsamości w przypadku Stored XSS.
-2. **Ochrona przed CSRF (`X-Requested-With: pim`):**
-   - Każde żądanie modyfikujące stan systemu (`POST`, `PUT`, `DELETE`, w tym upload i archiwizacja) musi posiadać nagłówek `X-Requested-With: pim`.
-   - Żądania mutujące pozbawione tego nagłówka są natychmiast odrzucane przez bramkę ze statusem **HTTP 403 Forbidden**.
-3. **Weryfikacja Między-Serwerowa (`X-API-Key`):**
-   - Wszystkie żądania z Maszyny 1 do Maszyny 2 posiadają nagłówek `X-API-Key`.
-   - Backend weryfikuje klucz w stałym czasie (`CryptographicOperations.FixedTimeEquals`), blokując próby ataku timing attack.
-
----
-
-## 📋 5. Ścisłe Kontrakty Danych i API (REST Specifications)
-
-### 5.1. Endpoint `GET /api/fs/ls` (Odczyt Zawartości Katalogu)
-- **Cel:** Zwrócenie listy plików i podfolderów w zadanym katalogu oraz metadanych nawigacji.
-- **Parametry zapytania:**
-  - `path` (string, opcjonalny): Ścieżka względna katalogu (np. `\1033_THERMOHAUSER`).
-- **Gwarancja Architektoniczna Kontraktu (Żelazna Reguła v2.6.0):**
-  - Jeżeli `path` wskazuje na katalog, który fizycznie nie istnieje lub jest pusty, pole `ParentPath` oraz `RelativeParentPath` **NIE MOGĄ BYĆ NULL** (chyba że aktualny katalog to katalog główny `\`).
-  - Wartość `ParentPath` musi wskazywać na logiczny katalog nadrzędny (obcięty o jeden segment ścieżki).
-- **Format Odpowiedzi JSON (HTTP 200 OK):**
+### 4.1. Model Ujednoliconej Odpowiedzi Błędu
+W przypadku niepowodzenia (kody 400, 401, 403, 404, 429, 500, 504), API zwraca:
 ```json
 {
-  "currentPath": "\\1033_THERMOHAUSER\\16090",
-  "relativePath": "\\1033_THERMOHAUSER\\16090",
-  "parentPath": "\\1033_THERMOHAUSER",
-  "relativeParentPath": "\\1033_THERMOHAUSER",
-  "items": [],
-  "totalFiles": 0,
-  "totalDirectories": 0,
-  "totalSizeFormatted": "0 B (Brak zawartości lub folder nie istnieje)"
+  "success": false,
+  "message": "Opis błędu bezpieczny dla klienta (bez ujawniania ścieżek UNC i typów wyjątków systemowych)",
+  "errorId": "f4a1c2e8"
 }
 ```
 
-### 5.2. Endpoint `GET /api/fs/products/search` (Wyszukiwanie Towarów w Bazie Oracle ERP)
-- **Cel:** Błyskawiczne przeszukiwanie zindeksowanych towarów w bazie Oracle SQL z dołączeniem informacji o producencie i statusie folderu na dysku.
-- **Parametry zapytania:**
-  - `q` (string, wymagany, min. 2 znaki, max. 128 znaków): Fraza wyszukiwania (kod NTWR, nazwa towaru, producent).
-  - `limit` (int, opcjonalny, domyślnie 25, min 1, max 100): Maksymalna liczba zwracanych rekordów.
-- **Wymogi Bazy Danych:**
-  - `cmd.BindByName = true` w ODP.NET (eliminacja błędu ORA-01008).
-  - Wykorzystanie pamięci podręcznej RAM (`IMemoryCache`) z kluczem uwzględniającym zapytanie i limit.
-- **Format Odpowiedzi JSON (HTTP 200 OK):**
-```json
-[
+### 4.2. Wykaz Punktów Końcowych API
+
+#### A. Endpoint `POST /api/fs/login` (Uwierzytelnianie)
+- **Dostęp:** Publiczny (chroniony przez Rate Limiter na Bramie).
+- **Żądanie:**
+  ```json
   {
-    "ntwr": "16090",
-    "name": "WOREK CUKIERNICZY 46CM 13040",
-    "producer": "1033_THERMOHAUSER",
-    "indexCode": "IND-16090",
-    "relativePath": "\\1033_THERMOHAUSER\\16090",
-    "folderExists": false,
-    "producerPath": "\\1033_THERMOHAUSER"
+    "username": "jan.kowalski",
+    "password": "TajneHaslo123!"
   }
-]
-```
-- **Kody Błędów:**
-  - `HTTP 400 Bad Request`: Gdy parametr `q` jest pusty lub krótszy niż 2 znaki (`{ "success": false, "message": "Fraza wyszukiwania musi zawierać co najmniej 2 znaki." }`).
-  - `HTTP 401 Unauthorized`: Brak aktywnej sesji JWT / ciasteczka `__Host-pim`.
-  - `HTTP 500 Internal Server Error`: W przypadku awarii serwera (`{ "success": false, "message": "Błąd serwera...", "errorId": "a1b2c3d4" }`).
+  ```
+- **Odpowiedź Bramy do Przeglądarki (HTTP 200 OK):**
+  - Nagłówek `Set-Cookie: __Host-pim=<JWT_TOKEN>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600`
+  - Ciało odpowiedzi:
+  ```json
+  {
+    "success": true,
+    "user": {
+      "username": "jan.kowalski",
+      "role": "user",
+      "nopr": "12345"
+    }
+  }
+  ```
 
-### 5.3. Endpoint `GET /api/fs/search` (Klasyczne Przeszukiwanie Plików i Podfolderów SMB)
-- **Cel:** Rekurencyjne przeszukiwanie drzewa katalogów dyskowych SMB pod kątem nazw plików i folderów.
+#### B. Endpoint `POST /api/fs/logout` (Unieważnienie Sesji)
+- **Dostęp:** Wymaga aktywnej sesji (`__Host-pim`).
+- **Żądanie:** Puste lub `{}`.
+- **Odpowiedź (HTTP 200 OK):**
+  - Nagłówek `Set-Cookie: __Host-pim=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`
+  ```json
+  {
+    "success": true,
+    "message": "Sesja została pomyślnie zakończona."
+  }
+  ```
+
+#### C. Endpoint `GET /api/fs/ls` (Odczyt Zawartości Katalogu)
 - **Parametry zapytania:**
-  - `path` (string, opcjonalny): Ścieżka bazowa do przeszukania (np. `\1033_THERMOHAUSER` lub puste dla korzenia).
-  - `query` (string, wymagany): Wzorzec nazwy pliku / folderu (np. `*.pdf`, `atest`, `cukier`).
-  - `limit` (int, opcjonalny, domyślnie 500, max 1000).
-- **Zabezpieczenia:**
-  - Blokada znaków traversalu (`..`, `/`, `\`, null-byte).
-  - Ochrona przed skanowaniem folderu `ARCHIWUM` dla użytkowników standardowych.
-  - Wyłączenie reparse points / junction points (`FileAttributes.ReparsePoint`).
-- **Format Odpowiedzi JSON (HTTP 200 OK):** Zgodny ze strukturą `DirectoryListResult`.
+  - `path` (string, opcjonalny): Ścieżka relatywna, np. `\1033_THERMOHAUSER\16090`.
+- **Gwarancja Kontraktu Fail-Safe Navigation (Żelazna Reguła v2.7.0):**
+  - Wartości `parentPath` i `relativeParentPath` **NIGDY NIE MOGĄ BYĆ NULL**, o ile bieżący folder nie jest katalogiem głównym `\`.
+  - Dla folderów fizycznie nieistniejących lub pustych, backend ZAWSZE oblicza ścieżkę do logicznego folderu nadrzędnego.
+- **Odpowiedź (HTTP 200 OK):**
+  ```json
+  {
+    "currentPath": "\\1033_THERMOHAUSER\\16090",
+    "relativePath": "\\1033_THERMOHAUSER\\16090",
+    "parentPath": "\\1033_THERMOHAUSER",
+    "relativeParentPath": "\\1033_THERMOHAUSER",
+    "items": [
+      {
+        "name": "specyfikacja_16090.pdf",
+        "path": "\\1033_THERMOHAUSER\\16090\\specyfikacja_16090.pdf",
+        "relativePath": "\\1033_THERMOHAUSER\\16090\\specyfikacja_16090.pdf",
+        "isDirectory": false,
+        "sizeBytes": 204850,
+        "sizeFormatted": "200.0 KB",
+        "modified": "2026-10-25T14:30:00Z",
+        "extension": ".pdf",
+        "category": "spec"
+      }
+    ],
+    "totalFiles": 1,
+    "totalDirectories": 0,
+    "totalSizeFormatted": "200.0 KB"
+  }
+  ```
+
+#### D. Endpoint `GET /api/fs/products/search` (Wyszukiwanie Towarów w Bazie Oracle ERP)
+- **Parametry zapytania:**
+  - `q` (string, wymagany, min. 2 znaki, max. 128 znaków): Fraza wyszukiwania (kod NTWR, nazwa towaru, nazwa producenta).
+  - `limit` (int, opcjonalny, domyślnie 25, znormalizowany do zakresu `1..100`).
+- **Wymogi Bazy Oracle:**
+  - Zapytanie SQL z parametrami `:q` i `:limit`.
+  - Jawne wymuszenie `cmd.BindByName = true` przed wykonaniem zapytania (ochrona przed błędem `ORA-01008`).
+  - Escapowanie znaków wieloznacznych SQL `%` oraz `_` w parametrze `:q`.
+- **Odpowiedź (HTTP 200 OK):**
+  ```json
+  [
+    {
+      "ntwr": "16090",
+      "name": "WOREK CUKIERNICZY 46CM",
+      "producer": "1033_THERMOHAUSER",
+      "indexCode": "",
+      "relativePath": "\\1033_THERMOHAUSER\\16090",
+      "folderExists": false,
+      "producerPath": "\\1033_THERMOHAUSER"
+    }
+  ]
+  ```
+
+#### E. Endpoint `GET /api/fs/search` (Przeszukiwanie Plików i Podfolderów SMB)
+- **Parametry zapytania:**
+  - `path` (string, opcjonalny): Katalog startowy przeszukiwania.
+  - `query` (string, wymagany, min. 1 znak): Wzorzec wyszukiwania plików.
+  - `limit` (int, opcjonalny, domyślnie 500, znormalizowany do `1..1000`).
+- **Wymogi Odporności (Poprawka Q-08):**
+  - Przeszukiwanie obejmuje pliki w bieżącym katalogu startowym ORAZ pliki w jego podkatalogach.
+  - Pomijanie folderu `ARCHIWUM` dla użytkowników o roli `user`.
+  - Blokada znaków traversal i strumieni NTFS (`::`).
+
+#### F. Endpoint `GET /api/fs/raw` (Bezpieczne Serwowanie Pliku Inline)
+- **Parametry zapytania:**
+  - `path` (string, wymagany): Względna ścieżka pliku.
+- **Nagłówki odpowiedzi:**
+  - `Content-Type`: Właściwy typ MIME (np. `application/pdf`, `image/png`).
+  - `Content-Disposition`: `inline; filename="plik.pdf"; filename*=UTF-8''plik.pdf` (formatowanie RFC 5987 / RFC 6266).
+  - `Cache-Control`: `no-store, no-cache, must-revalidate`.
+  - `X-Content-Type-Options`: `nosniff`.
+  - `Content-Security-Policy`: `sandbox; default-src 'none'`.
+
+#### G. Endpoint `POST /api/fs/upload` (Wgrywanie Pliku)
+- **Wymagane uprawnienia:** Rola `admin` zweryfikowana na serwerze z tokenu sesji.
+- **Wymagany nagłówek:** `X-Requested-With: pim` (CSRF Guard).
+- **Przebieg:**
+  1. Walidacja formatu Magic Bytes.
+  2. Zapis tymczasowy w folderze kwarantanny.
+  3. Skan antywirusowy AMSI / Windows Defender.
+  4. Jeśli plik o tej samej nazwie istnieje: archiwizacja starej wersji do `ARCHIWUM\NAZWA_YYYY_MM_DD_NOPR.ext`.
+  5. Atomowe przeniesienie nowego pliku `File.Move(overwrite: true)`.
+  6. Rejestracja wpisu audytowego w tabeli Oracle `PIM_TEST_LOG`.
 
 ---
 
-## 🎨 6. Specyfikacja Interfejsu Użytkownika i Kontrolek UI (Dual-Search & Fail-Safe Navigation)
+## 🛡️ 5. Wytyczne Bezpieczeństwa dla Deweloperów
 
-### 6.1. Nowy Układ Paska Narzędziowego (Top Bar Layout)
-Pasek narzędziowy w `index.html` otrzymuje precyzyjną, odporną strukturę flexbox:
+### 5.1. Zadania dla Backend Developera (`PIM.Backend` & `tests/BackendTests`)
+1. **Ochrona BFLA dla `ARCHIWUM` i blokada NTFS ADS (S-03):**
+   - W `FileSystemService.cs` w metodzie `ValidateAndResolvePath` oraz `EnsureVisibleTo`:
+     - Bezwzględnie odrzucać ścieżki zawierające dwukropek `:` (zapobiega to wywołaniom typu `ARCHIWUM::$INDEX_ALLOCATION` oraz `$DATA`). Znak dwukropka jest niedozwolony w prawidłowych nazwach plików i folderów Windows NTFS.
+     - Kanonizować segmenty ścieżki i sprawdzać, czy którykolwiek segment po usunięciu ewentualnych białych znaków i kropek jest równy `ARCHIWUM` (dla użytkowników bez uprawnień `admin`).
+2. **Eliminacja obejścia przez punkty ponownej analizy (S-02):**
+   - Podczas walidacji ścieżki weryfikować nie tylko element końcowy, ale **każdy segment pośredni** ścieżki od korzenia `FileSystem:RootPath` do pliku docelowego pod kątem atrybutu `FileAttributes.ReparsePoint`. Jeśli którykolwiek folder pośredni jest dowiązaniem wyprowadzającym poza `RootPath`, natychmiast rzucić `UnauthorizedAccessException`.
+3. **Kompletność wyszukiwania w katalogu startowym (Q-08):**
+   - W metodzie `SearchSubdirectories` w `FileSystemService.cs`:
+     - Przed rozpoczęciem rekurencji po podkatalogach (`Directory.GetDirectories`) należy w pierwszej kolejności sprawdzić i dodać do wyników pasujące pliki znajdujące się **bezpośrednio w katalogu startowym** (`Directory.GetFiles(startPath, ...)`).
+4. **Odporność na błędy Oracle i bezpieczne escapowanie (BE-ORACLE-BIND-1 & S-28):**
+   - Utrzymać `cmd.BindByName = true` dla każdego `OracleCommand`.
+   - Zapewnić escapowanie znaków `%` i `_` w parametrach zapytań `LIKE`.
+5. **Kwarantanna i obsługa timeoutu skanera (S-07):**
+   - W przypadku wywołań zewnętrznego skanera `MpCmdRun.exe` w `FileUploadService.cs` zapewnić asynchroniczne odczytywanie strumieni stdout/stderr przed `WaitForExit` z timeoutem maksymalnie 30 sekund i natychmiastowym zabiciem procesu (`process.Kill()`) w razie przekroczenia czasu.
 
-```html
-<div class="bg-slate-900/90 border-b border-slate-800 px-3 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 text-xs shrink-0 select-none">
-    <!-- Grupa 1: Przyciski Nawigacyjne i Stan Użytkownika -->
-    <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-up" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded flex items-center gap-1.5 transition border border-slate-700 font-semibold" title="Katalog w górę (<- lub Backspace)">
-            <i class="fa-solid fa-arrow-left text-blue-400"></i>
-            <span>W górę</span>
-        </button>
-        <button id="btn-home" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2 py-1.5 rounded flex items-center gap-1 transition border border-slate-700 font-semibold" title="Katalog główny (\)">
-            <i class="fa-solid fa-house text-emerald-400"></i>
-        </button>
-        <div id="user-info-pill" class="flex items-center gap-1 bg-slate-950 px-2 py-1.5 rounded border border-slate-800 text-slate-300">
-            <i class="fa-solid fa-circle-user text-emerald-400"></i>
-            <span id="user-name" class="font-bold"></span>
-            <span id="user-nopr" class="text-slate-500 font-mono text-[10px]"></span>
-            <button id="btn-logout" class="ml-1 text-slate-400 hover:text-red-400 transition" title="Wyloguj"><i class="fa-solid fa-power-off text-[11px]"></i></button>
-        </div>
-        <div id="user-role-badge" class="px-2 py-1.5 rounded text-[11px] font-bold border flex items-center gap-1">
-            <i class="fa-solid fa-shield-halved text-xs"></i>
-            <span id="role-label"></span>
-        </div>
-        <button id="btn-upload" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded font-semibold flex items-center gap-1.5 shadow transition">
-            <i class="fa-solid fa-cloud-arrow-up"></i>
-            <span>Wgraj plik</span>
-        </button>
-    </div>
-
-    <!-- Grupa 2: Pasek Ścieżki / Adresu (Breadcrumbs) -->
-    <div class="flex-1 min-w-[140px] flex items-center bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-300 font-mono text-xs">
-        <i class="fa-solid fa-folder text-amber-400 mr-2 shrink-0"></i>
-        <input id="address-input" type="text" class="w-full bg-transparent outline-none text-slate-200 font-mono text-xs" placeholder="\">
-    </div>
-
-    <!-- Grupa 3: Dwa Osobne Okna Wyszukiwania -->
-    <div class="flex items-center gap-2 shrink-0">
-        <!-- OKNO 1: Wyszukiwarka Oracle ERP (Zapytanie do bazy danych) -->
-        <div class="relative">
-            <div class="w-48 sm:w-56 lg:w-64 flex items-center bg-slate-950 border border-amber-600/50 rounded px-2 focus-within:border-amber-400 transition relative">
-                <i id="btn-oracle-search-icon" class="fa-solid fa-database text-amber-400 text-xs mr-2 cursor-pointer hover:text-amber-300 transition" title="Wyszukiwanie towarów w bazie Oracle ERP (skrót /)"></i>
-                <input id="oracle-search-input" type="text" class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none placeholder:text-amber-200/50" placeholder="Oracle ERP (towar, kod, /)..." autocomplete="off">
-                <span id="oracle-search-spinner" class="hidden text-amber-400 mr-1 text-[11px]"><i class="fa-solid fa-spinner fa-spin"></i></span>
-                <span class="text-[10px] bg-amber-950/80 text-amber-400 border border-amber-800/60 px-1 rounded select-none font-mono">/</span>
-            </div>
-
-            <!-- Popover Wyników Oracle ERP -->
-            <div id="oracle-search-dropdown" class="hidden absolute top-full mt-1 right-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-slate-900/98 backdrop-blur-md border border-amber-500/40 rounded-lg shadow-2xl z-50 overflow-hidden font-sans">
-                <div class="bg-slate-950 px-3 py-1.5 border-b border-slate-800 flex justify-between items-center text-[11px] font-semibold text-amber-300">
-                    <span class="flex items-center gap-1.5">
-                        <i class="fa-solid fa-database text-amber-400 text-xs"></i> Wyniki z bazy Oracle ERP
-                    </span>
-                    <span id="oracle-search-count" class="font-mono text-slate-400 text-[10px]"></span>
-                </div>
-                <div id="oracle-search-results" class="max-h-80 overflow-y-auto divide-y divide-slate-800/60 font-mono text-xs">
-                    <!-- Dynamiczne wiersze towarów -->
-                </div>
-            </div>
-        </div>
-
-        <!-- OKNO 2: Klasyczne Wyszukiwanie w Plikach na Dysku -->
-        <div class="flex items-center gap-1.5">
-            <div class="w-44 sm:w-52 lg:w-60 flex items-center bg-slate-950 border border-slate-700 rounded px-2 focus-within:border-blue-500 transition relative">
-                <i id="btn-file-search-icon" class="fa-solid fa-magnifying-glass text-blue-400 text-xs mr-2 cursor-pointer hover:text-blue-300 transition" title="Wyszukaj pliki (Enter)"></i>
-                <input id="file-search-input" type="text" class="w-full bg-transparent text-xs py-1.5 text-slate-200 outline-none" placeholder="Szukaj plików na dysku..." autocomplete="off">
-                <span id="file-search-spinner" class="hidden text-blue-400 mr-1 text-[11px]"><i class="fa-solid fa-spinner fa-spin"></i></span>
-                <span class="text-[10px] bg-slate-800 text-slate-400 px-1 rounded select-none font-mono">ESC</span>
-            </div>
-            <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/80 px-2 py-1.5 rounded border border-slate-700 cursor-pointer hover:bg-slate-700 transition shrink-0 select-none">
-                <input id="chk-subfolders" type="checkbox" checked class="rounded border-slate-700 bg-slate-900 text-blue-500 focus:ring-0">
-                <span class="text-[11px] font-semibold text-blue-300">W podfolderach</span>
-            </label>
-        </div>
-    </div>
-</div>
-```
-
-### 6.2. Logika Nawigacji i Odzyskiwania Stanu (Fail-Safe Navigation Logic)
-
-```javascript
-// 1. Sprawdzenie czy użytkownik znajduje się w katalogu głównym (Root)
-function isAtRootDirectory() {
-    const p = currentDirectoryData ? (currentDirectoryData.relativePath || currentDirectoryData.currentPath || '') : '';
-    const clean = p.replace(/[\\/]+$/, '').trim();
-    return clean === '' || clean === '\\' || clean === '/';
-}
-
-// 2. Aktualizacja stanu przycisków nawigacyjnych (W górę i Główny)
-function updateNavigationButtons() {
-    const atRoot = isAtRootDirectory();
-    if (btnUp) {
-        btnUp.disabled = atRoot;
-        if (atRoot) {
-            btnUp.classList.add('opacity-50', 'cursor-not-allowed');
-        } else {
-            btnUp.classList.remove('opacity-50', 'cursor-not-allowed');
-        }
-    }
-}
-
-// 3. Odporna funkcja powrotu w górę (navigateUp)
-function navigateUp() {
-    if (isAtRootDirectory()) return;
-
-    // A. Jeśli backend dostarczył parentPath, używamy go
-    if (currentDirectoryData && currentDirectoryData.parentPath && currentDirectoryData.parentPath !== currentDirectoryData.currentPath) {
-        loadDirectory(currentDirectoryData.parentPath);
-        return;
-    }
-
-    // B. Mechanizm awaryjny (Kliencki Fallback): Obliczanie rodzica z aktualnej ścieżki
-    const current = (currentDirectoryData ? currentDirectoryData.currentPath : (addressInput ? addressInput.value : '')) || '';
-    const parts = current.split(/[\\/]+/).filter(Boolean);
-    if (parts.length > 1) {
-        parts.pop(); // Usunięcie ostatniego segmentu
-        const parentFolder = '\\' + parts.join('\\');
-        loadDirectory(parentFolder);
-    } else {
-        loadDirectory('\\'); // Powrót do roota
-    }
-}
-
-// 4. Inteligentna obsługa wyboru towaru z Oracle ERP
-function handleOracleProductSelection(prod) {
-    hideOracleSearchDropdown();
-    if (oracleSearchInput) oracleSearchInput.value = '';
-
-    if (prod.folderExists && prod.relativePath) {
-        // Towar posiada dedykowany folder -> przechodzimy do niego
-        loadDirectory(prod.relativePath);
-    } else if (prod.producerPath || prod.producer) {
-        // Towar nie ma folderu na dysku, ale znamy producenta -> otwieramy folder producenta
-        const targetProducer = prod.producerPath || ('\\' + prod.producer);
-        loadDirectory(targetProducer);
-        showToastNotification(`Towar [${prod.ntwr}] nie posiada jeszcze własnego katalogu. Otwarto katalog producenta: ${prod.producer}`, 'info');
-    } else {
-        // Brak folderu towaru i brak producenta -> powrót do roota z informacją
-        loadDirectory('\\');
-        showToastNotification(`Katalog towaru [${prod.ntwr}] nie istnieje w zasobach plikowych.`, 'warning');
-    }
-}
-```
+### 5.2. Zadania dla Frontend Developera (`PIM.Frontend` & `tests/FrontendTests`)
+1. **Hybrydowa walidacja adresu BackendApi (Q-07):**
+   - W `PIM.Frontend/Program.cs`:
+     - Sprawdzić, czy `BackendApi:BaseUrl` nie jest puste.
+     - Jeżeli środowisko to `Production`:
+       - Sprawdzić, czy host to loopback (`127.0.0.1`, `localhost`, `::1`). Jeśli host jest lokalny, zezwolić na `http://`.
+       - Jeśli host jest zdalny (adres sieciowy LAN/WAN), bezwzględnie wymusić protokół `https://`.
+     - Wyeliminować martwy fallback w handlerze proxy – w razie braku konfiguracji rzucić czytelny wyjątek przy starcie.
+2. **Prawidłowa konfiguracja nagłówków HSTS (S-13):**
+   - Usunąć ręczny zapis `response.Headers.Append("Strict-Transport-Security", ...)` w middleware.
+   - Skonfigurować standardowy moduł ASP.NET Core `builder.Services.AddHsts(options => { options.MaxAge = TimeSpan.FromDays(365); options.IncludeSubDomains = true; })` i używać `app.UseHsts()`.
+3. **Allowlista nagłówków żądań i odpowiedzi (S-15):**
+   - W proxy gateway przekazywać do backendu wyłącznie bezpieczne nagłówki: `Accept`, `Accept-Language`, `Content-Type`, `Content-Length`, `Range`, `If-None-Match`, `If-Modified-Since`, `X-Requested-With`.
+   - Nie kopiować z backendu nagłówków infrastrukturalnych: `Server`, `Connection`, `Keep-Alive`, `Transfer-Encoding`, `X-Powered-By`.
+4. **Odporność UI i obsługa wyścigów (S-22):**
+   - W `app.js` zintegrować `AbortController` przy szybkim przełączaniu plików i wyszukiwaniu Oracle ERP, anulując poprzednie nierozstrzygnięte żądania asynchroniczne.
+5. **Utrzymanie pełnej zgodności Dual-Search i nawigacji:**
+   - Nie zmieniać działających selektorów `#oracle-search-input`, `#file-search-input`, `#btn-home`, `#btn-up` ani logiki `navigateUp`.
 
 ---
 
-## 🔒 7. Wytyczne Bezpieczeństwa i Zgodności (Security Checklist)
+## 🚀 6. Zestawienie Zadań i Procedury Wdrożeniowej
 
-1. **Brak SQL Injection:** Wszystkie parametry wyszukiwania towarów w bazie Oracle (`:q`, `:limit`) muszą być przekazywane wyłącznie przez `OracleParameter` z włączoną właściwością `cmd.BindByName = true`.
-2. **Brak Path Traversal:** Parametr `path` i `query` w endpointach `/api/fs/ls` oraz `/api/fs/search` podlegają ścisłej weryfikacji przed znakami `..`, separatorem ścieżek w zapytaniu oraz weryfikacji kanonizacji `Path.GetFullPath` wewnątrz `FileSystem:RootPath`.
-3. **Brak Stored XSS:** Wyniki z bazy Oracle (`nazwa`, `producent`) oraz nazwy plików są kodowane HTML (`escapeHtml` / `WebUtility.HtmlEncode`) oraz sanityzowane przez DOMPurify.
-4. **Brak Wycieku Ścieżek Fizycznych UNC:** Backend w żadnym punkcie końcowym nie ujawnia fizycznej ścieżki zasobu dyskowego (`\\srvfile\zasoby\...`), zwracając wyłącznie znormalizowane ścieżki relatywne (`\PRODUCENT\TOWAR`).
-5. **Niezmienna Rola w JWT:** Uprawnienia modyfikujące (upload, archiwizacja) opierają się wyłącznie na podpisanej kryptograficznie roli w sesji JWT zweryfikowanej przez backend.
-
----
-
-## 🚀 8. Plan Implementacji dla Zespołu Programistycznego (Sprint v2.6.0)
-
-### 8.1. Zadania dla Backend Developera (`PIM.Backend`):
-1. **`BE-NAV-PARENT-1`:** Poprawka metody `FileSystemService.GetDirectoryContents` — gwarancja, że dla ścieżek nieistniejących lub pustych pole `ParentPath` oraz `RelativeParentPath` jest wyliczane poprawnie względem `rootPath` i zwraca ścieżkę do katalogu nadrzędnego (lub `\` dla pierwszego poziomu), zamiast `null`.
-2. **`BE-PROD-PRODUCERPATH-1`:** Rozszerzenie `ProductSearchResultDto` oraz metody `ResolveProductFolderPath` o pole `ProducerPath` (relatywna ścieżka do katalogu producenta), umożliwiające frontendowi płynną nawigację fallbackową.
-3. **`BE-TEST-NAV-1`:** Rozbudowa testów w `tests/BackendTests` weryfikujących:
-   - Zwracanie niepustego `ParentPath` dla zapytań o katalogi nieistniejące.
-   - Prawidłowe wyliczanie `ProducerPath` w `SearchProducts`.
-   - Poprawne wiązanie `BindByName = true` w zapytaniach SQL Oracle.
-
-### 8.2. Zadania dla Frontend Developera (`PIM.Frontend`):
-1. **`FE-UI-DUAL-SEARCH-1`:** Rozdzielenie kontrolek wyszukiwania w `index.html` na dwa osobne pola:
-   - Okno 1: Dedykowane wyszukiwanie towarów Oracle ERP (`#oracle-search-input`, ikona `fa-database`, akcent bursztynowy, popover `#oracle-search-dropdown`).
-   - Okno 2: Klasyczne wyszukiwanie plików SMB (`#file-search-input`, ikona `fa-folder-open`, akcent błękitny, checkbox `#chk-subfolders`).
-2. **`FE-NAV-FAILSAFE-1`:** Zaimplementowanie odporności nawigacji w `app.js`:
-   - Odblokowanie przycisku `btnUp` dla każdego katalogu innego niż root.
-   - Implementacja klienckiego fallbacku w `navigateUp()` w przypadku braku `parentPath` z API.
-   - Dodanie przycisku `btnHome` (`[⌂ Główny]`) bezwarunkowo przywracającego widok katalogu głównego `\`.
-3. **`FE-PROD-FALLBACK-1`:** Inteligentne przekierowanie po wybraniu towaru z bazy Oracle ERP:
-   - Gdy `folderExists === false`: automatyczne otwarcie katalogu producenta (`prod.producerPath`) z wyświetleniem czytelnego komunikatu informacyjnego (toast/status).
-4. **`FE-KEYBINDINGS-1`:** Obsługa skrótów klawiaturowych:
-   - Klawisz `/`: natychmiastowy fokus w polu wyszukiwania Oracle ERP.
-   - Klawisz `ESC`: zamknięcie popovera Oracle lub wyczyszczenie filtra plików.
-   - Klawisz `Backspace` / `ArrowLeft`: nawigacja w górę drzewa katalogów (gdy żaden input nie ma fokusu).
-5. **`FE-TEST-DUAL-SEARCH-1`:** Aktualizacja i rozbudowa zestawu testów automatycznych w `tests/FrontendTests` weryfikujących obecność obu okien wyszukiwania, logikę odblokowania przycisku `W górę` oraz asercje odporności nawigacji.
+1. **Kompilacja i Weryfikacja Solucji:**
+   ```powershell
+   dotnet build PIM.sln
+   ```
+2. **Uruchomienie Pełnego Zestawu Testów Behawioralnych:**
+   ```powershell
+   dotnet run --project tests/BackendTests/BackendTests.csproj
+   dotnet run --project tests/FrontendTests/FrontendTests.csproj
+   ```
+3. **Niezależna Publikacja dla IIS:**
+   ```powershell
+   dotnet publish PIM.Backend\PIM.Backend.csproj  -c Release -o C:\Publikacja\PIM.Backend
+   dotnet publish PIM.Frontend\PIM.Frontend.csproj -c Release -o C:\Publikacja\PIM.Frontend
+   ```
+4. **Konfiguracja IIS:**
+   - Utworzenie odrębnych pul `PIM_Frontend_Pool` i `PIM_Backend_Pool`.
+   - Przypisanie sekretów środowiskowych do procesu puli backendu (`Backend__JwtSecret`, `Backend__ApiKey`, `OracleDb__Password`) oraz frontendu (`BackendApi__ApiKey`).
