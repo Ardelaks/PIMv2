@@ -19,6 +19,8 @@ builder.Services.AddMemoryCache(options => options.SizeLimit = 2000);
 builder.Services.AddSingleton<IOracleConnectionFactory, OracleConnectionFactory>();
 builder.Services.AddSingleton<AmsiScanner>();
 builder.Services.AddSingleton<FileSystemService>();
+builder.Services.AddSingleton<CatalogService>();
+builder.Services.AddHostedService<CatalogRefreshHostedService>();
 builder.Services.AddSingleton<AuthService>(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
@@ -291,17 +293,32 @@ api.MapGet("/version", (IConfiguration config, FileUploadService uploadService) 
     });
 });
 
-api.MapGet("/ls", (HttpContext context, FileSystemService fs, string? path) =>
+api.MapGet("/catalog/status", (CatalogService catalog) =>
+{
+    return Results.Ok(catalog.GetStatus());
+});
+
+api.MapPost("/catalog/refresh", async (CatalogService catalog, CancellationToken ct) =>
+{
+    var status = await catalog.RefreshAsync(ct);
+    return Results.Ok(status);
+});
+
+api.MapGet("/ls", (HttpContext context, CatalogService catalog, string? path) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        var result = fs.GetDirectoryContents(path, currentUser);
+        var result = catalog.GetDirectoryContents(path, currentUser);
         return Results.Ok(result);
     }
     catch (UnauthorizedAccessException)
     {
         return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { success = false, message = ex.Message });
     }
     catch (Exception ex)
     {
@@ -311,23 +328,13 @@ api.MapGet("/ls", (HttpContext context, FileSystemService fs, string? path) =>
     }
 });
 
-api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, string query, int? limit) =>
+api.MapGet("/search", (HttpContext context, CatalogService catalog, string? path, string query, int? limit) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        // Blokada Path Traversal w parametrze wyszukiwania (BE-SEARCH-1 / S-01)
-        if (!string.IsNullOrEmpty(query))
-        {
-            if (query.Contains('\\') || query.Contains('/') || query.Contains(':') || query.Contains("..") || query.Contains('\0') ||
-                query.IndexOfAny(Path.GetInvalidFileNameChars().Where(c => c != '*' && c != '?').ToArray()) >= 0)
-            {
-                return Results.BadRequest(new { success = false, message = "Nieprawidłowy parametr wyszukiwania (query zawiera niedozwolone znaki lub sekwencję traversalu)." });
-            }
-        }
-
-        int safeLimit = Math.Clamp(limit ?? 500, 1, 1000);
-        var result = fs.SearchSubdirectories(path, query, currentUser, safeLimit);
+        int safeLimit = Math.Clamp(limit ?? 300, 1, 1000);
+        var result = catalog.SearchCatalog(path, query, currentUser, safeLimit);
         return Results.Ok(result);
     }
     catch (ArgumentException ex)
@@ -346,18 +353,18 @@ api.MapGet("/search", (HttpContext context, FileSystemService fs, string? path, 
     }
 });
 
-// Endpoint szybkiego wyszukiwania towarów w bazie Oracle z bezpośrednim skokiem SMB (BE-SEARCH-OPT-1, BE-SEARCH-CACHE-1)
-api.MapGet("/products/search", (HttpContext context, FileSystemService fs, string? q, int? limit) =>
+api.MapGet("/products/search", (HttpContext context, CatalogService catalog, string? q, int? limit) =>
 {
     if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2)
     {
         return Results.BadRequest(new { success = false, message = "Fraza wyszukiwania musi zawierać co najmniej 2 znaki." });
     }
 
+    var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
         int safeLimit = Math.Clamp(limit ?? 25, 1, 100);
-        var results = fs.SearchProducts(q.Trim(), safeLimit);
+        var results = catalog.SearchProducts(q.Trim(), currentUser, safeLimit);
         return Results.Ok(results);
     }
     catch (ArgumentException ex)
@@ -372,15 +379,14 @@ api.MapGet("/products/search", (HttpContext context, FileSystemService fs, strin
     }
 });
 
-api.MapGet("/meta", (HttpContext context, FileSystemService fs, string path) =>
+api.MapGet("/meta", (HttpContext context, CatalogService catalog, FileSystemService fs, string path) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        string validatedPath = fs.ValidateAndResolvePath(path);
-        fs.EnsureVisibleTo(validatedPath, currentUser);
+        string validatedPath = catalog.ResolvePhysicalFilePath(path, currentUser, mustExist: true);
         var meta = fs.GetFileMetadata(validatedPath);
-        return Results.Ok(meta);
+        return Results.Ok(meta with { Path = path });
     }
     catch (UnauthorizedAccessException)
     {
@@ -388,7 +394,7 @@ api.MapGet("/meta", (HttpContext context, FileSystemService fs, string path) =>
     }
     catch (FileNotFoundException)
     {
-        return Results.NotFound(new { success = false, message = "Wskazany plik nie istnieje." });
+        return Results.NotFound(new { success = false, message = "Wskazany plik nie istnieje na dysku." });
     }
     catch (Exception ex)
     {
@@ -398,13 +404,12 @@ api.MapGet("/meta", (HttpContext context, FileSystemService fs, string path) =>
     }
 });
 
-api.MapGet("/sha256", (HttpContext context, FileSystemService fs, string path) =>
+api.MapGet("/sha256", (HttpContext context, CatalogService catalog, FileSystemService fs, string path) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        string validatedPath = fs.ValidateAndResolvePath(path, mustExist: true);
-        fs.EnsureVisibleTo(validatedPath, currentUser);
+        string validatedPath = catalog.ResolvePhysicalFilePath(path, currentUser, mustExist: true);
         var hash = fs.ComputeSha256(validatedPath);
         return Results.Ok(new { hash });
     }
@@ -424,13 +429,12 @@ api.MapGet("/sha256", (HttpContext context, FileSystemService fs, string path) =
     }
 });
 
-api.MapGet("/text", (HttpContext context, FileSystemService fs, string path) =>
+api.MapGet("/text", (HttpContext context, CatalogService catalog, FileSystemService fs, string path) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        string validatedPath = fs.ValidateAndResolvePath(path, mustExist: true);
-        fs.EnsureVisibleTo(validatedPath, currentUser);
+        string validatedPath = catalog.ResolvePhysicalFilePath(path, currentUser, mustExist: true);
         var (content, isTruncated) = fs.ReadTextPreview(validatedPath);
         return Results.Ok(new { content, isTruncated });
     }
@@ -457,13 +461,12 @@ var inlineSafeExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     ".txt", ".csv", ".json", ".mp3", ".mp4", ".webm"
 };
 
-api.MapGet("/raw", (HttpContext context, FileSystemService fs, ILogger<Program> logger, string path) =>
+api.MapGet("/raw", (HttpContext context, CatalogService catalog, FileSystemService fs, ILogger<Program> logger, string path) =>
 {
     var currentUser = context.Items["User"] as AuthenticatedUser;
     try
     {
-        string validatedPath = fs.ValidateAndResolvePath(path, mustExist: true);
-        fs.EnsureVisibleTo(validatedPath, currentUser);
+        string validatedPath = catalog.ResolvePhysicalFilePath(path, currentUser, mustExist: true);
         var contentType = fs.GetMimeType(validatedPath);
 
         // Nagłówki bezpieczeństwa i ochrony buforowania dla serwowanej zawartości (OWASP / F-12 / BE-RAW-1)

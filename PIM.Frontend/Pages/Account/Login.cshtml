@@ -1,0 +1,43 @@
+@page
+@model PIM.Frontend.Pages.Account.LoginModel
+@{
+    ViewData["Title"] = "Logowanie";
+}
+
+<div class="container d-flex align-items-center justify-content-center flex-grow-1">
+    <div class="card bg-body-tertiary border-secondary shadow-lg" style="max-width: 420px; width: 100%;">
+        <div class="card-body p-4">
+            <div class="text-center mb-4">
+                <div class="d-inline-flex align-items-center justify-content-center rounded-3 bg-primary-subtle text-primary border border-primary mb-2" style="width: 56px; height: 56px;">
+                    <i class="fa-solid fa-user-shield fs-4"></i>
+                </div>
+                <h4 class="fw-bold mb-1">PIM</h4>
+                <p class="text-secondary small mb-0">Zaloguj się kontem HURT</p>
+            </div>
+
+            @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+            {
+                <div class="alert alert-danger py-2 small d-flex align-items-center gap-2" role="alert">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>@Model.ErrorMessage</span>
+                </div>
+            }
+
+            <form method="post" autocomplete="off">
+                <div class="mb-3">
+                    <label asp-for="Username" class="form-label small fw-semibold">Użytkownik</label>
+                    <input asp-for="Username" class="form-control form-control-sm font-monospace" placeholder="Wpisz login..." autofocus />
+                    <span asp-validation-for="Username" class="text-danger small"></span>
+                </div>
+                <div class="mb-4">
+                    <label asp-for="Password" class="form-label small fw-semibold">Hasło</label>
+                    <input asp-for="Password" type="password" class="form-control form-control-sm font-monospace" placeholder="Wpisz hasło..." />
+                    <span asp-validation-for="Password" class="text-danger small"></span>
+                </div>
+                <button type="submit" class="btn btn-primary w-100 btn-sm fw-bold py-2">
+                    <i class="fa-solid fa-right-to-bracket me-1"></i> Zaloguj się
+                </button>
+            </form>
+        </div>
+    </div>
+</div>

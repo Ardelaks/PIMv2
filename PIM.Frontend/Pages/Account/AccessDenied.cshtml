@@ -1,0 +1,14 @@
+@page
+@model PIM.Frontend.Pages.Account.AccessDeniedModel
+@{
+    ViewData["Title"] = "Brak dostępu";
+}
+
+<div class="container d-flex align-items-center justify-content-center flex-grow-1">
+    <div class="card border-danger bg-body-tertiary text-center p-4" style="max-width: 440px;">
+        <div class="text-danger fs-1 mb-2"><i class="fa-solid fa-ban"></i></div>
+        <h4 class="fw-bold">Brak dostępu</h4>
+        <p class="text-secondary small">Nie masz uprawnień do wyświetlenia tego zasobu.</p>
+        <a asp-page="/Index" class="btn btn-sm btn-outline-light">Powrót do aplikacji</a>
+    </div>
+</div>

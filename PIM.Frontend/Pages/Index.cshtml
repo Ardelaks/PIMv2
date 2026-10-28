@@ -1,0 +1,150 @@
+@page
+@model PIM.Frontend.Pages.IndexModel
+@{
+    ViewData["Title"] = "Eksplorator";
+}
+
+@section TopBarActions {
+    <button id="btn-refresh-catalog" type="button" class="btn btn-sm btn-outline-info" title="Odśwież pamięć podręczną katalogu SQL">
+        <i class="fa-solid fa-rotate me-1"></i>Odśwież katalog
+    </button>
+}
+
+<!-- Toolbar: Navigation & Dual Search -->
+<div class="bg-body-tertiary border-bottom border-secondary-subtle px-3 py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 shrink-0">
+    <div class="d-flex align-items-center gap-1">
+        <button id="btn-up" type="button" class="btn btn-sm btn-outline-secondary" title="Katalog w górę (Backspace)">
+            <i class="fa-solid fa-arrow-left text-info me-1"></i>W górę
+        </button>
+        <button id="btn-home" type="button" class="btn btn-sm btn-outline-secondary" title="Katalog główny (\)">
+            <i class="fa-solid fa-house text-success me-1"></i>Główny
+        </button>
+    </div>
+
+    <div class="flex-grow-1" style="min-width: 180px;">
+        <div class="input-group input-group-sm">
+            <span class="input-group-text bg-dark border-secondary text-warning">
+                <i class="fa-solid fa-folder"></i>
+            </span>
+            <input id="address-input" type="text" readonly class="form-control bg-dark border-secondary text-light font-monospace" value="\" />
+        </div>
+    </div>
+
+    <div class="d-flex align-items-center gap-2">
+        <!-- Quick SQL Catalog Search (/) -->
+        <div class="position-relative">
+            <div class="input-group input-group-sm" style="width: 280px;">
+                <span id="btn-oracle-search-icon" class="input-group-text bg-dark border-warning-subtle text-warning" title="Szukaj towaru / producenta (skrót /)">
+                    <i class="fa-solid fa-database"></i>
+                </span>
+                <input id="oracle-search-input" type="text" class="form-control bg-dark border-warning-subtle text-light" placeholder="Szukaj towaru / producenta (/)..." autocomplete="off" />
+                <span id="oracle-search-spinner" class="input-group-text bg-dark border-warning-subtle text-warning d-none">
+                    <i class="fa-solid fa-spinner fa-spin"></i>
+                </span>
+            </div>
+            <div id="oracle-search-dropdown" class="d-none oracle-dropdown-menu card bg-dark border-warning shadow-lg">
+                <div class="card-header py-1 px-2 d-flex justify-content-between align-items-center small text-warning border-secondary">
+                    <span><i class="fa-solid fa-database me-1"></i>Wyniki katalogu</span>
+                    <span id="oracle-search-count" class="text-secondary font-monospace"></span>
+                </div>
+                <div id="oracle-search-results" class="oracle-dropdown-results list-group list-group-flush font-monospace small"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Main Split View -->
+<div class="flex-grow-1 d-flex overflow-hidden">
+    <!-- Left Panel: File List + Metadata -->
+    <section class="w-50 d-flex flex-column border-end border-secondary-subtle overflow-hidden">
+        <div class="d-flex justify-content-between align-items-center px-3 py-1 bg-body-tertiary border-bottom border-secondary-subtle small text-secondary">
+            <span id="list-status">Gotowy</span>
+            <span id="catalog-status-badge" class="font-monospace small"></span>
+        </div>
+
+        <div id="file-list-container" class="flex-grow-1 overflow-auto" style="height: 70%;">
+            <table class="table table-dark table-hover table-sm mb-0 align-middle">
+                <thead class="sticky-top bg-body-tertiary border-bottom border-secondary">
+                    <tr class="small text-secondary">
+                        <th id="col-sort-name" role="button">Nazwa</th>
+                        <th style="width: 110px;">Typ</th>
+                        <th style="width: 140px;">Flagi</th>
+                    </tr>
+                </thead>
+                <tbody id="file-list-body"></tbody>
+            </table>
+        </div>
+
+        <!-- Bottom Left: Metadata & Oracle Description -->
+        <div class="border-top border-secondary-subtle bg-body-tertiary d-flex flex-column overflow-hidden" style="height: 30%;">
+            <div class="px-3 py-1 border-bottom border-secondary-subtle small fw-semibold text-secondary d-flex justify-content-between">
+                <span><i class="fa-solid fa-circle-info me-1 text-info"></i>Szczegóły / Opis ERP</span>
+                <span id="meta-sha256" class="font-monospace text-truncate ms-2" style="max-width: 260px;"></span>
+            </div>
+            <div class="p-2 overflow-auto flex-grow-1 row g-2 m-0">
+                <div id="meta-container" class="col-6 small text-secondary">Wybierz element z listy...</div>
+                <div id="oracle-desc-container" class="col-6 small"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Right Panel: File Previewer -->
+    <section class="w-50 d-flex flex-column bg-dark overflow-hidden">
+        <div class="px-3 py-2 bg-body-tertiary border-bottom border-secondary-subtle d-flex justify-content-between align-items-center">
+            <div class="d-flex align-items-center gap-2 text-truncate">
+                <i class="fa-solid fa-eye text-info"></i>
+                <span id="preview-filename" class="fw-semibold text-truncate">Podgląd pliku</span>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <button id="btn-download-file" type="button" class="btn btn-sm btn-outline-primary d-none">
+                    <i class="fa-solid fa-download me-1"></i>Pobierz
+                </button>
+            </div>
+        </div>
+
+        <div class="flex-grow-1 overflow-auto p-3 position-relative">
+            <div id="preview-empty" class="h-100 d-flex flex-column align-items-center justify-content-center text-secondary">
+                <i class="fa-regular fa-file-lines fs-1 mb-2 opacity-50"></i>
+                <span>Wybierz plik, aby wyświetlić podgląd</span>
+            </div>
+
+            <div id="preview-text-container" class="d-none h-100">
+                <pre class="m-0 h-100 overflow-auto rounded bg-black p-3"><code id="preview-code-block" class="language-plaintext"></code></pre>
+            </div>
+
+            <div id="preview-docx-container" class="d-none">
+                <div id="docx-rendered-content" class="docx-paper shadow"></div>
+            </div>
+
+            <div id="preview-excel-container" class="d-none">
+                <div id="excel-sheets-bar" class="btn-group btn-group-sm mb-2 flex-wrap"></div>
+                <div id="excel-table-container" class="table-responsive"></div>
+            </div>
+
+            <div id="preview-image-container" class="d-none text-center">
+                <img id="preview-img" alt="Podgląd obrazu" class="img-fluid rounded shadow" />
+            </div>
+
+            <div id="preview-media-container" class="d-none text-center">
+                <video id="preview-video" controls class="w-100 rounded d-none" style="max-height: 75vh;"></video>
+                <audio id="preview-audio" controls class="w-100 mt-4 d-none"></audio>
+            </div>
+
+            <div id="preview-pdf-container" class="d-none h-100">
+                <iframe id="preview-pdf-frame" title="Podgląd PDF" class="w-100 h-100 border-0 rounded bg-white"></iframe>
+            </div>
+
+            <div id="preview-hex-container" class="d-none">
+                <div class="alert alert-secondary small">Podgląd binarny niedostępny dla tego formatu. Użyj przycisku Pobierz.</div>
+                <pre id="preview-hex-content" class="font-monospace small text-secondary"></pre>
+            </div>
+        </div>
+    </section>
+</div>
+
+<!-- Toast Container -->
+<div id="toast-container" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
+
+@section Scripts {
+    <script src="~/js/app.js" asp-append-version="true"></script>
+}
