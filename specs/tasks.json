@@ -510,7 +510,7 @@
     {
       "id": "QA-FE-1",
       "priority": "Critical",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Hybrydowa walidacja adresu BackendApi w trybie Production (Q-07)",
       "description": "W PIM.Frontend/Program.cs: modyfikacja walidacji konfiguracji BackendApi:BaseUrl. W środowisku Production wymagany jest protokół https:// dla adresów zewnętrznych/zdalnych, natomiast dla hostów loopback (127.0.0.1, localhost, ::1) dozwolony jest protokół http://, co umożliwia bezproblemowe wdrożenie jednomaszynowe na IIS.",
       "files": [
@@ -525,7 +525,7 @@
     {
       "id": "QA-FE-2",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Dedykowane timeouty HttpClient w Gateway per typ operacji (Q-06)",
       "description": "Konfiguracja dedykowanych timeoutów w proxy Gateway: 15 sekund dla zapytań szybkich (/ls, /meta, /text, /products/search), 30 sekund dla przeszukiwania dyskowego (/search) oraz 120 sekund dla strumieniowania i uploadu (/raw, /upload).",
       "files": [
@@ -539,7 +539,7 @@
     {
       "id": "QA-FE-3",
       "priority": "Medium",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Standaryzacja HSTS przez AddHsts i app.UseHsts() (S-13)",
       "description": "Usunięcie ręcznego dopisywania nagłówka Strict-Transport-Security w middleware oraz konfiguracja AddHsts(options => { options.MaxAge = TimeSpan.FromDays(365); options.IncludeSubDomains = true; }).",
       "files": [
@@ -553,7 +553,7 @@
     {
       "id": "QA-FE-4",
       "priority": "Medium",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Ścisła allowlista nagłówków proxy w Gateway (S-15)",
       "description": "Wdrożenie allowlisty nagłówków przesyłanych do backendu (Accept, Content-Type, Content-Length, Range, X-Requested-With) oraz allowlisty nagłówków odpowiedzi kopiowanych do klienta, z bezwzględnym pomijaniem nagłówków Server, X-Powered-By, Connection.",
       "files": [
@@ -567,7 +567,7 @@
     {
       "id": "QA-FE-6",
       "priority": "Medium",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Kontrola wyścigów asynchronicznych i AbortController w UI (S-22)",
       "description": "W app.js: dodanie AbortController do anulowania poprzednich żądań podglądu pliku i wyszukiwania Oracle ERP przy szybkim klikaniu użytkownika, eliminujące wyrenderowanie spóźnionego widoku.",
       "files": [

@@ -17,18 +17,18 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **ARCH-GIT-1** | 🏛️ Architekt | Przywrócenie spójności solucji `PIM.sln`, włączenie `BackendTests`, naprawa asercji publikacji | 🔴 Bloker | `[x] Zrealizowane` |
 | **QA-ARCH-1** | 🏛️ Architekt | Decyzja architektoniczna dot. kanału brama→backend (Q-07) oraz reguł `ipSecurity` | 🔴 Bloker | `[x] Zrealizowane` |
-| **QA-FE-1** | 🎨 Frontend | Q-07: Hybrydowa walidacja `BackendApi:BaseUrl` w `Production` (HTTPS dla zdalnych, loopback HTTP OK) | 🔴 Bloker | `[ ] Do realizacji` |
+| **QA-FE-1** | 🎨 Frontend | Q-07: Hybrydowa walidacja `BackendApi:BaseUrl` w `Production` (HTTPS dla zdalnych, loopback HTTP OK) | 🔴 Bloker | `[x] Zrealizowane` |
 | **QA-BE-3** | ⚙️ Backend | S-03: Blokada obejścia `ARCHIWUM` przez NTFS Alternate Data Streams (`::$INDEX_ALLOCATION`, `:`) | 🔴 Bloker | `[x] Zrealizowane` |
 | **QA-BE-2** | ⚙️ Backend | S-02: Weryfikacja punktów ponownej analizy (junction/symlink) w pośrednich segmentach ścieżki | 🔴 Bloker | `[x] Zrealizowane` |
 | **QA-BE-9** | ⚙️ Backend | Q-08: Poprawka `SearchSubdirectories` — uwzględnienie plików w katalogu startowym | 🔴 Bloker | `[x] Zrealizowane` |
 | **QA-BE-4** | ⚙️ Backend | S-07: Asynchroniczny odczyt strumieni stdout/stderr i obsługa timeoutu dla `MpCmdRun` | 🟠 Wysoki | `[x] Zrealizowane` |
 | **QA-BE-6** | ⚙️ Backend | S-08 + S-11: Kompletny audyt uploadu w Oracle `PIM_TEST_LOG` (zarówno nowe jak i archiwizowane) | 🟠 Wysoki | `[x] Zrealizowane` |
 | **QA-BE-7** | ⚙️ Backend | S-17: Ograniczenie cichego mocka towarów Oracle wyłącznie do środowiska `Development` | 🟠 Wysoki | `[x] Zrealizowane` |
-| **QA-FE-2** | 🎨 Frontend | Q-06: Zróżnicowane timeouty HttpClient w bramie per typ operacji (15s / 30s / 120s) | 🟡 Średni | `[ ] Do realizacji` |
-| **QA-FE-3** | 🎨 Frontend | S-13: Usunięcie podwójnego HSTS — standardowa konfiguracja przez `AddHsts` i `app.UseHsts()` | 🟡 Średni | `[ ] Do realizacji` |
-| **QA-FE-4** | 🎨 Frontend | S-15: Ścisła allowlista nagłówków proxy żądań i odpowiedzi (brak ujawniania `Server`) | 🟡 Średni | `[ ] Do realizacji` |
-| **QA-FE-6** | 🎨 Frontend | S-22: Eliminacja wyścigów w UI — obsługa `AbortController` w podglądzie plików i wyszukiwarce | 🟡 Średni | `[ ] Do realizacji` |
-| **QA-ALL-1** | ⚙️ + 🎨 | Q-04: Rozbudowa testów behawioralnych w `BackendTests` i `FrontendTests` (zastąpienie grepa) | 🟡 Średni | `[ ] Do realizacji` |
+| **QA-FE-2** | 🎨 Frontend | Q-06: Zróżnicowane timeouty HttpClient w bramie per typ operacji (15s / 30s / 120s) | 🟡 Średni | `[x] Zrealizowane` |
+| **QA-FE-3** | 🎨 Frontend | S-13: Usunięcie podwójnego HSTS — standardowa konfiguracja przez `AddHsts` i `app.UseHsts()` | 🟡 Średni | `[x] Zrealizowane` |
+| **QA-FE-4** | 🎨 Frontend | S-15: Ścisła allowlista nagłówków proxy żądań i odpowiedzi (brak ujawniania `Server`) | 🟡 Średni | `[x] Zrealizowane` |
+| **QA-FE-6** | 🎨 Frontend | S-22: Eliminacja wyścigów w UI — obsługa `AbortController` w podglądzie plików i wyszukiwarce | 🟡 Średni | `[x] Zrealizowane` |
+| **QA-ALL-1** | ⚙️ + 🎨 | Q-04: Rozbudowa testów behawioralnych w `BackendTests` i `FrontendTests` (zastąpienie grepa) | 🟡 Średni | `[x] Zrealizowane` |
 | **QA-AUD-9** | 🛡️ Claude QA | Re-audyt bezpieczeństwa i weryfikacja poprawek po wdrożeniu | 🔍 Audyt | `[ ] Oczekuje na Dev` |
 
 ### ✅ Zweryfikowane i Zakończone w Poprzednich Fazach

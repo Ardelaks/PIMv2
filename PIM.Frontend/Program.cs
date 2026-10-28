@@ -24,18 +24,21 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     }
 });
 
+// QA-FE-3 (S-13): Standardowa konfiguracja nagłówka HSTS (Strict-Transport-Security)
+builder.Services.AddHsts(options =>
+{
+    options.MaxAge = TimeSpan.FromDays(365);
+    options.IncludeSubDomains = true;
+});
+
+// QA-FE-1 (Q-07): Hybrydowa konfiguracja HttpClient dla Gateway
 builder.Services.AddHttpClient("BackendClient", (sp, client) =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
-    var env = sp.GetRequiredService<IWebHostEnvironment>();
     var baseUrl = config["BackendApi:BaseUrl"];
     if (string.IsNullOrWhiteSpace(baseUrl))
     {
-        if (env.IsProduction())
-        {
-            throw new InvalidOperationException("Krytyczny błąd konfiguracji produkcyjnej: BackendApi:BaseUrl musi być skonfigurowany jako poprawny adres HTTPS.");
-        }
-        baseUrl = "http://localhost:50086";
+        throw new InvalidOperationException("Brak skonfigurowanego adresu BackendApi:BaseUrl.");
     }
     client.BaseAddress = new Uri(baseUrl);
     client.Timeout = TimeSpan.FromMinutes(10);
@@ -104,20 +107,26 @@ if (string.IsNullOrWhiteSpace(configuredFrontendApiKey) || configuredFrontendApi
     throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'BackendApi:ApiKey' nie jest skonfigurowany lub jest krótszy niż 16 znaków. Skonfiguruj zmienną środowiskową 'BackendApi__ApiKey'.");
 }
 
+// QA-FE-1 (Q-07): Hybrydowa walidacja adresu BackendApi:BaseUrl w środowisku produkcyjnym
 var configuredBackendBaseUrl = app.Configuration["BackendApi:BaseUrl"];
+if (string.IsNullOrWhiteSpace(configuredBackendBaseUrl))
+{
+    throw new InvalidOperationException("Brak skonfigurowanego adresu BackendApi:BaseUrl.");
+}
+
+if (!Uri.TryCreate(configuredBackendBaseUrl, UriKind.Absolute, out var uri))
+{
+    throw new InvalidOperationException("Krytyczny błąd konfiguracji: BackendApi:BaseUrl musi być poprawnym adresem URI.");
+}
+
 if (app.Environment.IsProduction())
 {
-    if (string.IsNullOrWhiteSpace(configuredBackendBaseUrl) || 
-        !Uri.TryCreate(configuredBackendBaseUrl, UriKind.Absolute, out var uri) || 
-        uri.Scheme != Uri.UriSchemeHttps)
+    bool isLoopback = uri.IsLoopback || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+    if (!isLoopback && uri.Scheme != Uri.UriSchemeHttps)
     {
         throw new InvalidOperationException(
-            "Krytyczny błąd konfiguracji produkcyjnej: BackendApi:BaseUrl musi być poprawnym adresem HTTPS.");
+            $"W środowisku produkcyjnym komunikacja ze zdalnym serwerem Backend ({uri.Host}) wymaga protokołu HTTPS.");
     }
-}
-else if (string.IsNullOrWhiteSpace(configuredBackendBaseUrl) && !app.Environment.IsDevelopment())
-{
-    throw new InvalidOperationException("Krytyczny błąd konfiguracji: 'BackendApi:BaseUrl' nie jest skonfigurowany.");
 }
 
 if (!app.Environment.IsDevelopment())
@@ -144,7 +153,7 @@ app.Use(async (context, next) =>
     context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
     context.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
     context.Response.Headers.Append("X-XSS-Protection", "0");
-    context.Response.Headers.Append("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    // QA-FE-3 (S-13): Nagłówek Strict-Transport-Security zarządzany przez app.UseHsts()
     context.Response.Headers.Append("Content-Security-Policy", 
         "default-src 'self'; " +
         "script-src 'self'; " +
@@ -220,11 +229,7 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
     var backendBaseUrl = config["BackendApi:BaseUrl"];
     if (string.IsNullOrWhiteSpace(backendBaseUrl))
     {
-        if (app.Environment.IsProduction())
-        {
-            throw new InvalidOperationException("Krytyczny błąd konfiguracji produkcyjnej: BackendApi:BaseUrl musi być poprawnym adresem HTTPS.");
-        }
-        backendBaseUrl = "http://localhost:50086";
+        throw new InvalidOperationException("Krytyczny błąd konfiguracji: brak zdefiniowanego adresu BackendApi:BaseUrl.");
     }
     var apiKey = config["BackendApi:ApiKey"];
     if (string.IsNullOrWhiteSpace(apiKey))
@@ -244,18 +249,23 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
     var client = httpClientFactory.CreateClient("BackendClient");
     using var requestMessage = new HttpRequestMessage(new HttpMethod(context.Request.Method), targetUri);
 
-    // Forward incoming request headers except Host, Cookie, Authorization, and hop-by-hop headers
+    // QA-FE-4 (S-15): Ścisła allowlista nagłówków żądań przesyłanych do Backendu
+    var allowedRequestHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "Accept",
+        "Accept-Language",
+        "Range",
+        "If-None-Match",
+        "If-Modified-Since",
+        "X-Requested-With"
+    };
+
     foreach (var header in context.Request.Headers)
     {
-        if (header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
-            header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
-            header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
-            header.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
-            header.Key.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
+        if (allowedRequestHeaders.Contains(header.Key))
         {
-            continue;
+            requestMessage.Headers.TryAddWithoutValidation(header.Key, header.Value.ToArray());
         }
-        requestMessage.Headers.TryAddWithoutValidation(header.Key, header.Value.ToArray());
     }
 
     // FE-6: Wstrzyknięcie nagłówka Authorization: Bearer <token> na podstawie ciasteczka __Host-pim
@@ -289,17 +299,33 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
         {
             requestMessage.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(context.Request.ContentType);
         }
+        if (context.Request.ContentLength != null)
+        {
+            requestMessage.Content.Headers.ContentLength = context.Request.ContentLength;
+        }
     }
+
+    // QA-FE-2 (Q-06): Dedykowane timeouty HttpClient w Gateway per typ operacji:
+    // 15s dla tras szybkich (/ls, /meta, /text, /products/search), 30s dla dyskowych (/search), 120s dla transmisji (/raw, /upload)
+    var timeout = path switch
+    {
+        var p when p.StartsWith("/api/fs/raw") || p.StartsWith("/api/fs/upload") => TimeSpan.FromSeconds(120),
+        var p when p.StartsWith("/api/fs/search") && !p.StartsWith("/api/fs/products/search") => TimeSpan.FromSeconds(30),
+        _ => TimeSpan.FromSeconds(15)
+    };
+
+    using var timeoutCts = new CancellationTokenSource(timeout);
+    using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token);
 
     try
     {
-        using var responseMessage = await client.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
+        using var responseMessage = await client.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token);
 
         // FE-6: Specjalna obsługa logowania (/api/fs/login):
         // Pobranie tokenu z JSON, usunięcie pola 'token' z ciała odpowiedzi i ustawienie ciasteczka __Host-pim
         if (path == "/api/fs/login" && responseMessage.IsSuccessStatusCode)
         {
-            var responseContent = await responseMessage.Content.ReadAsStringAsync(context.RequestAborted);
+            var responseContent = await responseMessage.Content.ReadAsStringAsync(linkedCts.Token);
             try
             {
                 var jsonNode = JsonNode.Parse(responseContent);
@@ -322,7 +348,7 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
 
                     context.Response.StatusCode = (int)responseMessage.StatusCode;
                     context.Response.ContentType = "application/json; charset=utf-8";
-                    await context.Response.WriteAsync(jsonObj.ToJsonString(), context.RequestAborted);
+                    await context.Response.WriteAsync(jsonObj.ToJsonString(), linkedCts.Token);
                     return;
                 }
             }
@@ -333,7 +359,7 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
 
             context.Response.StatusCode = (int)responseMessage.StatusCode;
             context.Response.ContentType = responseMessage.Content.Headers.ContentType?.ToString() ?? "application/json; charset=utf-8";
-            await context.Response.WriteAsync(responseContent, context.RequestAborted);
+            await context.Response.WriteAsync(responseContent, linkedCts.Token);
             return;
         }
 
@@ -352,33 +378,71 @@ app.Map("/api/fs/{**catchAll}", async (HttpContext context, IHttpClientFactory h
 
         context.Response.StatusCode = (int)responseMessage.StatusCode;
 
+        // QA-FE-4 (S-15): Ścisła allowlista nagłówków odpowiedzi kopiowanych do klienta (blokada nagłówków infrastrukturalnych)
+        var blockedResponseHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Server",
+            "Connection",
+            "Keep-Alive",
+            "Transfer-Encoding",
+            "X-Powered-By"
+        };
+
         foreach (var header in responseMessage.Headers)
         {
-            context.Response.Headers[header.Key] = header.Value.ToArray();
+            if (!blockedResponseHeaders.Contains(header.Key))
+            {
+                context.Response.Headers[header.Key] = header.Value.ToArray();
+            }
         }
         foreach (var header in responseMessage.Content.Headers)
         {
-            context.Response.Headers[header.Key] = header.Value.ToArray();
+            if (!blockedResponseHeaders.Contains(header.Key))
+            {
+                context.Response.Headers[header.Key] = header.Value.ToArray();
+            }
         }
 
-        context.Response.Headers.Remove("transfer-encoding");
         if (!context.Response.Headers.ContainsKey("Cache-Control"))
         {
             context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
         }
 
-        await responseMessage.Content.CopyToAsync(context.Response.Body, context.RequestAborted);
+        await responseMessage.Content.CopyToAsync(context.Response.Body, linkedCts.Token);
+    }
+    catch (OperationCanceledException ex) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        var errorId = Guid.NewGuid().ToString("N")[..8];
+        app.Logger.LogWarning(ex, "Przekroczono limit czasu oczekiwania na odpowiedź serwera Backend (Gateway Timeout 504) dla ścieżki {Path}. ErrorId={ErrorId}", path, errorId);
+        if (!context.Response.HasStarted)
+        {
+            context.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                success = false,
+                message = $"Przekroczono limit czasu oczekiwania na odpowiedź serwera Backend (Gateway Timeout 504). Kod: {errorId}",
+                errorId = errorId
+            });
+        }
+    }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+    {
+        // Żądanie zostało przerwane przez przeglądarkę (np. nawigacja lub AbortController w UI)
     }
     catch (Exception ex)
     {
         var errorId = Guid.NewGuid().ToString("N")[..8];
         app.Logger.LogError(ex, "Błąd komunikacji z serwerem API (Backend). ErrorId={ErrorId}", errorId);
-        context.Response.StatusCode = StatusCodes.Status502BadGateway;
-        await context.Response.WriteAsJsonAsync(new
+        if (!context.Response.HasStarted)
         {
-            success = false,
-            message = $"Błąd komunikacji z wewnętrznym serwerem API (Gateway 502). Kod: {errorId}"
-        });
+            context.Response.StatusCode = StatusCodes.Status502BadGateway;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                success = false,
+                message = $"Błąd komunikacji z wewnętrznym serwerem API (Gateway 502). Kod: {errorId}",
+                errorId = errorId
+            });
+        }
     }
 }).RequireRateLimiting("GatewayLimiter");
 

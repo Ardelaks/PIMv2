@@ -13,6 +13,10 @@ let targetSelectPath = null;
 let currentWorkbook = null;
 let rootPath = '';
 
+// QA-FE-6 (S-22): AbortController dla podglądu plików i wyszukiwania Oracle ERP
+let previewAbortController = null;
+let oracleSearchAbortController = null;
+
 // Sorting State
 let currentSortField = 'name_clean'; // 'name_clean', 'code', 'type', 'size', 'date'
 let currentSortAsc = true;
@@ -254,6 +258,12 @@ function showToast(message, type = 'info') {
  * FE-UI-DUAL-SEARCH-1 & FE-PROD-FALLBACK-1: Szybkie wyszukiwanie towarów przez Oracle ERP
  */
 async function performOracleSearch(query) {
+    // QA-FE-6 (S-22): Anulowanie poprzedniego nierozstrzygniętego zapytania do bazy Oracle ERP
+    if (oracleSearchAbortController) {
+        oracleSearchAbortController.abort();
+    }
+    oracleSearchAbortController = new AbortController();
+    const currentSignal = oracleSearchAbortController.signal;
     const dropdown = oracleSearchDropdown || document.getElementById('oracle-search-dropdown') || fastSearchDropdown;
     const resultsContainer = oracleSearchResults || document.getElementById('oracle-search-results') || fastSearchResults;
     const countLabel = oracleSearchCount || document.getElementById('oracle-search-count') || fastSearchCount;
@@ -270,13 +280,15 @@ async function performOracleSearch(query) {
 
     try {
         if (spinner) spinner.classList.remove('hidden');
-        const res = await authenticatedFetch(`/api/fs/products/search?q=${encodeURIComponent(trimmed)}&limit=25`);
+        const res = await authenticatedFetch(`/api/fs/products/search?q=${encodeURIComponent(trimmed)}&limit=25`, { signal: currentSignal });
+        if (currentSignal.aborted) return;
         if (!res.ok) {
             dropdown.classList.add('hidden');
             return;
         }
 
         const products = await res.json();
+        if (currentSignal.aborted) return;
         if (!Array.isArray(products) || products.length === 0) {
             resultsContainer.innerHTML = `<div class="p-3 text-center text-xs text-slate-400 font-sans">Brak pasujących towarów w bazie Oracle dla "${escapeHtml(trimmed)}"</div>`;
             if (countLabel) countLabel.textContent = '0 wyników (max 25 z ERP)';
@@ -376,10 +388,15 @@ async function performOracleSearch(query) {
 
         dropdown.classList.remove('hidden');
     } catch (err) {
+        if (err.name === 'AbortError' || currentSignal.aborted) {
+            return;
+        }
         console.error("Błąd wyszukiwania towarów w Oracle ERP:", err);
         dropdown.classList.add('hidden');
     } finally {
-        if (spinner) spinner.classList.add('hidden');
+        if (!currentSignal.aborted && spinner) {
+            spinner.classList.add('hidden');
+        }
     }
 }
 
@@ -1247,6 +1264,10 @@ function setSelectedIndex(index) {
 
 // Clear Preview
 function clearPreview() {
+    if (previewAbortController) {
+        previewAbortController.abort();
+        previewAbortController = null;
+    }
     if (previewFilename) previewFilename.textContent = "Brak zaznaczenia";
     showEmptyPreview("Brak plików do wyświetlenia");
     if (oracleDescContainer) oracleDescContainer.innerHTML = '<div class="text-slate-500 italic">Brak zaznaczonego pliku.</div>';
@@ -1259,23 +1280,40 @@ function clearPreview() {
     }
 }
 
-// Update Preview and Metadata Pane for selected item
+// QA-FE-6 (S-22): Update Preview and Metadata Pane for selected item z AbortController i weryfikacją currentSelectedPath
 async function updatePreviewAndMeta(item) {
+    if (previewAbortController) {
+        previewAbortController.abort();
+    }
+    previewAbortController = new AbortController();
+    const currentSignal = previewAbortController.signal;
     if (previewFilename) previewFilename.textContent = item.name;
 
     try {
-        const metaRes = await authenticatedFetch(`/api/fs/meta?path=${encodeURIComponent(item.path)}`);
+        const metaRes = await authenticatedFetch(`/api/fs/meta?path=${encodeURIComponent(item.path)}`, { signal: currentSignal });
+        if (currentSignal.aborted || item.path !== currentSelectedPath) {
+            return;
+        }
+
         let meta = null;
         if (metaRes.ok) {
             meta = await metaRes.json();
+        }
+
+        if (currentSignal.aborted || item.path !== currentSelectedPath) {
+            return;
         }
 
         if (item.isDirectory) {
             showEmptyPreview(`Katalog: ${item.name}`);
         } else {
             if (meta) {
-                await renderFilePreview(item, meta);
+                await renderFilePreview(item, meta, currentSignal);
             }
+        }
+
+        if (currentSignal.aborted || item.path !== currentSelectedPath) {
+            return;
         }
 
         // FE-1: Sanityzacja opisu Oracle w trybie Fail-Closed
@@ -1291,27 +1329,32 @@ async function updatePreviewAndMeta(item) {
         }
 
     } catch (err) {
+        if (err.name === 'AbortError' || currentSignal.aborted) {
+            return;
+        }
         console.error("Błąd podglądu:", err);
-        if (!item.isDirectory) showEmptyPreview("Błąd podglądu");
+        if (item.path === currentSelectedPath && !item.isDirectory) showEmptyPreview("Błąd podglądu");
     }
 }
 
 // Render File Preview Content
-async function renderFilePreview(item, meta) {
+async function renderFilePreview(item, meta, signal = null) {
     hideAllPreviews();
 
     const kind = meta.previewKind;
     const rawUrl = `/api/fs/raw?path=${encodeURIComponent(item.path)}`;
 
     if (kind === 'docx') {
-        await renderWordPreview(rawUrl);
+        await renderWordPreview(rawUrl, signal);
     }
     else if (kind === 'excel') {
-        await renderExcelPreview(rawUrl);
+        await renderExcelPreview(rawUrl, signal);
     }
     else if (kind === 'image') {
         try {
-            const res = await authenticatedFetch(rawUrl);
+            const res = await authenticatedFetch(rawUrl, { signal });
+            if (signal && signal.aborted) return;
+            if (item.path !== currentSelectedPath) return;
             if (!res.ok) {
                 showEmptyPreview(`Błąd podglądu obrazu (status ${res.status})`);
                 return;
@@ -1426,7 +1469,7 @@ async function renderFilePreview(item, meta) {
  * FE-1: Word (.docx) Converter & Renderer via Mammoth.js
  * Fail-Closed: Never displays unsanitized HTML. Displays 'Błąd podglądu' on any error.
  */
-async function renderWordPreview(rawUrl) {
+async function renderWordPreview(rawUrl, signal = null) {
     try {
         docxRenderedContent.innerHTML = '<div class="text-center text-slate-500 py-10"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2"></i><br>Ładowanie dokumentu Word...</div>';
         previewDocxContainer.classList.remove('hidden');
@@ -1454,7 +1497,7 @@ async function renderWordPreview(rawUrl) {
  * FE-1: Excel (.xlsx, .xls) Converter & Renderer via SheetJS
  * Fail-Closed: Never displays unsanitized HTML.
  */
-async function renderExcelPreview(rawUrl) {
+async function renderExcelPreview(rawUrl, signal = null) {
     try {
         excelSheetsBar.innerHTML = '';
         excelTableContainer.innerHTML = '<div class="text-center text-slate-500 py-10"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2"></i><br>Ładowanie arkuszy Excel...</div>';

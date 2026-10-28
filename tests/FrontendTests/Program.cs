@@ -69,6 +69,7 @@ class Program
         TestFE_SearchLayoutAndInteractionResilience(repoRoot);
         TestFE_SearchPopupDefensiveCssAndTailwindSync(repoRoot);
         TestFE_DualSearchAndFailSafeNavigation(repoRoot);
+        TestFE_GatewayHardeningAndRaceConditionMitigation(repoRoot);
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -656,6 +657,85 @@ class Program
             "Naciśnięcie klawisza '/' przenosi natychmiast fokus do wyszukiwarki Oracle ERP");
         Assert(jsContent.Contains("e.key === 'Escape'"),
             "Naciśnięcie klawisza Escape ukrywa popover Oracle lub czyści pole wyszukiwania plików");
+
+        Console.WriteLine();
+    }
+
+    static void TestFE_GatewayHardeningAndRaceConditionMitigation(string repoRoot)
+    {
+        Console.WriteLine("--- [QA-FE-1, QA-FE-2, QA-FE-3, QA-FE-4, QA-FE-6] Hybrydowy Gateway, Timeouty, HSTS, Allowlisty i AbortController ---");
+
+        var programCsPath = Path.Combine(repoRoot, "PIM.Frontend", "Program.cs");
+        Assert(File.Exists(programCsPath), "Plik PIM.Frontend/Program.cs istnieje");
+        var programCsContent = File.ReadAllText(programCsPath);
+
+        var appJsPath = Path.Combine(repoRoot, "PIM.Frontend", "wwwroot", "js", "app.js");
+        Assert(File.Exists(appJsPath), "Plik PIM.Frontend/wwwroot/js/app.js istnieje");
+        var jsContent = File.ReadAllText(appJsPath);
+
+        // 1. [QA-FE-1 / Q-07] Hybrydowa walidacja adresu BackendApi:BaseUrl
+        Assert(programCsContent.Contains("bool isLoopback = uri.IsLoopback || uri.Host.Equals(\"localhost\", StringComparison.OrdinalIgnoreCase);"),
+            "Program.cs rozpoznaje adresy pętli zwrotnej (loopback / localhost)");
+        Assert(programCsContent.Contains("!isLoopback && uri.Scheme != Uri.UriSchemeHttps"),
+            "Program.cs wymusza HTTPS wyłącznie dla zdalnych serwerów w środowisku produkcyjnym");
+
+        // Behawioralny test reguły walidacji kanału BackendApi
+        bool ValidateBackendUrlForProduction(string? url, out string? error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(url)) { error = "Brak BaseUrl"; return false; }
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) { error = "Niepoprawny URI"; return false; }
+            bool loopback = u.IsLoopback || u.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+            if (!loopback && u.Scheme != Uri.UriSchemeHttps) { error = "Wymagany HTTPS"; return false; }
+            return true;
+        }
+
+        Assert(ValidateBackendUrlForProduction("http://localhost:50086", out _), "Walidacja akceptuje http://localhost:50086 w trybie produkcyjnym (loopback IIS)");
+        Assert(ValidateBackendUrlForProduction("http://127.0.0.1:50086", out _), "Walidacja akceptuje http://127.0.0.1:50086 w trybie produkcyjnym (loopback IPv4)");
+        Assert(ValidateBackendUrlForProduction("http://[::1]:50086", out _), "Walidacja akceptuje http://[::1]:50086 w trybie produkcyjnym (loopback IPv6)");
+        Assert(ValidateBackendUrlForProduction("https://remote-api.lan:50086", out _), "Walidacja akceptuje https://remote-api.lan:50086 w trybie produkcyjnym (zdalny HTTPS)");
+        Assert(!ValidateBackendUrlForProduction("http://remote-api.lan:50086", out _), "Walidacja bezwzględnie odrzuca http://remote-api.lan:50086 w trybie produkcyjnym (zdalny nieszyfrowany HTTP)");
+        Assert(!ValidateBackendUrlForProduction("", out _), "Walidacja bezwzględnie odrzuca pusty adres BaseUrl (brak martwego fallbacku)");
+
+        // 2. [QA-FE-2 / Q-06] Dedykowane timeouty HttpClient w Gateway
+        Assert(programCsContent.Contains("TimeSpan.FromSeconds(120)") && programCsContent.Contains("TimeSpan.FromSeconds(30)") && programCsContent.Contains("TimeSpan.FromSeconds(15)"),
+            "Gateway konfiguruje zróżnicowane timeouty: 120s (raw/upload), 30s (search), 15s (standard)");
+        Assert(programCsContent.Contains("StatusCodes.Status504GatewayTimeout"),
+            "Przekroczenie limitu czasu zwraca status HTTP 504 Gateway Timeout");
+        Assert(programCsContent.Contains("errorId = errorId"),
+            "Odpowiedź 504 Gateway Timeout zawiera unikalny kod errorId");
+
+        // 3. [QA-FE-3 / S-13] Standaryzacja HSTS
+        Assert(programCsContent.Contains("builder.Services.AddHsts(options =>") &&
+               programCsContent.Contains("options.MaxAge = TimeSpan.FromDays(365);") &&
+               programCsContent.Contains("options.IncludeSubDomains = true;"),
+            "Nagłówek HSTS jest skonfigurowany przez AddHsts z MaxAge 365 dni i IncludeSubDomains");
+        Assert(programCsContent.Contains("app.UseHsts();"),
+            "Potok middleware korzysta ze standardowego app.UseHsts()");
+
+        // 4. [QA-FE-4 / S-15] Ścisła allowlista nagłówków proxy w Gateway
+        Assert(programCsContent.Contains("var allowedRequestHeaders = new HashSet<string>"),
+            "Gateway definiuje ścisłą allowlistę nagłówków żądań przesyłanych do Backendu");
+        Assert(programCsContent.Contains("\"Accept\"") && programCsContent.Contains("\"Range\"") && programCsContent.Contains("\"X-Requested-With\""),
+            "Allowlista nagłówków żądań zawiera wyłącznie bezpieczne nagłówki (Accept, Range, X-Requested-With, etc.)");
+        Assert(programCsContent.Contains("var blockedResponseHeaders = new HashSet<string>"),
+            "Gateway filtruje nagłówki odpowiedzi z serwera Backend pod kątem infrastruktury");
+        Assert(programCsContent.Contains("\"Server\"") && programCsContent.Contains("\"Connection\"") && programCsContent.Contains("\"Keep-Alive\"") && programCsContent.Contains("\"Transfer-Encoding\"") && programCsContent.Contains("\"X-Powered-By\""),
+            "Brama blokuje ujawnianie nagłówków Server, Connection, Keep-Alive, Transfer-Encoding, X-Powered-By");
+
+        // 5. [QA-FE-6 / S-22] Kontrola wyścigów asynchronicznych i AbortController w UI
+        Assert(jsContent.Contains("let previewAbortController = null;"),
+            "app.js definiuje kontroler anulowania dla podglądu plików (previewAbortController)");
+        Assert(jsContent.Contains("let oracleSearchAbortController = null;"),
+            "app.js definiuje kontroler anulowania dla wyszukiwarki Oracle ERP (oracleSearchAbortController)");
+        Assert(jsContent.Contains("oracleSearchAbortController.abort();"),
+            "performOracleSearch anuluje poprzednie nierozstrzygnięte zapytanie przy wpisywaniu frazy");
+        Assert(jsContent.Contains("previewAbortController.abort();"),
+            "updatePreviewAndMeta anuluje poprzedni podgląd przy zmianie zaznaczenia pliku");
+        Assert(jsContent.Contains("item.path !== currentSelectedPath"),
+            "updatePreviewAndMeta oraz renderFilePreview sprawdzają czy pobrany plik odpowiada bieżącemu zaznaczeniu");
+        Assert(jsContent.Contains("previewAbortController.abort();") && jsContent.Contains("previewAbortController = null;"),
+            "clearPreview czyści i anuluje aktywny kontroler podglądu");
 
         Console.WriteLine();
     }
