@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
 using PIMExplorer.Models;
@@ -24,6 +25,7 @@ public class FileSystemService
     private readonly IOracleConnectionFactory _oracleFactory;
     private readonly IMemoryCache _cache;
     private readonly ILogger<FileSystemService> _logger;
+    private readonly IHostEnvironment? _env;
     private static int _cacheVersion = 0;
 
     public void ClearSearchCache()
@@ -35,12 +37,28 @@ public class FileSystemService
         IConfiguration configuration,
         IOracleConnectionFactory oracleFactory,
         IMemoryCache cache,
-        ILogger<FileSystemService> logger)
+        ILogger<FileSystemService> logger,
+        IHostEnvironment? env = null)
     {
         _configuration = configuration;
         _oracleFactory = oracleFactory;
         _cache = cache;
         _logger = logger;
+        _env = env;
+    }
+
+    private bool IsDevelopmentEnvironment()
+    {
+        if (_env != null)
+        {
+            return _env.IsDevelopment();
+        }
+        var envVal = _configuration["ASPNETCORE_ENVIRONMENT"];
+        if (string.IsNullOrWhiteSpace(envVal))
+        {
+            return true; // Domyślnie w testach jednostkowych bez skonfigurowanego środowiska
+        }
+        return string.Equals(envVal, "Development", StringComparison.OrdinalIgnoreCase);
     }
 
     public string GetHardcodedRootPath()
@@ -65,6 +83,23 @@ public class FileSystemService
         if (string.IsNullOrWhiteSpace(requestedPath) || requestedPath == "\\" || requestedPath == "/")
         {
             return fullRoot;
+        }
+
+        // QA-BE-3 / S-03: Blokada Alternate Data Streams (NTFS ADS) - bezwzględne odrzucenie znaku dwukropka w części ścieżki
+        if (Path.IsPathRooted(requestedPath) && requestedPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            var relPortion = requestedPath.Substring(fullRoot.Length);
+            if (relPortion.Contains(':'))
+            {
+                throw new ArgumentException("Ścieżka zawiera niedozwolony znak dwukropka (blokada NTFS Alternate Data Streams).", nameof(requestedPath));
+            }
+        }
+        else
+        {
+            if (requestedPath.Contains(':'))
+            {
+                throw new ArgumentException("Ścieżka zawiera niedozwolony znak dwukropka (blokada NTFS Alternate Data Streams).", nameof(requestedPath));
+            }
         }
 
         string fullRequested;
@@ -124,6 +159,72 @@ public class FileSystemService
             throw new UnauthorizedAccessException("Odmowa dostępu: Próba wyjścia poza dozwolony katalog główny zasobów (Path Traversal / Symbolic Link).");
         }
 
+        // QA-BE-2 / S-02: Weryfikacja pośrednich segmentów ścieżki pod kątem Reparse Points (junction/symlink)
+        string relativePortion = resolved.Length > fullRoot.Length
+            ? resolved.Substring(fullRoot.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            : string.Empty;
+
+        if (!string.IsNullOrEmpty(relativePortion))
+        {
+            var segments = relativePortion.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+            string currentCheckPath = fullRoot;
+
+            foreach (var segment in segments)
+            {
+                currentCheckPath = Path.Combine(currentCheckPath, segment);
+
+                try
+                {
+                    if (Directory.Exists(currentCheckPath))
+                    {
+                        var di = new DirectoryInfo(currentCheckPath);
+                        if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            var linkTarget = Directory.ResolveLinkTarget(currentCheckPath, returnFinalTarget: true);
+                            if (linkTarget != null)
+                            {
+                                string targetFull = Path.GetFullPath(linkTarget.FullName).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                                bool targetWithinRoot = string.Equals(targetFull, fullRoot, StringComparison.OrdinalIgnoreCase) ||
+                                                        targetFull.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+                                if (!targetWithinRoot)
+                                {
+                                    throw new UnauthorizedAccessException("Odmowa dostępu: Wykryto nieautoryzowany punkt ponownej analizy (ReparsePoint) wyprowadzający poza zasób bazowy.");
+                                }
+                            }
+                        }
+                    }
+                    else if (File.Exists(currentCheckPath))
+                    {
+                        var fi = new FileInfo(currentCheckPath);
+                        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            var linkTarget = File.ResolveLinkTarget(currentCheckPath, returnFinalTarget: true);
+                            if (linkTarget != null)
+                            {
+                                string targetFull = Path.GetFullPath(linkTarget.FullName).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                                bool targetWithinRoot = string.Equals(targetFull, fullRoot, StringComparison.OrdinalIgnoreCase) ||
+                                                        targetFull.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+                                if (!targetWithinRoot)
+                                {
+                                    throw new UnauthorizedAccessException("Odmowa dostępu: Wykryto nieautoryzowany punkt ponownej analizy (ReparsePoint) wyprowadzający poza zasób bazowy.");
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Ignorujemy inne błędy IO
+                }
+            }
+        }
+
         if (mustExist && !File.Exists(resolved) && !Directory.Exists(resolved))
         {
             throw new FileNotFoundException("Wskazany plik lub katalog nie istnieje.", resolved);
@@ -149,10 +250,20 @@ public class FileSystemService
         var rel = FormatRelativePath(resolvedPath, rootPath).Trim('\\', '/');
         var segments = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
 
-        // Segment inspection for ARCHIWUM or 8.3 short-name bypass (e.g. ARCHIW~1)
+        // Segment inspection for ARCHIWUM or 8.3 short-name bypass (e.g. ARCHIW~1) or ADS (QA-BE-3)
         foreach (var seg in segments)
         {
-            if (seg.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) || seg.Contains('~'))
+            var cleanSeg = seg.Trim().TrimEnd('.', ' ');
+            int colonIdx = cleanSeg.IndexOf(':');
+            if (colonIdx >= 0)
+            {
+                cleanSeg = cleanSeg.Substring(0, colonIdx);
+            }
+
+            if (cleanSeg.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+                seg.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+                seg.Contains('~') ||
+                seg.Contains(':'))
             {
                 throw new UnauthorizedAccessException("Odmowa dostępu: Katalog ARCHIWUM jest dostępny wyłącznie dla Administratora.");
             }
@@ -313,7 +424,16 @@ public class FileSystemService
             {
                 var rel = i.RelativePath.Trim('\\', '/');
                 var segments = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
-                if (segments.Any(s => s.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) || s.Contains('~')))
+                if (segments.Any(s =>
+                {
+                    var cleanSeg = s.Trim().TrimEnd('.', ' ');
+                    int colonIdx = cleanSeg.IndexOf(':');
+                    if (colonIdx >= 0) cleanSeg = cleanSeg.Substring(0, colonIdx);
+                    return cleanSeg.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+                           s.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+                           s.Contains('~') ||
+                           s.Contains(':');
+                }))
                     return false;
                 if (!i.IsDirectory && segments.Length <= 2)
                     return false;
@@ -362,9 +482,14 @@ public class FileSystemService
             return;
         }
 
-        if (dir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
-            dir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
-            dir.Name.Contains('~'))
+        string dirCleanName = dir.Name.Trim().TrimEnd('.', ' ');
+        int dirColonIdx = dirCleanName.IndexOf(':');
+        if (dirColonIdx >= 0) dirCleanName = dirCleanName.Substring(0, dirColonIdx);
+
+        if (dirCleanName.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
+            dir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
+            dir.Name.Contains('~') ||
+            dir.Name.Contains(':'))
         {
             return;
         }
@@ -487,11 +612,36 @@ public class FileSystemService
 
         try
         {
+            // QA-BE-9 / Q-08: Skanowanie plików leżących bezpośrednio w katalogu startowym rootInfo
+            foreach (var file in rootInfo.EnumerateFiles(searchPattern, new EnumerationOptions { IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive }))
+            {
+                if (items.Count >= maxResults) break;
+
+                if (!file.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var relFilePath = FormatRelativePath(file.FullName, rootPath);
+                items.Add(new FileItemDto(
+                    Name: file.Name,
+                    Path: relFilePath, // Masking physical UNC path (BE-7)
+                    RelativePath: relFilePath,
+                    IsDirectory: false,
+                    Extension: file.Extension.TrimStart('.').ToLowerInvariant(),
+                    SizeBytes: file.Length,
+                    FormattedSize: FormatFileSize(file.Length),
+                    DateModified: file.LastWriteTime,
+                    DateCreated: file.CreationTime,
+                    IsHidden: (file.Attributes & FileAttributes.Hidden) != 0
+                ));
+            }
+
             var subDirs = rootInfo.EnumerateDirectories("*", new EnumerationOptions { IgnoreInaccessible = true })
                 .Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0 && d.FullName.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            if (subDirs.Count > 0)
+            if (subDirs.Count > 0 && items.Count < maxResults)
             {
                 Parallel.ForEach(subDirs, new ParallelOptions { MaxDegreeOfParallelism = 8 }, (subDir, state) =>
                 {
@@ -501,9 +651,14 @@ public class FileSystemService
                         return;
                     }
 
-                    if (subDir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
-                        subDir.Name.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
-                        subDir.Name.Contains('~'))
+                    string subDirClean = subDir.Name.Trim().TrimEnd('.', ' ');
+                    int cIdx = subDirClean.IndexOf(':');
+                    if (cIdx >= 0) subDirClean = subDirClean.Substring(0, cIdx);
+
+                    if (subDirClean.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
+                        subDir.Name.Equals("Archiwum", StringComparison.OrdinalIgnoreCase) ||
+                        subDir.Name.Contains('~') ||
+                        subDir.Name.Contains(':'))
                     {
                         return;
                     }
@@ -528,10 +683,6 @@ public class FileSystemService
                     FastSearchDirectory(subDir, searchPattern, cleanQuery, rootPath, items, maxResults, currentDepth: 1);
                 });
             }
-            else
-            {
-                FastSearchDirectory(rootInfo, searchPattern, cleanQuery, rootPath, items, maxResults, currentDepth: 0);
-            }
         }
         catch { }
 
@@ -542,7 +693,16 @@ public class FileSystemService
             {
                 var rel = i.RelativePath.Trim('\\', '/');
                 var segments = rel.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
-                if (segments.Any(s => s.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) || s.Contains('~')))
+                if (segments.Any(s =>
+                {
+                    var cleanSeg = s.Trim().TrimEnd('.', ' ');
+                    int colonIdx = cleanSeg.IndexOf(':');
+                    if (colonIdx >= 0) cleanSeg = cleanSeg.Substring(0, colonIdx);
+                    return cleanSeg.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+                           s.Equals("ARCHIWUM", StringComparison.OrdinalIgnoreCase) ||
+                           s.Contains('~') ||
+                           s.Contains(':');
+                }))
                     return false;
                 if (!i.IsDirectory && segments.Length <= 2)
                     return false;
@@ -611,7 +771,15 @@ public class FileSystemService
 
         if (string.IsNullOrWhiteSpace(connStr) || connStr.Contains("DB_USER"))
         {
-            results = SearchProductsMock(cleanQuery, safeLimit);
+            if (IsDevelopmentEnvironment())
+            {
+                results = SearchProductsMock(cleanQuery, safeLimit);
+            }
+            else
+            {
+                _logger.LogError("Brak konfiguracji bazy Oracle w środowisku produkcyjnym dla wyszukiwania produktów.");
+                results = new List<ProductSearchResultDto>();
+            }
         }
         else
         {
@@ -669,15 +837,19 @@ public class FileSystemService
                 var errorId = Guid.NewGuid().ToString("N")[..8];
                 _logger.LogError(ex, "Błąd wykonania zapytania wyszukiwania towarów w bazie Oracle. Query={Query}, ErrorId={ErrorId}", cleanQuery, errorId);
 
-                // BE-ORACLE-MOCK-FAILSAFE-1: Jeśli połączenie było realną bazą danych (a nie mockiem), nie ukrywamy awarii bazy cichym fallbackiem
+                // BE-ORACLE-MOCK-FAILSAFE-1 / QA-BE-7 (S-17): Jeśli połączenie było realną bazą danych (a nie mockiem), nie ukrywamy awarii bazy cichym fallbackiem
                 if (!string.IsNullOrWhiteSpace(connStr) && !connStr.Contains("DB_USER"))
                 {
                     // Zwracamy pustą listę — błąd został zarejestrowany w logach z ErrorId, nie maskujemy awarii bazy ERP
                     results = new List<ProductSearchResultDto>();
                 }
-                else
+                else if (IsDevelopmentEnvironment())
                 {
                     results = SearchProductsMock(cleanQuery, safeLimit);
+                }
+                else
+                {
+                    results = new List<ProductSearchResultDto>();
                 }
             }
 

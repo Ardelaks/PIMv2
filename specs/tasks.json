@@ -245,7 +245,7 @@
     {
       "id": "QA-BE-3",
       "priority": "Critical",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Blokada obejścia katalogu ARCHIWUM przez strumienie NTFS Alternate Data Streams (S-03)",
       "description": "Modyfikacja ValidateAndResolvePath oraz EnsureVisibleTo w FileSystemService.cs: bezwzględne odrzucanie ścieżek zawierających znak dwukropka (:) zapobiegające wywołaniom z domyślnym strumieniem katalogu ::$INDEX_ALLOCATION lub strumieniami danych, oraz ścisła weryfikacja segmentu ARCHIWUM.",
       "files": [
@@ -259,7 +259,7 @@
     {
       "id": "QA-BE-2",
       "priority": "Critical",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Weryfikacja Junction / Reparse Points w pośrednich segmentach ścieżki (S-02)",
       "description": "Rozszerzenie weryfikacji ReparsePoint w FileSystemService: sprawdzanie nie tylko docelowego pliku, ale każdego segmentu pośredniego od RootPath do celu. Jeśli folder pośredni jest symlinkiem/junction wyprowadzającym poza RootPath, żądanie zostaje natychmiast odrzucone.",
       "files": [
@@ -273,7 +273,7 @@
     {
       "id": "QA-BE-9",
       "priority": "Critical",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Naprawa wyszukiwania w katalogu startowym w SearchSubdirectories (Q-08)",
       "description": "W FileSystemService.SearchSubdirectories: dodanie skanowania plików leżących bezpośrednio w katalogu startowym przed rozpoczęciem rekurencji po podkatalogach, eliminując defekt pomijania plików z korzenia wyszukiwania.",
       "files": [
@@ -287,7 +287,7 @@
     {
       "id": "QA-BE-4",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Asynchroniczny odczyt strumieni i obsługa timeoutu dla MpCmdRun (S-07)",
       "description": "W FileUploadService.cs: wdrożenie asynchronicznego odczytu stdout i stderr procesu zewnętrznego skanera antywirusowego MpCmdRun przed wywołaniem WaitForExit z limitem 30 sekund i natychmiastowym zabiciem procesu (process.Kill()) w razie timeoutu.",
       "files": [
@@ -301,7 +301,7 @@
     {
       "id": "QA-BE-6",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Kompletna rejestracja audytu uploadu plików w tabeli Oracle (S-08, S-11)",
       "description": "Zapewnienie zapisu audytu w tabeli Oracle PIM_TEST_LOG dla każdego wgranego pliku (zarówno nowo utworzonego, jak i nadpisującego istniejący) oraz atomowa podmiana plików na dysku docelowym.",
       "files": [
@@ -315,7 +315,7 @@
     {
       "id": "QA-BE-7",
       "priority": "High",
-      "status": "Pending",
+      "status": "Completed",
       "title": "Ograniczenie mocka produktów Oracle wyłącznie do trybu Development (S-17)",
       "description": "Weryfikacja IHostEnvironment.IsDevelopment w FileSystemService.cs: wyłączenie cichego mocka towarów w środowisku produkcyjnym w przypadku braku połączenia z bazą Oracle (zwracanie pustej listy lub błędu zamiast fałszywych towarów testowych).",
       "files": [

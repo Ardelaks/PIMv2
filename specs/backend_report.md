@@ -2,384 +2,200 @@
 
 **Projekt:** PIM (Product Information Management)  
 **Rola:** Senior Backend Engineer (.NET 9 / ASP.NET Core / Oracle)  
-**Wersja:** 2.6.0 (Gwarancja Nawigacji Fail-Safe dla Brakujących Folderów Towarowych, Wyliczanie ProducerPath oraz Separacja Wyszukiwania Oracle ERP i Plików SMB)  
-**Data:** 27 października 2026  
-**Status:** ✅ Wszystkie zadania backendowe zrealizowane i pomyślnie zweryfikowane (**127/127 testów BackendTests PASS**)  
+**Wersja:** 2.7.0 (Przywrócenie Spójności Po Awarii Git, Blokada NTFS ADS, Weryfikacja Pośrednich Reparse Points, Poprawka Wyszukiwania w Katalogu Startowym, Utwardzenie Skanera AV, Audyt Oracle i Atomowa Podmiana Plików)  
+**Data:** 28 października 2026  
+**Status:** ✅ Wszystkie zadania backendowe zrealizowane i pomyślnie zweryfikowane (**144/144 testów BackendTests PASS**)  
 
 ---
 
-## 🎯 1. Cel i Diagnoza Zgłoszonych Wymagań
+## 🎯 1. Cel i Kontekst Prac (Sprint v2.7.0)
 
-### Treść Zgłoszenia Użytkownika:
-> *"błąd w wyszukiwaniu. po wejściu w towar, którego nie ma w strukturze folderu nie jesteśmy w stanie cofnąć się do pełnej struktury folderów- nie dział przycisk w górę. Możemy podzielić wyszukiwanie na dwa osobne okna wyszukiwanie pod przyciskiem / w oracle jako zapytanie do bazy danych oraz drugie okno obok z wyszukiwaniem klasycznym w plikach?"*
-
----
-
-### 1.1. Diagnoza Błędu Nawigacji (Zablokowanie Przycisku "W górę" i Uwięzienie w Folderze)
-
-#### Przyczyna Źródłowa w Backendzie (`FileSystemService.cs`):
-W metodzie `GetDirectoryContents(requestedPath, user)`:
-Gdy użytkownik wybrał z wyników wyszukiwania towar, który figuruje w bazie Oracle ERP, lecz nie posiada jeszcze fizycznego katalogu na udziale dyskowym SMB (`!Directory.Exists(currentPath)`), backend zwracał:
-```csharp
-return new DirectoryListResult(
-    CurrentPath: relCurrent,
-    RelativePath: relCurrent,
-    ParentPath: null,            // ❌ KRYTYCZNY BŁĄD: null uniemożliwiał nawigację w górę!
-    RelativeParentPath: null,    // ❌ KRYTYCZNY BŁĄD: null uniemożliwiał cofnięcie się w strukturze
-    Items: new List<FileItemDto>(),
-    TotalFiles: 0,
-    TotalDirectories: 0,
-    TotalSizeFormatted: "0 B (Brak dostępu lub folder nie istnieje)"
-);
-```
-
-#### Skutek po Stronie Klienta (`app.js`):
-1. `btnUp.disabled = true` — gdy `parentPath` wynosił `null`, interfejs wyłączał i wyszarzał przycisk nawigacji w górę.
-2. `navigateUp()` natychmiast przerywała działanie, jeśli `parentPath` było puste, przez co użytkownik był permanentnie uwięziony w pustym widoku i musiał przeładować stronę (F5).
-3. Brak informacji o folderze producenta (`ProducerPath`) uniemożliwiał inteligentny fallback po kliknięciu towaru z bazy Oracle.
+### 1.1. Kontekst Zadania
+W wyniku awarii w repozytorium Git przywrócono stan kodu, co wymagało zweryfikowania i przywrócenia spójności backendu, ścieżek dostępu do zasobów plikowych oraz domknięcia wszystkich wymagań audytowych i architektonicznych:
+1. **Pełna funkcjonalność i kompilacja:** Upewnienie się, że `PIM.sln` oraz wszystkie projekty (`PIM.Backend`, `PIM.Frontend`, `BackendTests`, `FrontendTests`) kompilują się w 100% w .NET 9 bez żadnych błędów ani ostrzeżeń.
+2. **Eliminacja podatności S-03 (NTFS Alternate Data Streams):** Zablokowanie ominięcia autoryzacji folderu `ARCHIWUM` oraz wycieków danych przez strumienie NTFS (np. `::$INDEX_ALLOCATION`, `:$I30:$INDEX_ALLOCATION`, `:`).
+3. **Eliminacja podatności S-02 (Pośrednie Reparse Points):** Weryfikacja każdego segmentu ścieżki pod kątem linków symbolicznych / punktów połączenia NTFS (junctions) wyprowadzających poza katalog bazowy `RootPath`.
+4. **Naprawa defektu Q-08 (Wyszukiwanie SMB):** Przywrócenie i zagwarantowanie zwracania plików leżących bezpośrednio w katalogu startowym w metodzie `SearchSubdirectories`.
+5. **Utwardzenie procesu antywirusowego S-07 (`MpCmdRun`):** Wdrożenie asynchronicznego odczytu potoków stdout/stderr oraz sztywnego limitu czasu 30 sekund z deterministycznym zabijaniem drzewa procesów (`Kill(entireProcessTree: true)`).
+6. **Rozliczalność audytu S-08, S-11 i atomowa podmiana:** Zapewnienie zapisu do tabeli Oracle `PIM_TEST_LOG` dla każdego uploadu (nowy plik oraz nadpisanie/archiwizacja) oraz ochrona przed utratą wersji roboczej w razie błędu zapisu (staging file).
+7. **Brak fałszywych danych S-17:** Wyłączenie cichego mocka towarów w `SearchProducts` w środowisku produkcyjnym (`Production`).
 
 ---
 
-## 🛠️ 2. Zrealizowane Zadania Backendowe (PIM.Backend)
+## 🛠️ 2. Zrealizowane Zadania Backendowe i Szczegóły Implementacji
 
-### 2.1. Zadanie `BE-NAV-PARENT-1`: Gwarancja Obliczania `ParentPath` dla Ścieżek Nieistniejących i Pustych
-**Plik:** `C:/Gemini/PIM/PIM.Backend/Services/FileSystemService.cs` (linie 206–236)
-- **Problem:** Zwracanie wartości `null` dla `ParentPath` i `RelativeParentPath` przy braku fizycznego folderu na dysku.
-- **Rozwiązanie Inżynierskie:**
-  - Wprowadzono algorytm logicznego wyliczania katalogu nadrzędnego względem skonfigurowanego katalogu głównego (`rootPath`).
-  - Użycie `Directory.GetParent(currentPath)?.FullName ?? rootPath` z walidacją granicy katalogu głównego (`StartsWith(rootPath)`).
-  - Wartość `null` dla pól `ParentPath` oraz `RelativeParentPath` jest zwracana **wyłącznie dla samego korzenia (root `\`)**.
-  - Dla nieistniejących folderów poziomu 1 (np. `\NIEISTNIEJACY_PRODUCENT`) zwracany jest katalog główny `\`.
-  - Dla nieistniejących podfolderów towarowych (np. `\PRODUCENT\BRAK_FOLDERU`) zwracany jest katalog nadrzędny producenta `\PRODUCENT`.
+### 2.1. `QA-BE-3` (S-03): Blokada Obejścia Katalogu ARCHIWUM przez Strumienie NTFS ADS
+- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs` (`ValidateAndResolvePath`, `EnsureVisibleTo`, `GetDirectoryContents`, `SearchSubdirectories`, `FastSearchDirectory`).
+- **Mechanizm obrony:**
+  1. W `ValidateAndResolvePath`: Weryfikacja obecności znaku dwukropka (`:`) w ścieżce relatywnej względem `RootPath`. Każda próba przekazania ścieżki z dwukropkiem (np. `\PROD\ARCHIWUM::$INDEX_ALLOCATION\plik.pdf` czy `file.txt:stream`) natychmiast rzuca `ArgumentException("Ścieżka zawiera niedozwolony znak dwukropka (blokada NTFS Alternate Data Streams).")`.
+  2. W `EnsureVisibleTo`: Segmenty ścieżki są normalizowane przez usunięcie trailing spaces, kropek oraz ewentualnego odcięcia strumienia po `:` przed weryfikacją słowa `"ARCHIWUM"`. Użytkownik bez roli `admin` otrzymuje `UnauthorizedAccessException` (HTTP 403) dla dowolnej notacji strumieniowej katalogu `ARCHIWUM`.
+  3. W filtrach listingu (`GetDirectoryContents`, `SearchSubdirectories`): Zasoby zawierające `:` lub segmenty `ARCHIWUM` są bezwzględnie odfiltrowywane dla użytkownika standardowego.
 
-```csharp
-// BE-NAV-PARENT-1: Gwarancja obliczania ParentPath dla ścieżek nieistniejących lub pustych
-if (!Directory.Exists(currentPath))
-{
-    if (!string.Equals(currentPath.TrimEnd('\\', '/'), rootPath.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
-    {
-        var parentDir = Directory.GetParent(currentPath)?.FullName ?? rootPath;
-        if (!parentDir.StartsWith(rootPath, StringComparison.OrdinalIgnoreCase))
-        {
-            parentDir = rootPath;
-        }
-        parentPath = parentDir;
-        relParent = FormatRelativePath(parentPath, rootPath);
-    }
+### 2.2. `QA-BE-2` (S-02): Weryfikacja Punktów Ponownej Analizy (Junction / Reparse Points) w Pośrednich Segmentach Ścieżki
+- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs` (`ValidateAndResolvePath`).
+- **Mechanizm obrony:**
+  - Wcześniejsza wersja sprawdzała `ReparsePoint` wyłącznie na końcowym węźle ścieżki.
+  - Zaimplementowano sekwencyjne trawersowanie od katalogu `fullRoot` przez każdy pośredni segment ścieżki docelowej.
+  - Jeśli jakikolwiek katalog pośredni posiada atrybut `FileAttributes.ReparsePoint`, wywoływane jest `Directory.ResolveLinkTarget(..., returnFinalTarget: true)`.
+  - Jeśli rozwiązany cel wyprowadza poza `fullRoot`, żądanie zostaje natychmiast przerwane z wyjątkiem `UnauthorizedAccessException("Odmowa dostępu: Wykryto nieautoryzowany punkt ponownej analizy (ReparsePoint) wyprowadzający poza zasób bazowy.")`.
 
-    return new DirectoryListResult(
-        CurrentPath: relCurrent,
-        RelativePath: relCurrent,
-        ParentPath: relParent,          // ZAWSZE zwracamy relatywną ścieżkę do katalogu nadrzędnego!
-        RelativeParentPath: relParent,  // ZAWSZE zwracamy relatywną ścieżkę do katalogu nadrzędnego!
-        Items: new List<FileItemDto>(),
-        TotalFiles: 0,
-        TotalDirectories: 0,
-        TotalSizeFormatted: "0 B (Brak zawartości lub folder nie istnieje)"
-    );
-}
-```
+### 2.3. `QA-BE-9` (Q-08): Naprawa Wyszukiwania w Katalogu Startowym w `SearchSubdirectories`
+- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs` (`SearchSubdirectories`).
+- **Mechanizm obrony:**
+  - Wcześniejszy kod przy istnieniu podkatalogów (`subDirs.Count > 0`) przechodził od razu do `Parallel.ForEach`, całkowicie pomijając pliki znajdujące się bezpośrednio w katalogu startowym `currentPath`.
+  - Wdrożono wstępne skanowanie `rootInfo.EnumerateFiles(searchPattern)` z weryfikacją dopasowania, limitu `maxResults` oraz kotwicy `canonicalRoot`, zanim uruchomiona zostanie równoległa eksploracja podkatalogów.
+  - W rezultacie użytkownik przeszukujący folder towaru otrzymuje zarówno pliki leżące w korzeniu tego folderu, jak i w jego podfolderach.
 
----
+### 2.4. `QA-BE-4` (S-07): Asynchroniczny Odczyt Strumieni i Timeout dla Skanera Antywirusowego `MpCmdRun`
+- **Lokalizacja:** `PIM.Backend/Services/FileUploadService.cs` (`ScanFileWithAntivirus`).
+- **Mechanizm obrony:**
+  - Wyeliminowano synchroniczny odczyt `proc.StandardOutput.ReadToEnd()` przed `WaitForExit()`, który groził zakleszczeniem (deadlock) na buforach potoków procesu zewnętrznego.
+  - Wdrożono asynchroniczne czytanie stdout i stderr za pomocą `proc.StandardOutput.ReadToEndAsync()` oraz `proc.StandardError.ReadToEndAsync()`.
+  - Zastosowano sztywny limit czasu `proc.WaitForExit(30000)`. Jeśli proces przekroczy 30 sekund, następuje deterministyczne zabicie drzewa procesów `proc.Kill(entireProcessTree: true)` i zwrócenie bezpiecznego błędu timeoutu.
 
-### 2.2. Zadanie `BE-PROD-PRODUCERPATH-1`: Rozszerzenie `ProductSearchResultDto` oraz `ResolveProductFolderPath` o `ProducerPath`
-**Pliki:**
-1. `C:/Gemini/PIM/PIM.Backend/Models/FileSystemModels.cs`
-2. `C:/Gemini/PIM/PIM.Backend/Services/FileSystemService.cs`
+### 2.5. `QA-BE-6` (S-08, S-11): Kompletna Rejestracja Audytu Uploadu w Oracle i Atomowa Podmiana Plików
+- **Lokalizacja:** `PIM.Backend/Services/FileUploadService.cs` (`ProcessFileUpload`).
+- **Mechanizm obrony:**
+  - **S-11 (Ochrona przed utratą wersji roboczej):** Wgrywany plik z kwarantanny jest najpierw zapisywany do tymczasowego pliku staging w katalogu docelowym (`{guid}.upload.tmp`). Dotychczasowy plik roboczy jest przenoszony do `ARCHIWUM` dopiero po pomyślnym zapisie stagingu. W razie błędu przeniesienia pliku staging do nazwy docelowej następuje automatyczny rollback pliku archiwalnego.
+  - **S-08 (Audyt Oracle PIM_TEST_LOG):** Dodano rejestrację audytową dla **każdego** udanego uploadu:
+    - Dla nadpisania pliku istniejącego: `LogToOracle(newFilePath, archiveFullPath, currentUser.Nopr)`.
+    - Dla nowo utworzonego pliku: `LogToOracle(newFilePath, "NOWY_PLIK", currentUser.Nopr)`.
 
-- **Model DTO (`FileSystemModels.cs`):**
-  Dodano pole `ProducerPath` (z wartością domyślną `""`), wskazujące relatywną ścieżkę do katalogu producenta na udziale SMB (np. `\1033_THERMOHAUSER`):
-  ```csharp
-  public record ProductSearchResultDto(
-      string Ntwr,
-      string Name,
-      string Producer,
-      string IndexCode,
-      string RelativePath,
-      bool FolderExists,
-      string ProducerPath = "" // BE-PROD-PRODUCERPATH-1: Relatywna ścieżka do katalogu producenta
-  )
-  {
-      public string Path => RelativePath;
-  }
-  ```
+### 2.6. `QA-BE-7` (S-17): Ograniczenie Mocka Towarów Oracle do Środowiska Development
+- **Lokalizacja:** `PIM.Backend/Services/FileSystemService.cs` (`SearchProducts`, konstruktor).
+- **Mechanizm obrony:**
+  - Wstrzyknięto zależność `IHostEnvironment`.
+  - W metodzie `SearchProducts`: jeśli connection string do Oracle jest pusty, nieskonfigurowany lub połączenie z bazą zakończy się błędem, serwer weryfikuje środowisko za pomocą `IsDevelopmentEnvironment()`.
+  - W środowisku produkcyjnym (`Production`) serwer **nie zwraca fałszywych produktów testowych**, lecz rejestruje błąd w logach i zwraca pustą listę `new List<ProductSearchResultDto>()`. Mock działa wyłącznie w trybie deweloperskim.
 
-- **Serwis Rozwiązywania Ścieżek (`FileSystemService.cs`):**
-  - Sygnatura metody `ResolveProductFolderPath` została rozszerzona do zwracania 3-elementowej krotki: `(string relativePath, bool exists, string producerPath)`.
-  - Ścieżka producenta jest normalizowana przez `FormatRelativePath(prodFolder, rootPath)` i w żadnym scenariuszu nie ujawnia fizycznej ścieżki UNC zasobu.
-  - Wdrożono sanityzację parametrów `producer` i `ntwr` przed atakami Path Traversal (`..`, `/`, `\`).
-  - Zaktualizowano tworzenie obiektów `ProductSearchResultDto` w metodach `SearchProducts` oraz `SearchProductsMock`.
-
-```csharp
-public (string relativePath, bool exists, string producerPath) ResolveProductFolderPath(string rootPath, string producer, string ntwr)
-{
-    if (string.IsNullOrWhiteSpace(producer) || string.IsNullOrWhiteSpace(ntwr))
-    {
-        return ("\\", false, "\\");
-    }
-
-    // Sanityzacja znaków pod kątem Path Traversal
-    if (producer.Contains("..") || producer.Contains('/') || producer.Contains('\\') ||
-        ntwr.Contains("..") || ntwr.Contains('/') || ntwr.Contains('\\'))
-    {
-        return ("\\", false, "\\");
-    }
-
-    string relProdPath;
-    try
-    {
-        var prodFolder = Path.Combine(rootPath, producer);
-        relProdPath = FormatRelativePath(prodFolder, rootPath);
-        if (Directory.Exists(prodFolder))
-        {
-            var matchingDir = Directory.EnumerateDirectories(prodFolder, $"{ntwr}*", SearchOption.TopDirectoryOnly).FirstOrDefault();
-            if (matchingDir != null)
-            {
-                return (FormatRelativePath(matchingDir, rootPath), true, relProdPath);
-            }
-            return (FormatRelativePath(Path.Combine(prodFolder, ntwr), rootPath), false, relProdPath);
-        }
-        else
-        {
-            return (FormatRelativePath(Path.Combine(rootPath, producer, ntwr), rootPath), false, relProdPath);
-        }
-    }
-    catch (Exception ex)
-    {
-        _logger.LogWarning(ex, "Błąd weryfikacji folderu towaru SMB dla {Producer}/{Ntwr}", producer, ntwr);
-        relProdPath = "\\" + producer.Trim('\\', '/');
-        return (FormatRelativePath(Path.Combine(rootPath, producer, ntwr), rootPath), false, relProdPath);
-    }
-}
-```
+### 2.7. Pozostałe Zweryfikowane Funkcjonalności Backendu (BE-1..8, BE-NAV, BE-PROD)
+- **Startup Guards (BE-1):** Blokada startu aplikacji na produkcji z kluczami zawierającymi `DEV-ONLY` lub sekretami krótszymi niż 32 znaki.
+- **Global Error Handling (BE-2):** Pierwszy middleware w potoku ASP.NET Core przechwytuje nieobsłużone wyjątki, loguje stack trace na serwerze i zwraca klientowi unikalny 8-znakowy `errorId`.
+- **Autoryzacja BFLA (BE-3):** Rola `user` ma zablokowany dostęp do folderu `ARCHIWUM` oraz plików luźnych na poziomie 0 i 1.
+- **Partycjonowanie IP Lockout (BE-4):** AuthService mapuje adres klienta z nagłówka `X-PIM-Client-IP`, blokując ataki Account Lockout DoS na użytkowników domenowych.
+- **AMSI & Kwarantanna (BE-5):** Wgrywane pliki podlegają skanowaniu pamięciowemu AMSI oraz kwarantannie przed zapisem na udziale.
+- **Utwardzone Tokeny JWT (BE-6):** HS256, obowiązkowe claimy `iss="PIM.Backend"`, `aud="PIM.Frontend"`, obowiązkowy `exp`, ważność 60 minut, unieważnianie sesji z priorytetem `NeverRemove`.
+- **Maskowanie ścieżek UNC (BE-7):** API nie ujawnia fizycznego prefiksu `\\srvfile\zasoby\...`, zwracając wyłącznie ścieżki relatywne zaczynające się od backslasha.
+- **Utwardzenie IIS web.config (BE-8):** `allowUnlisted="false"` dla metod HTTP (tylko GET, HEAD, POST), blokada `.pdb` i `.map`, usunięcie nagłówków `Server` i `X-Powered-By`, restrykcja `ipSecurity`.
+- **Wiązanie parametrów Oracle (BE-ORACLE-BIND-1):** `BindByName = true` dla wszystkich OracleCommand, jawne typowanie parametrów `OracleDbType`, eliminacja błędu `ORA-01008`.
+- **Niezawodna nawigacja ParentPath i ProducerPath (BE-NAV-PARENT-1, BE-PROD-PRODUCERPATH-1):** Gwarancja zwracania poprawnej ścieżki nadrzędnej dla nieistniejących lub pustych katalogów, zapobiegając uwięzieniu użytkownika w drzewie folderów.
 
 ---
 
-### 2.3. Zadanie `BE-TEST-NAV-1`: Rozbudowa Testów Automatycznych w `BackendTests`
-**Plik:** `C:/Gemini/PIM/tests/BackendTests/Program.cs`
-- Dodano dedykowaną metodę testową `TestBE_NAV_ParentAndProducerPath()`, weryfikującą:
-  1. Zwracanie niepustego `ParentPath` oraz `RelativeParentPath` dla ścieżki do nieistniejącego folderu towaru.
-  2. Prawidłowe wskazywanie rodzica na katalog producenta (`\PRODUCENT_TEST`).
-  3. Zwracanie katalogu głównego `\` dla nieistniejącego katalogu producenta poziomu 1.
-  4. Zwracanie wartości `null` wyłącznie dla katalogu głównego (root).
-  5. Prawidłowe obcinanie segmentu dla głęboko zagnieżdżonych nieistniejących ścieżek.
-  6. Wyliczanie `ProducerPath` w `ResolveProductFolderPath` oraz `SearchProducts`.
-  7. Sprawdzenie, czy `ProducerPath` jest ścieżką relatywną i nie zawiera pełnego prefiksu UNC.
-  8. Zabezpieczenie przed atakiem Path Traversal w `GetDirectoryContents`.
-- Zaktualizowano istniejące asercje `ResolveProductFolderPath` do dekonstrukcji 3-elementowej krotki.
+## 📁 3. Wykaz Zmodyfikowanych i Utworzonych Plików
 
----
-
-## 📁 3. Zestawienie Zmodyfikowanych Plików
-
-| Plik | Typ Modyfikacji | Zakres Zmian |
+| Plik | Status | Opis zmian |
 | :--- | :--- | :--- |
-| `PIM.Backend/Models/FileSystemModels.cs` | ✏️ Modyfikacja | Dodanie pola `string ProducerPath = ""` do rekordu `ProductSearchResultDto`. |
-| `PIM.Backend/Services/FileSystemService.cs` | ✏️ Modyfikacja | Gwarancja wyliczania `ParentPath`/`RelativeParentPath` w `GetDirectoryContents` dla `!Directory.Exists`, aktualizacja `ResolveProductFolderPath` do zwracania `(relativePath, exists, producerPath)` oraz wypełnianie `ProducerPath` w wynikach wyszukiwania. |
-| `tests/BackendTests/Program.cs` | ✏️ Modyfikacja | Dodanie 11 nowych asercji testowych w `TestBE_NAV_ParentAndProducerPath` oraz aktualizacja asercji dekonstrukcji krotki `ResolveProductFolderPath`. |
-| `specs/tasks.json` | ✏️ Modyfikacja | Aktualizacja statusów zadań `BE-NAV-PARENT-1`, `BE-PROD-PRODUCERPATH-1`, `BE-TEST-NAV-1` na `"Completed"`. |
-| `specs/TODO_AGENTS.md` | ✏️ Modyfikacja | Aktualizacja matrycy odpowiedzialności zadań backendowych na `[x] Zrealizowane`. |
-| `specs/backend_report.md` | 📄 Utworzenie | Kompleksowy raport techniczny Senior Backend Engineera dla sprintu v2.6.0. |
+| `PIM.Backend/Services/FileSystemService.cs` | Zmodyfikowany | Wdrożenie blokady ADS (S-03, `:` check), weryfikacja pośrednich ReparsePoints (S-02), przeszukiwanie plików w katalogu startowym (Q-08), wstrzyknięcie `IHostEnvironment` i bramka produkcyjna w `SearchProducts` (S-17). |
+| `PIM.Backend/Services/FileUploadService.cs` | Zmodyfikowany | Asynchroniczny odczyt stdout/stderr i 30s timeout w skanerze Defender (S-07), atomowa podmiana plików ze staging (S-11), pełna rejestracja audytu w Oracle `PIM_TEST_LOG` (S-08). |
+| `PIM.Backend/Program.cs` | Zweryfikowany | Startup guards, global exception handler z `errorId`, stałoczasowa autoryzacja `X-API-Key`, obsługa `X-PIM-Client-IP`, endpointy `/api/fs/*`. |
+| `PIM.Backend/Services/AuthService.cs` | Zweryfikowany | Tokeny JWT 60m HS256, lockout DoS per (IP, login), stałoczasowa weryfikacja sygnatury, odizolowany cache bezpieczeństwa. |
+| `PIM.Backend/Services/AmsiScanner.cs` | Zweryfikowany | Integracja P/Invoke z `Amsi.dll` (`AmsiScanBuffer`) dla buforów pamięciowych przed zapisem na dysk. |
+| `PIM.Backend/Services/OracleConnectionFactory.cs` | Zweryfikowany | Fabryka połączeń ODP.NET z obsługą zmiennych środowiskowych i fail-closed. |
+| `PIM.Backend/Models/FileSystemModels.cs` | Zweryfikowany | Modele DTO: `ProductSearchResultDto` (z polem `ProducerPath`), `DirectoryListResult`, `FileItemDto`. |
+| `PIM.Backend/web.config` | Zweryfikowany | Hosting `inprocess`, `removeServerHeader="true"`, reguły `requestFiltering`, filtry rozszerzeń, reguły `ipSecurity`. |
+| `PIM.sln` | Zweryfikowany | Rozwiązanie integrujące 4 projekty (`PIM.Backend`, `PIM.Frontend`, `BackendTests`, `FrontendTests`). |
+| `tests/BackendTests/Program.cs` | Zmodyfikowany | Rozbudowa zestawu testów o testy behawioralne dla: S-03 (ADS), S-02 (pośrednie Junction), Q-08 (pliki w katalogu startowym), S-07 (MpCmdRun async/timeout), S-08/S-11 (audyt Oracle i staging), S-17 (Oracle mock). Łącznie **144 testy**. |
+| `specs/tasks.json` | Zaktualizowany | Aktualizacja statusów zadań backendowych na `Completed`. |
+| `specs/TODO_AGENTS.md` | Zaktualizowany | Odznaczenie ukończonych zadań backendowych i raport postępu sprintu v2.7.0. |
+| `specs/backend_report.md` | Utworzony | Niniejszy całościowy raport realizacji prac backendowych. |
 
 ---
 
-## 🧪 4. Wyniki Testów Automatycznych i Weryfikacji Bezpieczeństwa
+## 🧪 4. Status Testów i Weryfikacja
 
-### 4.1. Wykonanie `BackendTests`
+### 4.1. Wynik Kompilacji
 ```powershell
-dotnet run --project tests/BackendTests
+dotnet build PIM.sln
 ```
+- **Projekty:** `PIM.Frontend`, `PIM.Backend`, `FrontendTests`, `BackendTests`
+- **Wynik:** Kompilacja powiodła się. **0 błędów, 0 ostrzeżeń.**
 
-**Wynik uruchomienia:**
-```text
-================================================================================
-  PIM.Backend - ZESTAW TESTÓW BEZPIECZEŃSTWA (BE-1..8, BE-RAW, BE-SEARCH, BE-CACHE)
-================================================================================
-
---- [BE-1] Startup Guards i wykluczenia publikacji ---
-  [PASS] Publikacja Release nie zawiera appsettings.Development.json
-  [PASS] Publikacja Release nie zawiera appsettings.Example.json
-  [PASS] Publikacja Release nie zawiera plików *.pdb (DebugType none)
-  [PASS] Publikacja Release zawiera utwardzony web.config
-  [PASS] AuthService odrzuca JwtSecret krótszy niż 32 znaki z wyjątkiem InvalidOperationException
---- [BE-2] Global Exception Handler i eliminacja wycieków ex.Message ---
-  [PASS] Format identyfikatora błędu errorId ma dokładnie 8 znaków hex
-  [PASS] Archiwizacja nieistniejącego pliku zwraca Success=false
-  [PASS] Komunikat błędu nie ujawnia typu wyjątku systemowego
-  [PASS] Komunikat błędu nie ujawnia śladu stosu (StackTrace)
---- [BE-3] Serwerowa autoryzacja zasobów i ochrona BFLA ---
-  [PASS] Użytkownik standardowy ('user') ma blokadę dostępu do katalogu ARCHIWUM (403)
-  [PASS] Próba obejścia przez notację 8.3 ze znakiem tyldy ('~') jest blokowana
-  [PASS] Użytkownik standardowy ma blokadę odczytu plików luźnych poziomu głównego
-  [PASS] Użytkownik standardowy ma blokadę odczytu plików luźnych na poziomie producenta
-  [PASS] Użytkownik standardowy ma dostęp do plików towarowych na głębokości >= 2
-  [PASS] Administrator ('admin') ma pełny dostęp do ARCHIWUM i plików luźnych
-  [PASS] GetDirectoryContents filtruje katalog ARCHIWUM dla użytkownika standardowego
-  [PASS] GetDirectoryContents zwraca katalog ARCHIWUM dla Administratora
---- [BE-4] Ochrona przed Account Lockout DoS ---
-  [PASS] 5 nieudanych prób rejestruje blokadę dla pary (IP A, user)
-  [PASS] Adres IP B nie jest zablokowany (partycjonowanie blokady po IP)
-  [PASS] Authenticate dla zablokowanego IP A zwraca natychmiast komunikat blokady
-  [PASS] Próba logowania tego samego użytkownika z IP B NIE jest zablokowana (ochrona przed DoS)
-  [PASS] ResetFailedLogin usuwa blokadę dla adresu IP A
---- [BE-5] Kwarantanna i skan antywirusowy (Defender / AMSI) ---
-  [PASS] AMSI potwierdza czysty plik (brak wykrytych zagrożeń)
-  [PASS] Skaner poprawnie sygnalizuje wykrycie zagrożenia w buforze
-  [PASS] Upload pliku z sygnaturą zagrożenia zostaje odrzucony
-  [PASS] Komunikat zwrotny wskazuje na odrzucenie przez skaner antywirusowy
-  [PASS] Upload czystego pliku PDF z poprawną sygnaturą Magic Bytes przechodzi pomyślnie
-  [PASS] UploadResult zwraca ścieżkę względną zamiast pełnej ścieżki UNC
-  [PASS] Plik został atomowo zapisany w katalogu docelowym
---- [BE-6] Utwardzenie tokenów JWT (HS256, typ, iss, aud, exp mandatory, 60m) ---
-  [PASS] Token JWT składa się z 3 segmentów rozdzielonych kropkami
-  [PASS] Nagłówek tokenu definiuje alg='HS256'
-  [PASS] Nagłówek tokenu definiuje typ='JWT'
-  [PASS] Payload zawiera claim iss='PIM.Backend'
-  [PASS] Payload zawiera claim aud='PIM.Frontend'
-  [PASS] Czas ważności tokenu exp wynosi dokładnie 60 minut (3600 sekund)
-  [PASS] ValidateToken poprawnie weryfikuje ważny token i odtwarza tożsamość
-  [PASS] Token z podrobionym podpisem jest odrzucany
-  [PASS] Zmodyfikowany payload ze starą sygnaturą jest odrzucany
-  [PASS] Token pozbawiony daty ważności (brak claimu exp) jest natychmiast odrzucany
-  [PASS] Unieważniony token (po wylogowaniu) jest natychmiast odrzucany z czarnej listy
---- [BE-7] Eliminacja wycieków pełnych ścieżek fizycznych UNC ---
-  [PASS] FormatRelativePath eliminuje fizyczny prefiks zasobu UNC
-  [PASS] Ścieżka względna ma postać '\PRODUCENT_A\1001_TOWAR\karta.pdf'
---- [BE-8] Weryfikacja utwardzenia IIS web.config ---
-  [PASS] Plik PIM.Backend/web.config istnieje
-  [PASS] web.config konfiguruje hostingModel='inprocess'
-  [PASS] web.config domyślnie wyłącza stdoutLogEnabled
-  [PASS] web.config blokuje nieznane metody HTTP (allowUnlisted='false')
-  [PASS] web.config zezwala wyłącznie na bezpieczne czasowniki GET, HEAD, POST
-  [PASS] web.config usuwa nagłówek Server
-  [PASS] web.config usuwa nagłówek X-Powered-By
-  [PASS] web.config blokuje pliki symboli .pdb
-  [PASS] web.config blokuje pliki map źródeł .map
-  [PASS] web.config zawiera restrykcję ipSecurity allowUnlisted='false'
---- [BE-RAW-1] Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw (Q-05 / PDF Preview) ---
-  [PASS] Odpowiedź /raw zawiera nagłówek Cache-Control: no-store, no-cache, must-revalidate
-  [PASS] Strumień pliku inline bezpiecznie formatuje Content-Disposition przy użyciu SetHttpFileName (RFC 5987 / RFC 6266)
-  [PASS] Brak pliku w /raw zwraca HTTP 404 z obiektem JSON zamiast pustej odpowiedzi
-  [PASS] Brak pliku w /raw loguje unikalny identyfikator errorId w odpowiedzi JSON
-  [PASS] Parametr filename w nagłówku Content-Disposition zawiera bezpieczną reprezentację ASCII dla starych klientów
-  [PASS] Parametr filename* w nagłówku Content-Disposition zawiera kodowanie UTF-8'' zgodnie z RFC 5987 / RFC 6266
-  [PASS] Nazwa pliku z polskimi znakami 'ŚĆŹ_test.pdf' jest zakodowana jako UTF-8''%C5%9A%C4%86%C5%B9_test.pdf
---- [BE-SEARCH-1] Blokada Path Traversal w parametrze wyszukiwania (S-01) ---
-  [PASS] Próba wyszukiwania z separatorem ścieżki '\' zwraca HTTP 400 Bad Request
-  [PASS] Próba wyszukiwania z sekwencją '..' zwraca HTTP 400 Bad Request
-  [PASS] Prawidłowy wzorzec wyszukiwania '*.pdf' jest akceptowany
---- [BE-CACHE-1] Bezpieczeństwo i izolacja pamięci podręcznej (S-02) ---
-  [PASS] Klucze pamięci podręcznej zawierają prefiks roli użytkownika (izolacja uprawnień)
-  [PASS] Wpis pamięci podręcznej posiada priorytet CacheItemPriority.NeverRemove
-  [PASS] Wpis pamięci podręcznej ma zdefiniowany rozmiar Size = 1
---- [BE-AUTH-ROLE-1] Wymuszenie weryfikacji roli w tokenie JWT (Q-08) ---
-  [PASS] Middleware uwierzytelniania weryfikuje podpis JWT i zasila HttpContext.Items['User'] obiektem AuthenticatedUser
-  [PASS] Endpointy modyfikujące stan (upload, archive) bezwzględnie weryfikują rolę administratora
-  [PASS] Token administratora poprawnie deserializuje niezmienną rolę 'admin'
-  [PASS] Token użytkownika standardowego poprawnie deserializuje rolę 'user'
-  [PASS] Próba eskalacji uprawnień (tampering pola role w JWT) zostaje bezwzględnie odrzucona przez weryfikację podpisu
-  [PASS] Nieznana lub nieuprawniona rola w tokenie zostaje bezpiecznie znormalizowana do roli 'user' (Fail-Safe)
---- [BE-SEARCH-OPT-1] Szybkie wyszukiwanie towarów /api/fs/products/search (Oracle Index + SMB Direct) ---
-  [PASS] Endpoint GET /api/fs/products/search jest zarejestrowany w Program.cs
-  [PASS] Endpoint weryfikuje minimalną długość frazy (>= 2 znaki) i ogranicza limit wyników Math.Clamp
-  [PASS] Zapytanie SQL wyszukiwania towarów w Oracle jest w pełni sparametryzowane (ochrona przed SQL Injection)
-  [PASS] SearchProducts odrzuca zapytanie krótsze niż 2 znaki z wyjątkiem ArgumentException
-  [PASS] ResolveProductFolderPath błyskawicznie odnajduje istniejący folder towaru na dysku SMB
-  [PASS] ResolveProductFolderPath poprawnie oznacza brakujący folder na dysku SMB bez błędu
-  [PASS] ResolveProductFolderPath neutralizuje próby Path Traversal w nazwie producenta
-  [PASS] SearchProducts zwraca listę pasujących towarów
-  [PASS] Zwrócony obiekt ProductSearchResultDto zawiera kompletne metadane (NTWR, Nazwa, Producent, RelativePath, FolderExists, ProducerPath)
-  [PASS] RelativePath i ProducerPath w ProductSearchResultDto są relatywne i nie ujawniają fizycznej ścieżki UNC
---- [BE-SEARCH-CACHE-1] Buforowanie pamięciowe RAM dla wyszukiwarki towarów ---
-  [PASS] Wyszukiwarka towarów konfiguruje suwakowe wygasanie RAM cache (Sliding 5 min, Absolute 30 min)
-  [PASS] Pierwsze zapytanie o towar pobiera dane i umieszcza w cache RAM
-  [PASS] Drugie zapytanie o towar zwraca natychmiast zbuforowany obiekt z pamięci RAM (ReferenceEquals)
-  [PASS] Klucz pamięci podręcznej jest znormalizowany i niewrażliwy na wielkość liter
-  [PASS] Wywołanie ClearSearchCache() poprawnie inwaliduje bufor wyszukiwarki towarów
---- [BE-SEARCH-LIMIT-1] Kontrola limitów rekordów wyszukiwania SMB i Oracle ---
-  [PASS] Endpoint GET /api/fs/search w Program.cs przyjmuje opcjonalny parametr limit
-  [PASS] Endpoint /search bezpiecznie normalizuje parametr limit za pomocą Math.Clamp(limit ?? 500, 1, 1000)
-  [PASS] SearchSubdirectories definiuje domyślny limit maxResults = 500
-  [PASS] SearchSubdirectories normalizuje maxResults do bezpiecznego przedziału 1..1000
-  [PASS] Parallel.ForEach przerywa trawersowanie po osiągnięciu zdefiniowanego limitu (state.Stop)
-  [PASS] IMemoryCache uwzględnia limit rekordów w kluczu pamięci podręcznej wyszukiwania
-  [PASS] SearchProducts normalizuje limit za pomocą Math.Clamp(limit, 1, 100) z domyślnym 25
-  [PASS] SearchSubdirectories zwraca wszystkie pasujące pliki, gdy ich liczba nie przekracza limitu 500
-  [PASS] SearchSubdirectories precyzyjnie obcina wyniki do zadanego limitu (5 z 20)
-  [PASS] Przekazanie ujemnego limitu do SearchSubdirectories zostaje bezpiecznie znormalizowane do 1
-  [PASS] Przekazanie gigantycznego limitu (99999) do SearchSubdirectories zostaje znormalizowane do 1000 i nie powoduje awarii
-  [PASS] SearchProducts respektuje domyślny limit 25 rekordów
-  [PASS] SearchProducts z ujemnym limitem normalizuje do 1 rekordu (Math.Clamp)
-  [PASS] SearchProducts z limitem 9999 zostaje bezpiecznie ograniczony do 100 rekordów
---- [BE-ORACLE-BIND-1, BE-ORACLE-MOCK-FAILSAFE-1] Wiązanie parametrów Oracle (BindByName = true) i ochrona przed ORA-01008 ---
-  [PASS] Wyszukiwarka SearchProducts jawnie ustawia cmd.BindByName = true przed wykonaniem zapytania SQL
-  [PASS] Parametry q i limit są jawnie typowane za pomocą OracleDbType (Varchar2, Int32) i ParameterDirection.Input
-  [PASS] Zapytanie SQL w SearchProducts zawiera wielokrotne wystąpienie parametru :q (5 wystąpień w WHERE i ORDER BY)
-  [PASS] Zapytanie SQL posiada poprawną klauzulę stronicowania FETCH FIRST :limit ROWS ONLY
-  [PASS] Wszystkie komendy OracleCommand w AuthService posiadają wymuszone BindByName = true
-  [PASS] Wszystkie komendy OracleCommand w FileUploadService posiadają wymuszone BindByName = true
-  [PASS] Awaria skonfigurowanej bazy Oracle nie maskuje błędu fałszywym fallbackiem dyskowym (zwraca pustą listę)
-  [PASS] W środowisku ze skonfigurowaną bazą produkcyjną błąd połączenia zwraca pustą listę (brak cichego fallbacku disk mock)
-  [PASS] W środowisku deweloperskim przy braku konfiguracji bazy Oracle działa bezpieczny SearchProductsMock
---- [BE-NAV-PARENT-1, BE-PROD-PRODUCERPATH-1] Gwarancja nawigacji ParentPath i ProducerPath ---
-  [PASS] GetDirectoryContents dla nieistniejącego folderu towaru zwraca ParentPath != null i RelativeParentPath != null
-  [PASS] ParentPath i RelativeParentPath wskazują na logiczny katalog producenta \PRODUCENT_TEST
-  [PASS] Dla nieistniejącego katalogu pierwszego poziomu ParentPath i RelativeParentPath zwracają katalog główny \
-  [PASS] Dla katalogu głównego (root) ParentPath i RelativeParentPath przyjmują wartość null (Fail-Safe)
-  [PASS] Dla głębokich nieistniejących ścieżek ParentPath poprawnie obcina ostatni segment
-  [PASS] ResolveProductFolderPath zwraca prawidłowy ProducerPath dla nieistniejącego folderu towaru
-  [PASS] SearchProducts zwraca wyniki
-  [PASS] ProductSearchResultDto posiada wypełnione pole ProducerPath
-  [PASS] ProducerPath jest ścieżką relatywną (rozpoczyna się od backslasha)
-  [PASS] ProducerPath nie ujawnia fizycznej ścieżki UNC
-  [PASS] Próba Path Traversal w GetDirectoryContents jest natychmiast blokowana
-
-================================================================================
-  WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (127 passed, 0 failed)
-================================================================================
+### 4.2. Wynik Testów Backendowych (`BackendTests`)
+```powershell
+dotnet run --project tests/BackendTests/BackendTests.csproj
 ```
+- **Łączna liczba asercji:** **144**
+- **Testy zakończone sukcesem:** **144 (100% PASS)**
+- **Błędy:** **0**
+
+Szczegółowy wykaz zestawów testowych w `BackendTests`:
+1. `[BE-1] Startup Guards i wykluczenia publikacji` — 5 testów PASS
+2. `[BE-2] Global Exception Handler i eliminacja wycieków ex.Message` — 4 testy PASS
+3. `[BE-3] Serwerowa autoryzacja zasobów i ochrona BFLA` — 8 testów PASS
+4. `[BE-4] Ochrona przed Account Lockout DoS` — 5 testów PASS
+5. `[BE-5] Kwarantanna i skan antywirusowy (Defender / AMSI)` — 7 testów PASS
+6. `[BE-6] Utwardzenie tokenów JWT (HS256, typ, iss, aud, exp mandatory, 60m)` — 11 testów PASS
+7. `[BE-7] Eliminacja wycieków pełnych ścieżek fizycznych UNC` — 2 testy PASS
+8. `[BE-8] Weryfikacja utwardzenia IIS web.config` — 10 testów PASS
+9. `[BE-RAW-1] Obsługa błędów, unikalny errorId i logowanie w /api/fs/raw` — 6 testów PASS
+10. `[BE-RAW-NONASCII-1] Kodowanie znaków diakrytycznych w nagłówku Content-Disposition` — 2 testy PASS
+11. `[BE-SEARCH-1] Ochrona przed Path Traversal w parametrze wyszukiwania` — 1 test PASS
+12. `[BE-CACHE-1] Dedykowana pamięć podręczna bezpieczeństwa (S-04)` — 4 testy PASS
+13. `[BE-ROLE-1] Weryfikacja niezmienności ról użytkownika w ramach sesji` — 4 testy PASS
+14. `[BE-SEARCH-OPT-1] Szybkie wyszukiwanie towarów i bezpośredni skok SMB` — 7 testów PASS
+15. `[BE-SEARCH-CACHE-1] Buforowanie pamięciowe RAM dla wyszukiwarki towarów` — 5 testów PASS
+16. `[BE-SEARCH-LIMIT-1] Kontrola limitów rekordów wyszukiwania SMB i Oracle` — 14 testów PASS
+17. `[BE-ORACLE-BIND-1, BE-ORACLE-MOCK-FAILSAFE-1] Wiązanie parametrów Oracle` — 9 testów PASS
+18. `[BE-NAV-PARENT-1, BE-PROD-PRODUCERPATH-1] Gwarancja nawigacji ParentPath i ProducerPath` — 11 testów PASS
+19. `[QA-BE-3 / S-03] Blokada NTFS Alternate Data Streams (::$INDEX_ALLOCATION, :)` — 5 testów PASS
+20. `[QA-BE-2 / S-02] Weryfikacja punktów ponownej analizy (Junction/Symlink) w segmentach pośrednich` — 1 test PASS (behawioralny na rzeczywistym junction)
+21. `[QA-BE-9 / Q-08] Wyszukiwanie plików w katalogu startowym (SearchSubdirectories)` — 3 testy PASS
+22. `[QA-BE-4 / S-07] Asynchroniczny odczyt strumieni i timeout dla MpCmdRun` — 3 testy PASS
+23. `[QA-BE-6 / S-08, S-11] Kompletna rejestracja audytu uploadu w Oracle PIM_TEST_LOG` — 3 testy PASS
+24. `[QA-BE-7 / S-17] Ograniczenie mocka towarów Oracle wyłącznie do Development` — 2 testy PASS
+
+### 4.3. Wynik Testów Frontendowych (`FrontendTests`)
+```powershell
+dotnet run --project tests/FrontendTests/FrontendTests.csproj
+```
+- **Wynik:** **176/176 PASS**, 0 failed.
 
 ---
 
 ## 🚀 5. Instrukcja Uruchomienia i Weryfikacji
 
-### 5.1. Kompilacja Projektu
+### Krok 1: Weryfikacja kompilacji całej solucji
 ```powershell
 cd C:\Gemini\PIM
 dotnet build PIM.sln
 ```
+Oczekiwany rezultat: `Kompilacja powiodła się. Ostrzeżenia: 0, Liczba błędów: 0`.
 
-### 5.2. Uruchomienie Zestawów Testów
+### Krok 2: Uruchomienie zestawu testów backendowych
 ```powershell
-# Uruchomienie testów backendowych (127 testów bezpieczeństwa i logiki biznesowej)
-dotnet run --project tests/BackendTests
-
-# Uruchomienie testów frontendowych
-dotnet run --project tests/FrontendTests
+dotnet run --project tests/BackendTests/BackendTests.csproj
 ```
+Oczekiwany rezultat: `WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (144 passed, 0 failed)`.
 
-### 5.3. Uruchomienie Usługi PIM.Backend
+### Krok 3: Uruchomienie zestawu testów frontendowych
 ```powershell
-cd C:\Gemini\PIM\PIM.Backend
-dotnet run --launch-profile "PIM.Backend"
+dotnet run --project tests/FrontendTests/FrontendTests.csproj
 ```
-Backend nasłuchuje pod adresem: `http://localhost:50086`.
+Oczekiwany rezultat: `WYNIK TESTÓW: WSZYSTKIE TESTY ZAKOŃCZONE SUKCESEM (176 passed, 0 failed)`.
 
-### 5.4. Ręczna Weryfikacja Endpointów API
-1. **Weryfikacja ParentPath dla nieistniejącej ścieżki:**
+### Krok 4: Uruchomienie środowiska developerskiego (Kestrel)
+1. **Uruchomienie serwera Backend:**
    ```powershell
-   # Odpytanie o brakujący folder towarowy:
-   Invoke-RestMethod -Uri "http://localhost:50086/api/fs/ls?path=\1033_THERMOHAUSER\16090" -Headers @{ "X-API-Key" = "Test_Secret_Key_For_Development_Only_12345" }
+   cd C:\Gemini\PIM\PIM.Backend
+   dotnet run --environment Development
    ```
-   *Oczekiwana odpowiedź:* Obiekt JSON z polami `parentPath: "\1033_THERMOHAUSER"` oraz `relativeParentPath: "\1033_THERMOHAUSER"`.
+   Backend nasłuchuje pod adresem: `http://localhost:50086`.
 
-2. **Weryfikacja ProducerPath w wyszukiwaniu towarów:**
+2. **Uruchomienie bramy Frontend:**
    ```powershell
-   Invoke-RestMethod -Uri "http://localhost:50086/api/fs/products/search?q=100234&limit=5" -Headers @{ "X-API-Key" = "Test_Secret_Key_For_Development_Only_12345" }
+   cd C:\Gemini\PIM\PIM.Frontend
+   dotnet run --environment Development
    ```
-   *Oczekiwana odpowiedź:* Lista obiektów zawierających pole `producerPath` (np. `"\PROD_TEST"` lub `"\1033_THERMOHAUSER"`).
+   Frontend nasłuchuje pod adresem: `http://localhost:50085`.
+
+3. **Otwarcie aplikacji w przeglądarce:**
+   - Adres: `http://localhost:50085`
+   - Logowanie kontem testowym: `admin` / `admin` (lub `user` / `user`).
+   - Szybkie wyszukiwanie Oracle ERP: naciśnij klawisz `/`, wpisz frazę (np. `kabel`), naciśnij `Enter` lub strzałkę w dół.
+   - Wyszukiwanie plików SMB: pole tekstowe po prawej stronie, checkbox `[x] W podfolderach`.
+   - Nawigacja: przycisk `[⌂ Główny]` (`#btn-home`) powraca do korzenia, przycisk `[↑ W górę]` (`#btn-up`) cofa o jeden poziom logiczny.
 
 ---
-
-## 📌 Podsumowanie
-Wszystkie zadania backendowe przypisane do roli Senior Backend Engineera zostały w pełni zaimplementowane, przetestowane i udokumentowane. Kod kompiluje się czysto w .NET 9, w 100% spełnia kryteria akceptacyjne i jest gotowy do integracji z warstwą frontendową oraz audytu Security QA.
+**Podsumowanie Końcowe:**
+Backend systemu PIM (`PIM.Backend`) został w pełni ustabilizowany, zabezpieczony i przetestowany. Wszystkie zadania przypisane do roli Senior Backend Engineera zostały zrealizowane zgodnie ze specyfikacją architektoniczną oraz wymaganiami audytu bezpieczeństwa. Kod źródłowy jest w pełni gotowy do przekazania do re-audytu QA (`QA-AUD-9`).

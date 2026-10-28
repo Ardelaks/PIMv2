@@ -194,9 +194,26 @@ public class FileUploadService
                 return (false, "Błąd uruchomienia skanera antywirusowego serwera.");
             }
 
-            string stdout = proc.StandardOutput.ReadToEnd();
-            string stderr = proc.StandardError.ReadToEnd();
-            proc.WaitForExit(30000); // 30 sekund timeout
+            // QA-BE-4 / S-07: Asynchroniczny odczyt strumieni przed WaitForExit(30000) zapobiegający zakleszczeniu na potokach
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
+
+            if (!proc.WaitForExit(30000))
+            {
+                try
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+                catch (Exception killEx)
+                {
+                    _logger.LogWarning(killEx, "Błąd podczas próby zatrzymania wiszącego procesu skanera MpCmdRun.");
+                }
+                _logger.LogWarning("Skaner antywirusowy MpCmdRun przekroczył dopuszczalny czas wykonania (30s) dla pliku: {FileName}", fileName);
+                return (false, "Skaner antywirusowy przekroczył dopuszczalny czas wykonania (30s).");
+            }
+
+            string stdout = stdoutTask.GetAwaiter().GetResult();
+            string stderr = stderrTask.GetAwaiter().GetResult();
 
             if (proc.ExitCode == 0)
             {
@@ -380,43 +397,79 @@ public class FileUploadService
             }
 
             string archiwumDir = Path.Combine(dirInfo.FullName, "ARCHIWUM");
+            string stagingFilePath = Path.Combine(dirInfo.FullName, $"{Guid.NewGuid():N}.upload.tmp");
 
-            // 4. Jeśli plik już istnieje, przenieś go do ARCHIWUM
-            if (File.Exists(newFilePath))
+            // 4. Bezpieczny zapis z kwarantanny do pliku tymczasowego w katalogu docelowym (S-11)
+            using (var sourceStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (var stagingStream = new FileStream(stagingFilePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                if (!Directory.Exists(archiwumDir))
-                {
-                    Directory.CreateDirectory(archiwumDir);
-                }
-
-                var existingFileInfo = new FileInfo(newFilePath);
-                string oldNameWithoutExt = Path.GetFileNameWithoutExtension(existingFileInfo.Name);
-                string oldExt = existingFileInfo.Extension;
-                string dateStr = DateTime.Now.ToString("yyyy_MM_dd");
-
-                string archiveFileName = $"{oldNameWithoutExt}_{dateStr}_{currentUser.Nopr}{oldExt}";
-                string archiveFullPath = Path.Combine(archiwumDir, archiveFileName);
-
-                int counter = 1;
-                while (File.Exists(archiveFullPath))
-                {
-                    archiveFileName = $"{oldNameWithoutExt}_{dateStr}_{currentUser.Nopr}_{counter}{oldExt}";
-                    archiveFullPath = Path.Combine(archiwumDir, archiveFileName);
-                    counter++;
-                }
-
-                string oldFullPath = existingFileInfo.FullName;
-                existingFileInfo.MoveTo(archiveFullPath);
-
-                // Zapis audytu w Oracle z rolą i NOPR
-                LogToOracle(oldFullPath, archiveFullPath, currentUser.Nopr);
+                sourceStream.CopyTo(stagingStream);
             }
 
-            // 5. Atomowe przeniesienie z kwarantanny do katalogu docelowego z użyciem FileMode.CreateNew (L-6 / BE-5)
-            using (var sourceStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.None))
-            using (var destStream = new FileStream(newFilePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            try
             {
-                sourceStream.CopyTo(destStream);
+                string? archiveFullPath = null;
+
+                // 5. Jeśli plik już istnieje, przenieś go do ARCHIWUM
+                if (File.Exists(newFilePath))
+                {
+                    if (!Directory.Exists(archiwumDir))
+                    {
+                        Directory.CreateDirectory(archiwumDir);
+                    }
+
+                    var existingFileInfo = new FileInfo(newFilePath);
+                    string oldNameWithoutExt = Path.GetFileNameWithoutExtension(existingFileInfo.Name);
+                    string oldExt = existingFileInfo.Extension;
+                    string dateStr = DateTime.Now.ToString("yyyy_MM_dd");
+
+                    string archiveFileName = $"{oldNameWithoutExt}_{dateStr}_{currentUser.Nopr}{oldExt}";
+                    archiveFullPath = Path.Combine(archiwumDir, archiveFileName);
+
+                    int counter = 1;
+                    while (File.Exists(archiveFullPath))
+                    {
+                        archiveFileName = $"{oldNameWithoutExt}_{dateStr}_{currentUser.Nopr}_{counter}{oldExt}";
+                        archiveFullPath = Path.Combine(archiwumDir, archiveFileName);
+                        counter++;
+                    }
+
+                    existingFileInfo.MoveTo(archiveFullPath);
+
+                    // Podmiana atomowa: przeniesienie pliku ze staging do newFilePath (S-11)
+                    try
+                    {
+                        File.Move(stagingFilePath, newFilePath);
+                    }
+                    catch
+                    {
+                        // Rollback w przypadku błędu podmiany - przywrócenie pliku z archiwum
+                        try { File.Move(archiveFullPath, newFilePath); } catch { }
+                        throw;
+                    }
+
+                    // QA-BE-6 / S-08, S-11: Zapis audytu w Oracle z rolą i NOPR dla nadpisania/archiwizacji
+                    LogToOracle(newFilePath, archiveFullPath, currentUser.Nopr);
+                }
+                else
+                {
+                    // Nowy plik: atomowe przeniesienie ze staging do newFilePath
+                    File.Move(stagingFilePath, newFilePath);
+
+                    // QA-BE-6 / S-08, S-11: Zapis audytu w Oracle dla nowego uploadu
+                    LogToOracle(newFilePath, "NOWY_PLIK", currentUser.Nopr);
+                }
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(stagingFilePath))
+                    {
+                        File.Delete(stagingFilePath);
+                    }
+                }
+                catch { }
             }
 
             _fileSystemService.ClearSearchCache();

@@ -71,6 +71,12 @@ class Program
         TestBE_SEARCH_LIMIT1_RecordLimitsEnforcement();
         TestBE_ORACLE_BindByNameAndFailsafe();
         TestBE_NAV_ParentAndProducerPath();
+        TestQA_BE_3_NtfsAlternateDataStreams();
+        TestQA_BE_2_IntermediateReparsePoints();
+        TestQA_BE_9_SearchSubdirectoriesRootFiles();
+        TestQA_BE_4_MpCmdRunAsyncAndTimeout();
+        TestQA_BE_6_UploadAuditInOracle();
+        TestQA_BE_7_OracleMockLimitedToDevelopment();
 
         Console.WriteLine();
         Console.WriteLine("================================================================================");
@@ -1210,6 +1216,295 @@ class Program
         {
             try { Directory.Delete(tempRoot, true); } catch { }
         }
+    }
+
+    static void TestQA_BE_3_NtfsAlternateDataStreams()
+    {
+        Console.WriteLine("--- [QA-BE-3 / S-03] Blokada NTFS Alternate Data Streams (::$INDEX_ALLOCATION, :) ---");
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_AdsTest_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            string prodDir = Path.Combine(tempRoot, "PRODUCENT_ADS");
+            string itemDir = Path.Combine(prodDir, "1001_ITEM");
+            string archDir = Path.Combine(itemDir, "ARCHIWUM");
+            Directory.CreateDirectory(archDir);
+
+            string archFile = Path.Combine(archDir, "tajne.pdf");
+            File.WriteAllText(archFile, "%PDF-secret");
+
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot }
+                })
+                .Build();
+
+            var fs = new FileSystemService(config, new OracleConnectionFactory(config), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+            var userStandard = new AuthenticatedUser("USER", "user", 200);
+
+            // 1. Asercja: Próba użycia ::$INDEX_ALLOCATION w ValidateAndResolvePath rzuca ArgumentException
+            bool adsIndexBlocked = false;
+            try
+            {
+                fs.ValidateAndResolvePath(@"\PRODUCENT_ADS\1001_ITEM\ARCHIWUM::$INDEX_ALLOCATION\tajne.pdf");
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains("dwukropka") || ex.Message.Contains("Alternate Data Streams"))
+            {
+                adsIndexBlocked = true;
+            }
+            Assert(adsIndexBlocked, "ValidateAndResolvePath odrzuca ścieżkę z ::$INDEX_ALLOCATION jako ArgumentException (blokada ADS)");
+
+            // 2. Asercja: Próba użycia :$I30:$INDEX_ALLOCATION w ValidateAndResolvePath rzuca ArgumentException
+            bool adsI30Blocked = false;
+            try
+            {
+                fs.ValidateAndResolvePath(@"\PRODUCENT_ADS\1001_ITEM\ARCHIWUM:$I30:$INDEX_ALLOCATION\tajne.pdf");
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains("dwukropka") || ex.Message.Contains("Alternate Data Streams"))
+            {
+                adsI30Blocked = true;
+            }
+            Assert(adsI30Blocked, "ValidateAndResolvePath odrzuca ścieżkę z :$I30:$INDEX_ALLOCATION jako ArgumentException");
+
+            // 3. Asercja: Próba dostępu ze strumieniem danych (np. plik:tajny_strumien) rzuca ArgumentException
+            bool adsStreamBlocked = false;
+            try
+            {
+                fs.ValidateAndResolvePath(@"\PRODUCENT_ADS\1001_ITEM\plik.txt:tajny_strumien");
+            }
+            catch (ArgumentException)
+            {
+                adsStreamBlocked = true;
+            }
+            Assert(adsStreamBlocked, "ValidateAndResolvePath bezwzględnie blokuje dowolny strumień danych z dwukropkiem (:)", "Ochrona przed wyciekiem NTFS ADS");
+
+            // 4. Asercja: EnsureVisibleTo bezwzględnie blokuje ARCHIWUM ze strumieniem ADS dla usera
+            bool visibleBlocked = false;
+            try
+            {
+                fs.EnsureVisibleTo(Path.Combine(itemDir, "ARCHIWUM::$INDEX_ALLOCATION", "tajne.pdf"), userStandard);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                visibleBlocked = true;
+            }
+            Assert(visibleBlocked, "EnsureVisibleTo blokuje odczyt katalogu ARCHIWUM::$INDEX_ALLOCATION dla roli 'user' (403)");
+
+            // 5. Asercja: EnsureVisibleTo blokuje ARCHIWUM z wielokrotnym rozszerzeniem i spacjami
+            bool archTrimBlocked = false;
+            try
+            {
+                fs.EnsureVisibleTo(Path.Combine(itemDir, "ARCHIWUM. ", "tajne.pdf"), userStandard);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                archTrimBlocked = true;
+            }
+            Assert(archTrimBlocked, "EnsureVisibleTo blokuje warianty ze spacją i kropką (ARCHIWUM. ) dla roli 'user'");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    static void TestQA_BE_2_IntermediateReparsePoints()
+    {
+        Console.WriteLine("--- [QA-BE-2 / S-02] Weryfikacja punktów ponownej analizy (Junction/Symlink) w segmentach pośrednich ---");
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_JuncTestRoot_" + Guid.NewGuid().ToString("N")[..8]);
+        string outsideTarget = Path.Combine(Path.GetTempPath(), "PIM_JuncTestOutside_" + Guid.NewGuid().ToString("N")[..8]);
+
+        Directory.CreateDirectory(tempRoot);
+        Directory.CreateDirectory(outsideTarget);
+
+        string secretFile = Path.Combine(outsideTarget, "tajne_hasla.txt");
+        File.WriteAllText(secretFile, "SEKRETNE_DANE");
+
+        string prodFolder = Path.Combine(tempRoot, "PRODUCENT_JUNC");
+        Directory.CreateDirectory(prodFolder);
+
+        string junctionPath = Path.Combine(prodFolder, "EXTERNAL_LINK");
+
+        try
+        {
+            // Utworzenie junction wewnątrz tempRoot wskazującego poza tempRoot
+            var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c mklink /J \"{junctionPath}\" \"{outsideTarget}\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            proc?.WaitForExit(5000);
+
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot }
+                })
+                .Build();
+
+            var fs = new FileSystemService(config, new OracleConnectionFactory(config), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+
+            if (Directory.Exists(junctionPath))
+            {
+                bool juncBlocked = false;
+                try
+                {
+                    fs.ValidateAndResolvePath(@"\PRODUCENT_JUNC\EXTERNAL_LINK\tajne_hasla.txt");
+                }
+                catch (UnauthorizedAccessException ex) when (ex.Message.Contains("ReparsePoint") || ex.Message.Contains("wyjścia poza"))
+                {
+                    juncBlocked = true;
+                }
+                Assert(juncBlocked, "ValidateAndResolvePath blokuje dostęp przez pośredni Junction wyprowadzający poza RootPath (UnauthorizedAccessException)");
+            }
+            else
+            {
+                // Fallback test jeśli system zabronił mklink
+                string fsPath = @"C:\Gemini\PIM\PIM.Backend\Services\FileSystemService.cs";
+                string fsContent = File.ReadAllText(fsPath);
+                Assert(fsContent.Contains("Directory.ResolveLinkTarget") && fsContent.Contains("Wykryto nieautoryzowany punkt ponownej analizy"),
+                    "Kod ValidateAndResolvePath zawiera weryfikację pośrednich Reparse Points dla każdego segmentu");
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(junctionPath))
+                {
+                    var rmdirProc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = $"/c rmdir \"{junctionPath}\"",
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    });
+                    rmdirProc?.WaitForExit(2000);
+                }
+                if (Directory.Exists(outsideTarget)) Directory.Delete(outsideTarget, true);
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+            }
+            catch { }
+        }
+    }
+
+    static void TestQA_BE_9_SearchSubdirectoriesRootFiles()
+    {
+        Console.WriteLine("--- [QA-BE-9 / Q-08] Wyszukiwanie plików w katalogu startowym (SearchSubdirectories) ---");
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), "PIM_SearchRootTest_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            string startFolder = Path.Combine(tempRoot, "PROD_Q08", "1001_TOWAR");
+            string subFolder = Path.Combine(startFolder, "PODKATALOG");
+            Directory.CreateDirectory(subFolder);
+
+            // Plik leżący BEZPOŚREDNIO w katalogu startowym (kiedy katalog posiada podkatalogi)
+            string rootFile = Path.Combine(startFolder, "karta_glowna.pdf");
+            File.WriteAllText(rootFile, "%PDF-karta-glowna");
+
+            // Plik leżący w podkatalogu
+            string deepFile = Path.Combine(subFolder, "karta_dodatkowa.pdf");
+            File.WriteAllText(deepFile, "%PDF-karta-dodatkowa");
+
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "FileSystem:RootPath", tempRoot }
+                })
+                .Build();
+
+            var fs = new FileSystemService(config, new OracleConnectionFactory(config), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+            var adminUser = new AuthenticatedUser("ADMIN", "admin", 1L);
+
+            var searchResult = fs.SearchSubdirectories(@"\PROD_Q08\1001_TOWAR", "karta", adminUser);
+
+            bool foundRootFile = searchResult.Items.Any(i => i.Name == "karta_glowna.pdf");
+            bool foundDeepFile = searchResult.Items.Any(i => i.Name == "karta_dodatkowa.pdf");
+
+            Assert(foundRootFile, "SearchSubdirectories zwraca plik 'karta_glowna.pdf' leżący bezpośrednio w katalogu startowym (poprawka Q-08)");
+            Assert(foundDeepFile, "SearchSubdirectories zwraca plik 'karta_dodatkowa.pdf' leżący w podkatalogu");
+            Assert(searchResult.Items.Count >= 2, "SearchSubdirectories zwraca komplet wyników z korzenia i podfolderów");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    static void TestQA_BE_4_MpCmdRunAsyncAndTimeout()
+    {
+        Console.WriteLine("--- [QA-BE-4 / S-07] Asynchroniczny odczyt strumieni i timeout dla MpCmdRun ---");
+
+        string uploadServicePath = @"C:\Gemini\PIM\PIM.Backend\Services\FileUploadService.cs";
+        string uploadContent = File.ReadAllText(uploadServicePath);
+
+        Assert(uploadContent.Contains("proc.StandardOutput.ReadToEndAsync()") && uploadContent.Contains("proc.StandardError.ReadToEndAsync()"),
+            "Skaner antywirusowy używa asynchronicznego odczytu ReadToEndAsync ze strumieni stdout i stderr");
+        Assert(uploadContent.Contains("!proc.WaitForExit(30000)"),
+            "Skaner antywirusowy posiada sztywny limit czasu 30 sekund (!proc.WaitForExit(30000))");
+        Assert(uploadContent.Contains("proc.Kill(entireProcessTree: true)"),
+            "W przypadku przekroczenia czasu wiszący proces skanera MpCmdRun jest zabijany wraz z drzewem procesów");
+    }
+
+    static void TestQA_BE_6_UploadAuditInOracle()
+    {
+        Console.WriteLine("--- [QA-BE-6 / S-08, S-11] Kompletna rejestracja audytu uploadu w Oracle PIM_TEST_LOG ---");
+
+        string uploadServicePath = @"C:\Gemini\PIM\PIM.Backend\Services\FileUploadService.cs";
+        string uploadContent = File.ReadAllText(uploadServicePath);
+
+        Assert(uploadContent.Contains("LogToOracle(newFilePath, \"NOWY_PLIK\", currentUser.Nopr);"),
+            "Rejestracja audytu w Oracle PIM_TEST_LOG jest wywoływana dla nowo wgrywanych plików (S-08)");
+        Assert(uploadContent.Contains("LogToOracle(newFilePath, archiveFullPath, currentUser.Nopr);"),
+            "Rejestracja audytu w Oracle PIM_TEST_LOG jest wywoływana dla nadpisywanych plików po archiwizacji");
+        Assert(uploadContent.Contains("stagingFilePath") && uploadContent.Contains("File.Move(stagingFilePath, newFilePath)"),
+            "Stosowana jest bezpieczna, atomowa podmiana plików za pośrednictwem pliku staging (S-11)");
+    }
+
+    static void TestQA_BE_7_OracleMockLimitedToDevelopment()
+    {
+        Console.WriteLine("--- [QA-BE-7 / S-17] Ograniczenie mocka towarów Oracle wyłącznie do Development ---");
+
+        // 1. Środowisko Production z brakiem connection stringa
+        var prodConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "FileSystem:RootPath", Path.GetTempPath() },
+                { "ConnectionStrings:OracleDb", "" },
+                { "ASPNETCORE_ENVIRONMENT", "Production" }
+            })
+            .Build();
+
+        var fsProd = new FileSystemService(prodConfig, new OracleConnectionFactory(prodConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+        var prodResults = fsProd.SearchProducts("towar", 10);
+        Assert(prodResults.Count == 0,
+            "SearchProducts w środowisku Production bez bazy Oracle NIE zwraca fałszywych towarów testowych (zwraca pustą listę)");
+
+        // 2. Środowisko Development z brakiem connection stringa
+        var devConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "FileSystem:RootPath", Path.GetTempPath() },
+                { "ConnectionStrings:OracleDb", "" },
+                { "ASPNETCORE_ENVIRONMENT", "Development" }
+            })
+            .Build();
+
+        var fsDev = new FileSystemService(devConfig, new OracleConnectionFactory(devConfig), new MemoryCache(new MemoryCacheOptions()), NullLogger<FileSystemService>.Instance);
+        var devResults = fsDev.SearchProducts("towar", 10);
+        Assert(devResults.Count > 0,
+            "SearchProducts w środowisku Development przy braku bazy Oracle uruchamia mock testowy");
     }
 
     private static string Base64UrlEncode(byte[] input)

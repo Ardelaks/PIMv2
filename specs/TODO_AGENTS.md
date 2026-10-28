@@ -18,12 +18,12 @@
 | **ARCH-GIT-1** | 🏛️ Architekt | Przywrócenie spójności solucji `PIM.sln`, włączenie `BackendTests`, naprawa asercji publikacji | 🔴 Bloker | `[x] Zrealizowane` |
 | **QA-ARCH-1** | 🏛️ Architekt | Decyzja architektoniczna dot. kanału brama→backend (Q-07) oraz reguł `ipSecurity` | 🔴 Bloker | `[x] Zrealizowane` |
 | **QA-FE-1** | 🎨 Frontend | Q-07: Hybrydowa walidacja `BackendApi:BaseUrl` w `Production` (HTTPS dla zdalnych, loopback HTTP OK) | 🔴 Bloker | `[ ] Do realizacji` |
-| **QA-BE-3** | ⚙️ Backend | S-03: Blokada obejścia `ARCHIWUM` przez NTFS Alternate Data Streams (`::$INDEX_ALLOCATION`, `:`) | 🔴 Bloker | `[ ] Do realizacji` |
-| **QA-BE-2** | ⚙️ Backend | S-02: Weryfikacja punktów ponownej analizy (junction/symlink) w pośrednich segmentach ścieżki | 🔴 Bloker | `[ ] Do realizacji` |
-| **QA-BE-9** | ⚙️ Backend | Q-08: Poprawka `SearchSubdirectories` — uwzględnienie plików w katalogu startowym | 🔴 Bloker | `[ ] Do realizacji` |
-| **QA-BE-4** | ⚙️ Backend | S-07: Asynchroniczny odczyt strumieni stdout/stderr i obsługa timeoutu dla `MpCmdRun` | 🟠 Wysoki | `[ ] Do realizacji` |
-| **QA-BE-6** | ⚙️ Backend | S-08 + S-11: Kompletny audyt uploadu w Oracle `PIM_TEST_LOG` (zarówno nowe jak i archiwizowane) | 🟠 Wysoki | `[ ] Do realizacji` |
-| **QA-BE-7** | ⚙️ Backend | S-17: Ograniczenie cichego mocka towarów Oracle wyłącznie do środowiska `Development` | 🟠 Wysoki | `[ ] Do realizacji` |
+| **QA-BE-3** | ⚙️ Backend | S-03: Blokada obejścia `ARCHIWUM` przez NTFS Alternate Data Streams (`::$INDEX_ALLOCATION`, `:`) | 🔴 Bloker | `[x] Zrealizowane` |
+| **QA-BE-2** | ⚙️ Backend | S-02: Weryfikacja punktów ponownej analizy (junction/symlink) w pośrednich segmentach ścieżki | 🔴 Bloker | `[x] Zrealizowane` |
+| **QA-BE-9** | ⚙️ Backend | Q-08: Poprawka `SearchSubdirectories` — uwzględnienie plików w katalogu startowym | 🔴 Bloker | `[x] Zrealizowane` |
+| **QA-BE-4** | ⚙️ Backend | S-07: Asynchroniczny odczyt strumieni stdout/stderr i obsługa timeoutu dla `MpCmdRun` | 🟠 Wysoki | `[x] Zrealizowane` |
+| **QA-BE-6** | ⚙️ Backend | S-08 + S-11: Kompletny audyt uploadu w Oracle `PIM_TEST_LOG` (zarówno nowe jak i archiwizowane) | 🟠 Wysoki | `[x] Zrealizowane` |
+| **QA-BE-7** | ⚙️ Backend | S-17: Ograniczenie cichego mocka towarów Oracle wyłącznie do środowiska `Development` | 🟠 Wysoki | `[x] Zrealizowane` |
 | **QA-FE-2** | 🎨 Frontend | Q-06: Zróżnicowane timeouty HttpClient w bramie per typ operacji (15s / 30s / 120s) | 🟡 Średni | `[ ] Do realizacji` |
 | **QA-FE-3** | 🎨 Frontend | S-13: Usunięcie podwójnego HSTS — standardowa konfiguracja przez `AddHsts` i `app.UseHsts()` | 🟡 Średni | `[ ] Do realizacji` |
 | **QA-FE-4** | 🎨 Frontend | S-15: Ścisła allowlista nagłówków proxy żądań i odpowiedzi (brak ujawniania `Server`) | 🟡 Średni | `[ ] Do realizacji` |
@@ -73,7 +73,7 @@
 
 ### 🔴 QA-BE-3: Blokada Obejścia Katalogu ARCHIWUM przez Strumienie NTFS ADS (S-03)
 **Problem:** Osoba o roli `user` mogła ominąć weryfikację `EnsureVisibleTo` i listować/pobierać pliki z `ARCHIWUM`, podając ścieżkę zawierającą domyślny strumień katalogu NTFS: `\PROD\ARCHIWUM::$INDEX_ALLOCATION\plik.pdf`.
-- [ ] W `PIM.Backend/Services/FileSystemService.cs`:
+- [x] W `PIM.Backend/Services/FileSystemService.cs`:
   - W metodzie `ValidateAndResolvePath(string? relativePath, ...)` dodać żelazną asercję:
     ```csharp
     if (relativePath.Contains(':'))
@@ -84,20 +84,20 @@
   - W metodzie `EnsureVisibleTo(string resolvedPath, AuthenticatedUser? user)`:
     - Dodatkowo sprawdzić, czy którykolwiek segment ścieżki (po usunięciu białych znaków i kropek) jest równy `"ARCHIWUM"` (wielkość liter bez znaczenia).
     - Zapewnić taką samą filtrację w `GetDirectoryContents` przy zwracaniu kolekcji `Items`.
-- [ ] Dodać do `tests/BackendTests/Program.cs` asercję sprawdzającą, czy wywołanie z `::$INDEX_ALLOCATION` oraz `:$I30:$INDEX_ALLOCATION` jest bezwzględnie blokowane dla roli `user`.
+- [x] Dodać do `tests/BackendTests/Program.cs` asercję sprawdzającą, czy wywołanie z `::$INDEX_ALLOCATION` oraz `:$I30:$INDEX_ALLOCATION` jest bezwzględnie blokowane dla roli `user`.
 
 ### 🔴 QA-BE-2: Weryfikacja Junction / Reparse Points w Pośrednich Segmentach Ścieżki (S-02)
 **Problem:** `ValidateAndResolvePath` sprawdzał atrybut `ReparsePoint` wyłącznie na końcowym pliku/folderze. Jeśli junction znajdował się w folderze nadrzędnym (np. `\PROD\JUNCTION_DIR\plik.txt`), sprawdzenie mogło zostać minięte.
-- [ ] W `FileSystemService.cs` w `ValidateAndResolvePath`:
+- [x] W `FileSystemService.cs` w `ValidateAndResolvePath`:
   - Zaimplementować rekurencyjną/pętlową weryfikację wszystkich segmentów ścieżki od katalogu bazowego `RootPath` do węzła docelowego.
   - Jeśli jakikolwiek pośredni katalog posiada flagę `FileAttributes.ReparsePoint`:
     - Sprawdzić cel dowiązania przez `Directory.ResolveLinkTarget(..., returnFinalTarget: true)`.
     - Jeśli cel wyprowadza poza `RootPath` -> rzucić `UnauthorizedAccessException("Wykryto nieautoryzowany punkt ponownej analizy (ReparsePoint) wyprowadzający poza zasób bazowy.")`.
-- [ ] Uzupełnić testy w `BackendTests`.
+- [x] Uzupełnić testy w `BackendTests`.
 
 ### 🔴 QA-BE-9: Naprawa Wyszukiwania w Katalogu Startowym w SearchSubdirectories (Q-08)
 **Problem:** Metoda `SearchSubdirectories` rozpoczynała przeszukiwanie od `Directory.GetDirectories(startPath)`. Jeśli katalog startowy posiadał podkatalogi oraz pliki bezpośrednio w swoim korzeniu, pliki te były pomijane w wynikach wyszukiwania.
-- [ ] W `FileSystemService.cs` w metodzie `SearchSubdirectories`:
+- [x] W `FileSystemService.cs` w metodzie `SearchSubdirectories`:
   - Przed pętlą `Parallel.ForEach` po podkatalogach, przeszukać pliki leżące bezpośrednio w `startPath`:
     ```csharp
     var directFiles = Directory.GetFiles(startPath, query);
@@ -106,10 +106,10 @@
         // Sprawdzenie EnsureVisibleTo, limitu i dodanie do results
     }
     ```
-- [ ] Dodać asercję testową w `BackendTests` weryfikującą obecność plików z katalogu startowego.
+- [x] Dodać asercję testową w `BackendTests` weryfikującą obecność plików z katalogu startowego.
 
 ### 🟠 QA-BE-4: Asynchroniczny Odczyt Strumieni i Obsługa Timeoutu dla MpCmdRun (S-07)
-- [ ] W `PIM.Backend/Services/FileUploadService.cs`:
+- [x] W `PIM.Backend/Services/FileUploadService.cs`:
   - Przy wywołaniu procesu skanera `MpCmdRun.exe` nie używać synchronicznego `process.StandardOutput.ReadToEnd()` przed `WaitForExit()`.
   - Użyć asynchronicznego odczytu ze strumieni z przekazaniem `CancellationTokenSource` na 30 sekund:
     ```csharp
@@ -121,12 +121,12 @@
     ```
 
 ### 🟠 QA-BE-6: Kompletna Rejestracja Audytu Uploadu w Tabeli Oracle (S-08, S-11)
-- [ ] W `PIM.Backend/Services/FileUploadService.cs`:
+- [x] W `PIM.Backend/Services/FileUploadService.cs`:
   - Rejestrować wpis w tabeli `PIM_TEST_LOG` dla **każdego** pomyślnego uploadu (nowy plik oraz nadpisanie).
   - W razie błędu zapisu nowej wersji upewnić się, że plik roboczy nie zostaje skasowany przed pomyślnym zapisem (atomowa podmiana).
 
 ### 🟠 QA-BE-7: Ograniczenie Mocka Towarów Oracle do Środowiska Development (S-17)
-- [ ] W `PIM.Backend/Services/FileSystemService.cs`:
+- [x] W `PIM.Backend/Services/FileSystemService.cs`:
   - Wstrzyknąć `IHostEnvironment`.
   - W metodzie `SearchProducts`: jeśli connection string do Oracle nie jest skonfigurowany lub połączenie zwróci błąd w środowisku produkcyjnym (`!_env.IsDevelopment()`), serwer **nie może** zwracać mockowanych produktów ("Towar Testowy"). Zwrócić pustą listę lub zalogować błąd.
 
