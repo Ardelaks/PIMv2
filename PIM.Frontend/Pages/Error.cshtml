@@ -1,0 +1,18 @@
+@page
+@model PIM.Frontend.Pages.ErrorModel
+@{
+    ViewData["Title"] = "Błąd";
+}
+
+<div class="container d-flex align-items-center justify-content-center flex-grow-1">
+    <div class="card border-danger bg-body-tertiary text-center p-4" style="max-width: 480px;">
+        <div class="text-danger fs-1 mb-2"><i class="fa-solid fa-triangle-exclamation"></i></div>
+        <h4 class="fw-bold">Wystąpił błąd aplikacji</h4>
+        <p class="text-secondary small">Spróbuj ponownie lub skontaktuj się z administratorem.</p>
+        @if (!string.IsNullOrEmpty(Model.RequestId))
+        {
+            <p class="font-monospace small text-secondary">ID żądania: @Model.RequestId</p>
+        }
+        <a asp-page="/Index" class="btn btn-sm btn-outline-light">Powrót</a>
+    </div>
+</div>

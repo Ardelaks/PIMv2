@@ -1,0 +1,72 @@
+@inject Microsoft.AspNetCore.Http.IHttpContextAccessor HttpContextAccessor
+<!DOCTYPE html>
+<html lang="pl" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - PIM</title>
+    <link rel="stylesheet" href="~/lib/bootstrap/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/lib/fontawesome/all.min.css" />
+    <link rel="stylesheet" href="~/lib/prism/themes/prism-tomorrow.min.css" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body class="d-flex flex-column vh-100 overflow-hidden bg-dark text-light">
+    <header class="border-bottom border-secondary-subtle bg-body-tertiary px-3 py-2 shrink-0">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <a class="navbar-brand fw-bold text-info d-flex align-items-center gap-2 text-decoration-none" asp-page="/Index">
+                    <i class="fa-solid fa-boxes-stacked"></i>
+                    <span>PIM</span>
+                </a>
+                @if (User.Identity?.IsAuthenticated == true)
+                {
+                    var userName = HttpContextAccessor.HttpContext?.Session.GetString("UserName") ?? User.Identity.Name ?? "";
+                    var userRole = HttpContextAccessor.HttpContext?.Session.GetString("Role") ?? "user";
+                    var userNopr = HttpContextAccessor.HttpContext?.Session.GetString("Nopr") ?? "";
+                    bool isAdmin = string.Equals(userRole, "admin", StringComparison.OrdinalIgnoreCase);
+
+                    <span class="badge bg-secondary-subtle text-light border border-secondary">
+                        <i class="fa-solid fa-circle-user text-success me-1"></i>
+                        @userName
+                        @if (!string.IsNullOrEmpty(userNopr))
+                        {
+                            <small class="text-secondary ms-1">(@userNopr)</small>
+                        }
+                    </span>
+
+                    <span id="user-role-badge" class="badge @(isAdmin ? "bg-warning-subtle text-warning border border-warning" : "bg-info-subtle text-info border border-info")">
+                        <i class="fa-solid @(isAdmin ? "fa-user-shield" : "fa-user") me-1"></i>
+                        @(isAdmin ? "Administrator" : "Użytkownik")
+                    </span>
+                }
+            </div>
+
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <div class="d-flex align-items-center gap-2">
+                    @await RenderSectionAsync("TopBarActions", required: false)
+                    <form method="post" asp-page="/Account/Logout" class="m-0">
+                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Wyloguj">
+                            <i class="fa-solid fa-power-off me-1"></i>Wyloguj
+                        </button>
+                    </form>
+                </div>
+            }
+        </div>
+    </header>
+
+    <main class="flex-grow-1 d-flex flex-column overflow-hidden">
+        @RenderBody()
+    </main>
+
+    <script src="~/lib/bootstrap/js/bootstrap.bundle.min.js"></script>
+    <script src="~/lib/dompurify/purify.min.js"></script>
+    <script src="~/lib/prism/prism.min.js"></script>
+    <script src="~/lib/prism/components/prism-csharp.min.js"></script>
+    <script src="~/lib/prism/components/prism-json.min.js"></script>
+    <script src="~/lib/prism/components/prism-javascript.min.js"></script>
+    <script src="~/lib/mammoth/mammoth.browser.min.js"></script>
+    <script src="~/lib/sheetjs/xlsx.full.min.js"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

@@ -10,7 +10,9 @@ public record FileItemDto(
     string FormattedSize,
     DateTime DateModified,
     DateTime DateCreated,
-    bool IsHidden
+    bool IsHidden,
+    bool IsArchived = false,
+    bool IsAdminOnly = false
 );
 
 public record DirectoryListResult(
@@ -55,8 +57,24 @@ public record ProductSearchResultDto(
     string IndexCode,
     string RelativePath,
     bool FolderExists,
-    string ProducerPath = "" // BE-PROD-PRODUCERPATH-1: Relatywna ścieżka do katalogu producenta
+    string ProducerPath = ""
 )
 {
     public string Path => RelativePath;
 }
+
+public record CatalogRecord(
+    string Producer,
+    string Product,
+    string FileName,
+    bool IsArchived,
+    bool IsAdminOnly,
+    string Address = ""
+);
+
+public record CatalogStatusDto(
+    int TotalRecords,
+    DateTime? LastRefreshedUtc,
+    bool IsRefreshing,
+    string? LastError
+);
